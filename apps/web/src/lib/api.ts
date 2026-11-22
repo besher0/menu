@@ -356,7 +356,7 @@ export function isPublicMenuNotFoundError(error: unknown) {
   return error instanceof PublicMenuApiError && error.kind === "not-found";
 }
 
-async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
+async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length: string | null) => void): Promise<T> {
   try {
     // Preview-only server rendering can use the loopback API while browsers use
     // the same-origin /api proxy behind an authenticated external preview.
@@ -376,6 +376,9 @@ async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
     }
 
     const payload = (await response.json()) as ApiResponse<T> | T;
+    if (received) {
+      try { received(response.headers.get("content-length")); } catch { /* Optional diagnostics. */ }
+    }
     return "data" in (payload as ApiResponse<T>) ? (payload as ApiResponse<T>).data : (payload as T);
   } catch (error) {
     if (error instanceof PublicMenuApiError) {
@@ -386,9 +389,9 @@ async function apiGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   }
 }
 
-export async function getPublicMenu(slug: string, signal?: AbortSignal): Promise<PublicMenuData> {
+export async function getPublicMenu(slug: string, signal?: AbortSignal, received?: (length: string | null) => void): Promise<PublicMenuData> {
   // One canonical read URL. Keep track=0 during rolling updates with older APIs.
-  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`, signal);
+  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`, signal, received);
 }
 
 export async function getPublicProductConfiguration(
