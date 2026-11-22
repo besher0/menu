@@ -67,7 +67,7 @@ export function saveProductConfiguration(
 }
 
 export async function searchRestaurantProducts(search = "") {
-  const params = new URLSearchParams({ page: "1", limit: "100", sort: "sortOrder" });
+  const params = new URLSearchParams({ view: "page", page: "1", limit: "100", sort: "sortOrder" });
   if (search.trim()) params.set("search", search.trim());
   const result = await configurationFetch<{ data: ProductCandidate[] }>(`/dashboard/products?${params.toString()}`);
   return Array.isArray(result) ? result as unknown as ProductCandidate[] : result.data;

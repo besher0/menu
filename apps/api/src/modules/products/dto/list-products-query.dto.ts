@@ -3,6 +3,10 @@ import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
 
 export class ListProductsQueryDto {
   @IsOptional()
+  @IsIn(["page", "choices"])
+  view?: "page" | "choices";
+
+  @IsOptional()
   @IsIn(["missingImage", "unavailable"])
   review?: "missingImage" | "unavailable";
 

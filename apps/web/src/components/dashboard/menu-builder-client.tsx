@@ -1,5 +1,7 @@
 "use client";
 
+import { loadProductChoices } from "./product-choices";
+
 import { ChangeEvent, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
@@ -224,38 +226,15 @@ export function MenuBuilderClient() {
   }, [selectedRestaurantId, restaurants, requestedSectionType]);
 
   useEffect(() => {
-    if (!selectedRestaurantId) {
-      setProducts([]);
-      return;
-    }
-
-    let mounted = true;
-
-    async function loadProducts() {
-      try {
-        const response = await fetch(`${API_URL}/dashboard/products`, {
-          headers: selectedRestaurantHeaders(),
-          cache: "no-store"
-        });
-        const payload = await response.json().catch(() => null);
-        const rows = (payload?.data?.data ?? payload?.data ?? payload ?? []) as ProductOption[];
-
-        if (mounted) {
-          setProducts(Array.isArray(rows) ? rows.map((item) => ({ id: item.id, name: item.name, slug: item.slug })) : []);
-        }
-      } catch {
-        if (mounted) {
-          setProducts([]);
-        }
-      }
-    }
-
-    void loadProducts();
-
-    return () => {
-      mounted = false;
-    };
-  }, [selectedRestaurantId, restaurants]);
+    setProducts([]);
+    if (!selectedRestaurantId || selected?.type !== "HERO") return;
+    const controller = new AbortController();
+    const headers = selectedRestaurantHeaders();
+    void loadProductChoices((path, init) => fetch(API_URL + path, { ...init, headers, cache: "no-store" }), controller.signal)
+      .then(rows => { if (!controller.signal.aborted) setProducts(rows); })
+      .catch(() => { if (!controller.signal.aborted) setMessage("تعذر تحميل قائمة الأصناف."); });
+    return () => controller.abort();
+  }, [selectedRestaurantId, restaurants, selected?.type]);
 
   function selectSectionByType(type: BuilderSectionType) {
     const match = orderedSections.find((section) => section.type === type);

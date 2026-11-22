@@ -608,6 +608,27 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const found=await get("limit=10&page=1&search=119%20عربي");expect(found.data.map((p:any)=>p.id)).toEqual(["management-120-119"]);
     const denied=await fetch(origin+"/dashboard/products?search=QA",{headers:{authorization:"Bearer "+owner,"x-restaurant-id":"editor-r2"}});expect(denied.status).toBe(403);
   });
+  it("returns bounded picker pages with the same availability and modes as the legacy catalog", async () => {
+    const headers = { authorization: "Bearer " + owner, "x-restaurant-id": "editor-r1" };
+    const get = async (query: string) => fetch(origin + "/dashboard/products?" + query, { headers });
+    const legacy = (await (await get("sort=sortOrder")).json()).data.data;
+    expect(legacy.length).toBeGreaterThan(100);
+    const first = (await (await get("view=choices&limit=100")).json()).data;
+    expect(first.meta).toEqual({ page: 1, limit: 100, total: legacy.length, hasMore: true });
+    const choices = [...first.data];
+    for (let page = 2; choices.length < legacy.length; page++) {
+      const result = (await (await get("view=choices&limit=100&page=" + page)).json()).data;
+      expect(result.data.length).toBeGreaterThan(0);
+      choices.push(...result.data);
+    }
+    expect(choices).toEqual(legacy.map(({ id, name, slug, isAvailable, configurationMode }: {
+      id: string; name: string; slug: string; isAvailable: boolean; configurationMode: string;
+    }) => ({ id, name, slug, isAvailable, configurationMode })));
+    for (const view of ["page", "choices"]) {
+      expect((await (await get("view=" + view)).json()).data.data).toHaveLength(20);
+      expect((await get("view=" + view + "&limit=101")).status).toBe(400);
+    }
+  });
   it("preserves actual admin XLSX template/import/export and rejects owner access",async()=>{
     const headers=(jwt:string)=>({authorization:"Bearer "+jwt,"x-restaurant-id":"editor-r1"});
     const template=await fetch(origin+"/dashboard/products/import/template",{headers:headers(admin)});expect(template.status).toBe(200);
