@@ -9,6 +9,8 @@ import { slugify } from "../../common/slugify";
 import { persistProductConfigurationInTransaction, ProductConfigurationValidationError,
   ProductConfigurationConflictError, ProductConfigurationCapabilityError } from "./product-configuration.persistence";
 
+import { ingredientView, detailView, sameSelection, type LibraryView } from "./product-editor-library";
+
 const include = {
   images: { where: { isActive: true }, orderBy: { sortOrder: "asc" as const } },
   media3d: true, vrMedia: true,
@@ -51,19 +53,11 @@ export class ProductEditorService {
       try { const parsed: unknown = JSON.parse(row.moodKey); moodKeys = Array.isArray(parsed) ? parsed.filter(x => typeof x === "string") : [row.moodKey]; }
       catch { moodKeys = [row.moodKey]; }
     }
-    const ingredients = Array.isArray(row.ingredients) ? row.ingredients.map(x => typeof x === "string" ? { name: x } : x) : [];
-    const nutrition = object(row.nutrition);
-    // Preserve the existing ordinary-product four-detail representation on first reopen.
-    const details = Array.isArray(nutrition.details) ? nutrition.details : [
-      ["weight", "الوزن التقريبي", "scale"], ["protein", "نوع البروتين", "drumstick"],
-      ["breadType", "نوع الخبز", "wheat"], ["spice", "مستوى الحدة", "flame"]
-    ].filter(([key]) => typeof nutrition[key] === "string" && nutrition[key])
-      .map(([key, label, icon]) => ({ label, value: nutrition[key], icon }));
     return { name: row.name, description: row.description ?? "", categoryId: row.categoryId,
       basePrice: row.basePrice?.toString() ?? null, isNew: row.isNew, isFeatured: row.isFeatured, isPopular: row.isPopular,
       moodKeys, images: row.images.map(x => ({ id: x.id, url: x.url, altText: x.altText ?? "" })),
-      ingredients: ingredients as ProductEditorFields["ingredients"],
-      mealDetails: details as ProductEditorFields["mealDetails"] };
+      ingredients: ingredientView(row.ingredients).entries.map(e => e.field),
+      mealDetails: detailView(row.nutrition).entries.map(e => e.field) };
   }
 
   async save(restaurantId: string, id: string, input: SaveProductEditor, allowAdvancedMedia = false) {
@@ -111,9 +105,14 @@ export class ProductEditorService {
             ? p.basePrice !== input.configuration.basePrice : !new Prisma.Decimal(p.basePrice).equals(input.configuration.basePrice)))
             this.invalid("product.basePrice", "Product and configuration Base prices must agree");
           for (const image of p.images) await allowedImageReference(tx, restaurantId, image.url);
-          const ingredients = await this.resolveLibrary(tx, restaurantId, p.ingredients, false);
-          const details = await this.resolveLibrary(tx, restaurantId, p.mealDetails, true);
-          const nutrition = { ...object(existing?.nutrition), details };
+          const ingredients = await this.resolveLibrary(tx, restaurantId, p.ingredients, false, ingredientView(existing?.ingredients), Boolean(existing), input.libraryReadVersion);
+          const details = await this.resolveLibrary(tx, restaurantId, p.mealDetails, true, detailView(existing?.nutrition), Boolean(existing), input.libraryReadVersion);
+          const nutrition = { ...object(existing?.nutrition) };
+          if (details !== undefined) {
+            // Old readers may fall back to items after an intentional clear.
+            if (nutrition.details === undefined) delete nutrition.items;
+            nutrition.details = details;
+          }
           const data = {
             name: p.name, description: p.description, categoryId: p.categoryId,
             ...(input.create||existing?.categoryId!==p.categoryId?{sortOrder:await nextProductSortOrder(tx,restaurantId,p.categoryId)}:{}),
@@ -121,7 +120,8 @@ export class ProductEditorService {
             currency: restaurant.currency,
             isNew: p.isNew, isFeatured: p.isFeatured, isPopular: p.isPopular,
             moodKey: p.moodKeys.length ? JSON.stringify(p.moodKeys) : null,
-            ingredients: json(ingredients), nutrition: json(nutrition)
+            ...(ingredients !== undefined ? { ingredients: json(ingredients) } : {}),
+            ...(details !== undefined ? { nutrition: json(nutrition) } : {})
           };
           if (input.create) {
             let slug = slugify(p.name) || "product";
@@ -203,28 +203,60 @@ export class ProductEditorService {
   }
 
   private async resolveLibrary(tx: Prisma.TransactionClient, restaurantId: string,
-    items: ProductEditorFields["ingredients"] | ProductEditorFields["mealDetails"], detail: boolean) {
+    items: ProductEditorFields["ingredients"] | ProductEditorFields["mealDetails"], detail: boolean,
+    saved: LibraryView, existing: boolean, readVersion?: 1) {
+    const path = detail ? "product.mealDetails" : "product.ingredients";
+    const unchanged = items.length === saved.entries.length && items.every((item, i) => sameSelection(item, saved.entries[i].field));
+    if (!unchanged && (saved.opaque || (saved.legacy && readVersion !== 1))) {
+      this.invalid(path, "تعذّر استبدال بيانات المكتبة القديمة بأمان. أعد فتح الصنف قبل تعديل اختيارات المكتبة.");
+    }
+    let refreshDefinition = false;
     const seen = new Set<string>();
     const resolved: Record<string, unknown>[] = [];
     for (const raw of items) {
       const item = raw as ProductEditorFields["mealDetails"][number] & ProductEditorFields["ingredients"][number];
+      if (item.libraryId !== undefined && !item.libraryId.trim()) this.invalid(path, "Invalid library identity");
       if (item.libraryId) {
         if (seen.has(item.libraryId)) this.invalid(detail ? "product.mealDetails" : "product.ingredients", "Duplicate library selection");
         seen.add(item.libraryId);
+        const previous = saved.entries.find(entry => entry.field.libraryId === item.libraryId);
         if (detail) {
-          const library = await tx.mealDetailLibraryItem.findFirst({ where: { id: item.libraryId, isActive: true } });
-          if (!library) this.invalid("product.mealDetails", "Library item unavailable");
+          const library = await tx.mealDetailLibraryItem.findFirst({ where: { id: item.libraryId } });
+          if (!library || (!library.isActive && !previous)) this.invalid(path, "Library item unavailable");
+          if (!library.isActive && previous) {
+            const snapshot = object(previous.stored);
+            const savedField = previous.field as ProductEditorFields["mealDetails"][number];
+            const type = savedField.valueType ?? library.valueType;
+            if (type === "VALUE" && item.value !== savedField.value && !item.value.trim()) this.invalid(path, "Detail value is required");
+            resolved.push(item.value === savedField.value || type === "PRESENCE" ? snapshot : { ...snapshot, value: item.value });
+            continue;
+          }
           const value = library.valueType === "PRESENCE" ? "" : item.value;
           if (library.valueType === "VALUE" && !value.trim()) this.invalid("product.mealDetails", "Detail value is required");
-          resolved.push({ libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
-            label: library.displayName, value, valueType: library.valueType, icon: library.icon, iconUrl: library.iconUrl ?? "" });
+          const stored = object(previous?.stored);
+          const snapshot = { libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
+            label: library.displayName, value, valueType: library.valueType, icon: library.icon, iconUrl: library.iconUrl ?? "" };
+          refreshDefinition ||= Object.entries(snapshot).some(([key, value]) => stored[key] !== value);
+          resolved.push({ ...stored, ...snapshot });
         } else {
-          const library = await tx.ingredientLibraryItem.findFirst({ where: { id: item.libraryId, isActive: true } });
-          if (!library) this.invalid("product.ingredients", "Library item unavailable");
-          resolved.push({ libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
-            name: library.displayName, imageUrl: library.imageUrl ?? "" });
+          const library = await tx.ingredientLibraryItem.findFirst({ where: { id: item.libraryId } });
+          if (!library || (!library.isActive && !previous)) this.invalid(path, "Library item unavailable");
+          if (!library.isActive && previous) {
+            resolved.push(object(previous.stored));
+            continue;
+          }
+          const stored = object(previous?.stored);
+          const snapshot = { libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
+            name: library.displayName, imageUrl: library.imageUrl ?? "" };
+          refreshDefinition ||= Object.entries(snapshot).some(([key, value]) => stored[key] !== value);
+          resolved.push({ ...stored, ...snapshot });
         }
       } else {
+        const retained = saved.entries.find(entry => !entry.field.libraryId && sameSelection(entry.field, item));
+        if (retained && typeof retained.stored === "object" && retained.stored !== null) {
+          resolved.push(object(retained.stored));
+          continue;
+        }
         // Ordinary products already permit local descriptive entries; never use them as library identities.
         if (item.imageUrl) await allowedImageReference(tx, restaurantId, item.imageUrl);
         if (item.iconUrl) await allowedImageReference(tx, restaurantId, item.iconUrl);
@@ -232,6 +264,8 @@ export class ProductEditorService {
           : { name: item.name, imageUrl: item.imageUrl ?? "" });
       }
     }
+    // Omit unchanged JSON columns instead of rewriting old envelopes, nulls or opaque values.
+    if (existing && unchanged && (!refreshDefinition || saved.legacy || saved.opaque)) return undefined;
     return resolved;
   }
 

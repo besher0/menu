@@ -17,6 +17,8 @@ export type ProductEditorFields = {
 export type ProductEditorMedia = { model3dUrl: string; model3dFormat: string; vrUrl: string };
 export type SaveProductEditor = {
   create: boolean;
+  /** The client read historical library shapes before intentionally replacing a selection. */
+  libraryReadVersion?: 1;
   expectedProductVersion: number;
   expectedConfigurationVersion: number;
   product: ProductEditorFields;

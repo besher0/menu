@@ -1,3 +1,4 @@
+import { storedLibraryRows } from "../products/product-editor-library";
 import { feedbackMode, googleMapsShareUrl } from "@menu/shared";
 import { publicUploadUrl } from "../../common/public-upload-url";
 import { checkoutSigningKey } from "../../common/security/production-config";
@@ -884,8 +885,8 @@ export class PublicMenuService {
       const value = nutrition[key];
       if (typeof value === "string" || typeof value === "number") result[key] = value;
     }
-    if (Array.isArray(nutrition.details)) {
-      result.details = this.serializeMealDetailRows(nutrition.details);
+    if (nutrition.details !== undefined || nutrition.items !== undefined) {
+      result.details = this.serializeMealDetailRows(storedLibraryRows(nutrition.details !== undefined ? nutrition.details : nutrition.items) as Prisma.JsonArray);
     }
     return result;
   }
@@ -895,48 +896,38 @@ export class PublicMenuService {
     for (const row of rows) {
       if (!row || typeof row !== "object" || Array.isArray(row)) continue;
       const displayName = (typeof row.displayName === "string" && row.displayName.trim())
-        || (typeof row.label === "string" ? row.label.trim() : "");
+        || [row.label, row.name, row.title].find((name): name is string => typeof name === "string" && Boolean(name.trim()))?.trim() || "";
+      const value = row.value ?? row.amount;
       const detail: Prisma.JsonObject = {
         label: displayName,
         displayName,
-        value: typeof row.value === "string" || typeof row.value === "number" ? String(row.value) : "",
+        value: typeof value === "string" || typeof value === "number" ? String(value) : "",
         icon: typeof row.icon === "string" && row.icon.trim() ? row.icon : "utensils"
       };
       if (row.valueType === "PRESENCE") detail.valueType = "PRESENCE";
-      if (typeof row.iconUrl === "string") detail.iconUrl = this.publicAssetUrl(row.iconUrl) ?? "";
+      const iconUrl = row.iconUrl ?? row.imageUrl;
+      if (typeof iconUrl === "string") detail.iconUrl = this.publicAssetUrl(iconUrl) ?? "";
       details.push(detail);
     }
     return details;
   }
 
   private serializePublicIngredients(ingredients: Prisma.JsonValue | null) {
-    if (!Array.isArray(ingredients)) {
-      return ingredients ?? [];
-    }
-
-    return ingredients.map((item) => {
+    const rows = storedLibraryRows(ingredients) as Prisma.JsonArray;
+    const result: Prisma.JsonArray = [];
+    for (const item of rows) {
       if (typeof item === "string") {
         const name = item.trim();
-        return name ? { name, displayName: name } : item;
+        if (name) result.push({ name, displayName: name });
+      } else if (item && typeof item === "object" && !Array.isArray(item)) {
+        const name = [item.displayName, item.name, item.label, item.title, item.value]
+          .find((value): value is string => typeof value === "string" && Boolean(value.trim()))?.trim();
+        if (name || typeof item.imageUrl === "string" && item.imageUrl) result.push({
+          name: name ?? "", displayName: name ?? "", imageUrl: typeof item.imageUrl === "string" ? this.publicAssetUrl(item.imageUrl) ?? "" : ""
+        });
       }
-
-      if (!item || typeof item !== "object" || Array.isArray(item)) {
-        return item;
-      }
-
-      const source = item as Record<string, Prisma.JsonValue>;
-      const displayName = typeof source.displayName === "string" && source.displayName.trim()
-        ? source.displayName.trim()
-        : typeof source.name === "string"
-          ? source.name.trim()
-          : "";
-
-      return {
-        name: displayName,
-        displayName,
-        imageUrl: typeof source.imageUrl === "string" ? this.publicAssetUrl(source.imageUrl) ?? "" : ""
-      };
-    });
+    }
+    return result;
   }
 
   private serializeSectionSettings(settings: any) {

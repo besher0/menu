@@ -90,6 +90,31 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
  it('returns 410 for standalone configuration writes without changing product/configuration versions',async()=>{const before=(await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body;const r=await http('/dashboard/products/ordering-pizza/configuration',{expectedVersion:before.configurationVersion,configuration:{...before.configuration,revision:before.configurationVersion+1}},'PUT',true);expect(r.status).toBe(410);expect(r.body.error).toBe('UNIFIED_PRODUCT_EDITOR_REQUIRED');expect((await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body).toEqual(before);});
  it('persists an unpriced V2 draft but prevents the existing availability toggle from publishing it',async()=>{const c={schemaVersion:2,productId:'ordering-unpriced',revision:1,basePrice:null,groups:[]};const r=await http('/dashboard/products/ordering-unpriced/editor',{create:true,expectedProductVersion:0,expectedConfigurationVersion:0,product:{name:'DEMO unpriced',categoryId:'ordering-category',description:'Incomplete synthetic fixture',basePrice:null,isNew:false,isPopular:false,isFeatured:false,moodKeys:[],images:[],ingredients:[],mealDetails:[]},configuration:c},'PUT',true);expect(r.status,JSON.stringify(r.body)).toBe(200);const toggle=await http('/dashboard/products/ordering-unpriced/toggle-availability',{},'PATCH',true);expect(toggle.status).toBe(409);expect((await prisma.product.findUniqueOrThrow({where:{id:'ordering-unpriced'}})).isAvailable).toBe(false);});
  it('serves real public menu and no-store schema2 configuration with actual source/currency',async()=>{const m=await http('/public/menus/ordering-restaurant');expect(m.status).toBe(200);expect(m.body.networkWhatsappCheckoutEnabled).toBe(true);const r=await http('/public/menus/ordering-restaurant/products/ordering-combo/configuration');expect(r.status).toBe(200);expect(r.body).toMatchObject({schemaVersion:2,currency:'SYP',orderable:true});expect(r.body.linkedProducts).toHaveLength(2);expect(JSON.stringify(r.body)).not.toContain('INTEGRATION_PENDING');});
+ it("keeps the trusted quote, cart selection and checkout amounts across a library metadata save", async () => {
+   const id = "ordering-pizza";
+   const previous = await quote(pizzaSelection());
+   const basket = request([line(pizzaSelection(), 2), ordinary]);
+   const before = await prepare(basket);
+   expect([previous.status, before.status]).toEqual([200, 200]);
+   const saved = (await http("/dashboard/products/" + id + "/editor", undefined, "GET", true)).body;
+   const changed = await http("/dashboard/products/" + id + "/editor", {
+     create: false, expectedProductVersion: saved.editVersion, expectedConfigurationVersion: saved.configurationVersion,
+     product: { ...saved.product, description: "New description", ingredients: [{ name: "Basil" }] }
+   }, "PUT", true);
+   expect(changed.status).toBe(200);
+   expect(changed.body.configuration).toEqual(saved.configuration);
+   expect(changed.body.currency).toBe("SYP");
+   const after = await quote(pizzaSelection());
+   expect(after.status).toBe(200);
+   expect(previous.body.selectionKey).toBeTruthy();
+   expect(after.body.selectionKey).toBe(previous.body.selectionKey);
+   expect(after.body.priceBreakdown).toEqual(previous.body.priceBreakdown);
+   expect(after.body.trustedTotal).toBe("12750");
+   const afterBasket = await prepare(basket);
+   expect(afterBasket.status).toBe(200);
+   expect(afterBasket.body.draft).toMatchObject({ currency: "SYP", itemsSubtotal: "25900", totalAmount: "25900" });
+   expect(afterBasket.body.draft).toEqual(before.body.draft);
+ });
  it.each([['pizza-small','12750'],['pizza-medium','17250'],['pizza-large','21750']])('prices size %s with shared bake, per-unit garlic and highest-priced free pick',async(size,total)=>{const r=await quote(pizzaSelection(size));expect(r.status,JSON.stringify(r.body)).toBe(200);expect(r.body.trustedTotal).toBe(total);expect(r.body.snapshot.snapshotVersion).toBe(2);expect(r.body.snapshot.total).toBe(total);expect(r.body.priceBreakdown.filter((x:any)=>x.nodeId==='mushroom')[0].chargedAmount).toBe('0');});
  it('charges repeated CUSTOM private children independently and shared children once',async()=>{const r=await quote(comboSelection(),'ordering-combo');expect(r.status,JSON.stringify(r.body)).toBe(200);expect(r.body.trustedTotal).toBe('2550');expect(r.body.priceBreakdown.filter((x:any)=>x.nodeId==='gift')).toHaveLength(2);expect(r.body.linkedSourceRevisions).toEqual([{sourceProductId:'ordering-ordinary',mode:'LEGACY',configurationRevision:0}]);});
  it('uses parent-local ORIGINAL prices instead of source standalone prices',async()=>{const s=comboSelection();(s.groups[0] as any).instances=[{instanceId:'original-1',optionId:'original-drink',linkedSelection:{schemaVersion:2,productId:'ordering-drink',configurationRevision:1,groups:[{type:'SIZE',groupId:'drink-size',sizeChoiceId:'drink-small'}]}}];(s.groups[0] as any).children=[];const r=await quote(s,'ordering-combo');expect(r.status,JSON.stringify(r.body)).toBe(200);expect(r.body.trustedTotal).toBe('4500');});

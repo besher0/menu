@@ -1,7 +1,10 @@
-import { IsBoolean, IsInt, IsObject, IsOptional, Min } from "class-validator";
+import { Equals, IsBoolean, IsInt, IsObject, IsOptional, Min } from "class-validator";
 import type { SaveProductEditor } from "@menu/shared";
 
 export class SaveProductEditorDto implements SaveProductEditor {
+  @IsOptional() @Equals(1)
+  libraryReadVersion?: 1;
+
   @IsBoolean()
   create: boolean;
   @IsInt() @Min(0)

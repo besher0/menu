@@ -573,7 +573,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       const images = normalizedProductImageUrls(submitted.imageUrls);
       const advancedMedia = { model3dUrl: submitted.model3dUrl, model3dFormat: submitted.model3dFormat, vrUrl: submitted.vrUrl };
       const input: SaveProductEditor = {
-        create: versions.current.create, expectedProductVersion: versions.current.product,
+        libraryReadVersion: 1, create: versions.current.create, expectedProductVersion: versions.current.product,
         expectedConfigurationVersion: versions.current.configuration,
         product: {
           name: submitted.name, description: submitted.description, categoryId: submitted.categoryId || null,
@@ -585,7 +585,7 @@ export function ProductForm({ productId }: { productId?: string }) {
             ...(x.libraryId ? { libraryId: x.libraryId } : {}), name: x.name,
             imageUrl: x.imageUrl
           })),
-          mealDetails: submitted.mealDetails.filter(x => x.libraryId || x.value.trim()).map(x => ({
+          mealDetails: submitted.mealDetails.map(x => ({
             ...(x.libraryId ? { libraryId: x.libraryId } : {}), label: x.label, value: x.value,
             icon: x.icon, iconUrl: x.iconUrl ?? "", ...(x.valueType ? { valueType: x.valueType } : {})
           }))

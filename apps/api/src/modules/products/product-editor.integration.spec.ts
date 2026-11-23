@@ -345,6 +345,127 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect((await put(randomUUID(), input)).status).toBe(400);
     await prisma.ingredientLibraryItem.update({ where: { id: "editor-ingredient" }, data: { isActive: true } });
   });
+  it("retains only this product's archived snapshots across saves, unlink and reactivation", async () => {
+    const id = "archive-owner";
+    const cheese = "archive-cheese";
+    const duplicateName = "other-cheese";
+    const detail = "archive-weight";
+    for (const key of [cheese, duplicateName]) {
+      await prisma.ingredientLibraryItem.create({ data: { id: key, adminName: key, adminNameNormalized: key, displayName: "Mozzarella" } });
+    }
+    await prisma.mealDetailLibraryItem.create({ data: { id: detail, adminName: detail, adminNameNormalized: detail, displayName: "Weight" } });
+    const input = draft();
+    input.product.ingredients = [cheese, duplicateName].map(libraryId => ({ libraryId, name: "untrusted" }));
+    input.product.mealDetails = [{ libraryId: detail, label: "untrusted", icon: "scale", value: "300 g" }];
+    expect((await put(id, input)).status).toBe(200);
+    const before = await existing(id);
+    await prisma.ingredientLibraryItem.update({ where: { id: cheese }, data: { isActive: false, displayName: "Edited after archive" } });
+    await prisma.mealDetailLibraryItem.update({ where: { id: detail }, data: { isActive: false } });
+    const edit = structuredClone(before);
+    edit.product.name = "New name";
+    edit.product.ingredients[0].name = "forged";
+    edit.product.ingredients[0].imageUrl = "/forged.jpg";
+    edit.product.mealDetails[0].label = "forged";
+    edit.product.mealDetails[0].iconUrl = "/forged.svg";
+    const race = await Promise.all([put(id, edit), put(id, edit)]);
+    expect(race.map(r => r.status).sort()).toEqual([200, 409]);
+    const saved = await existing(id);
+    expect(saved.product.ingredients).toEqual(before.product.ingredients);
+    expect(saved.product.mealDetails).toEqual(before.product.mealDetails);
+    saved.product.basePrice = "1500";
+    saved.product.mealDetails[0].value = "350 g";
+    expect((await put(id, saved)).status).toBe(200);
+    expect((await existing(id)).product).toMatchObject({ basePrice: "1500", mealDetails: [{ label: "Weight", value: "350 g" }] });
+    expect((await put(id, await existing(id), owner, "editor-r2")).status).toBe(403);
+    expect((await put("archive-other", input)).status).toBe(400);
+    const other = draft();
+    other.product.ingredients = [{ libraryId: duplicateName, name: "Mozzarella" }];
+    expect((await put("archive-other", other)).status).toBe(200);
+    const different = await existing("archive-other");
+    different.product.ingredients = before.product.ingredients;
+    expect((await put("archive-other", different)).status).toBe(400);
+    const unlink = await existing(id);
+    unlink.product.ingredients = [unlink.product.ingredients[1]];
+    unlink.product.mealDetails = [];
+    expect((await put(id, unlink)).status).toBe(200);
+    const again = await existing(id);
+    again.product.ingredients = before.product.ingredients;
+    expect((await put(id, again)).status).toBe(400);
+    await prisma.ingredientLibraryItem.update({ where: { id: cheese }, data: { isActive: true } });
+    expect((await put(id, again)).status).toBe(200);
+    expect((await existing(id)).product.ingredients[0].name).toBe("Edited after archive");
+    const unknown = await existing(id);
+    unknown.product.ingredients[0].libraryId = "unknown-same-name";
+    expect((await put(id, unknown)).status).toBe(400);
+  });
+
+  it("changes a V2 configuration with an archived ingredient in the same versioned save", async () => {
+    const id = "archive-network";
+    const source = await prisma.ingredientLibraryItem.create({ data: { adminName: id, adminNameNormalized: id, displayName: "Herbs" } });
+    const input = draft();
+    input.configuration = config(id);
+    input.product.ingredients = [{ libraryId: source.id, name: "Herbs" }];
+    expect((await put(id, input)).status).toBe(200);
+    await prisma.ingredientLibraryItem.update({ where: { id: source.id }, data: { isActive: false } });
+    const changed = await existing(id);
+    changed.configuration = { ...config(id, 2), groups: [{ type: "SIZE", id: "size", label: "Size",
+      sizes: [{ id: "large", label: "Large", price: "1900", available: true }] }] };
+    expect((await put(id, changed)).status).toBe(200);
+    const reopened = await editor.read("editor-r1", id);
+    expect(reopened.product.ingredients).toEqual(changed.product.ingredients);
+    expect(reopened.configuration).toEqual(changed.configuration);
+  });
+
+  it.each([
+      { ingredients: ["Herbs"], nutrition: [{ label: "Weight", value: 240 }], names: ["Herbs"], values: ["240"] },
+      { ingredients: { items: [{ title: "Basil" }] }, nutrition: { items: [{ name: "Weight", amount: 0 }] }, names: ["Basil"], values: ["0"] },
+      { ingredients: { data: [{ displayName: "Mint" }] }, nutrition: { details: { values: [{ label: "Vegan", valueType: "PRESENCE" }] } }, names: ["Mint"], values: [""] },
+      { ingredients: { values: ["Salt"] }, nutrition: { weight: 175, protein: "beans" }, names: ["Salt"], values: ["175", "beans"] },
+      { ingredients: { name: "Pepper" }, nutrition: { weight: 100, details: [] }, names: ["Pepper"], values: [] },
+      { ingredients: [], nutrition: {}, names: [], values: [] },
+      { ingredients: { opaque: ["private"] }, nutrition: [{ unknown: "preserve" }], names: [], values: [] },
+      { ingredients: [], nutrition: { details: null, items: [{ label: "Old", value: "secret" }] }, names: [], values: [] }
+  ].map((fixture, i) => ({ ...fixture, i })))("round trips Legacy shape $i on metadata save", async fixture => {
+      const service = new PublicMenuService(prisma as never, flags, { get: () => undefined } as never);
+      const i = fixture.i;
+      const id = "legacy-shape-" + i;
+      expect((await put(id, draft())).status).toBe(200);
+      await prisma.product.update({ where: { id }, data: { ingredients: JSON.parse(JSON.stringify(fixture.ingredients)),
+        nutrition: JSON.parse(JSON.stringify(fixture.nutrition)) } });
+      const current = await existing(id);
+      expect(current.product.ingredients.map(x => x.name)).toEqual(fixture.names);
+      expect(current.product.mealDetails.map(x => x.value)).toEqual(fixture.values);
+      current.product.description = "Edited separately";
+      expect((await put(id, current)).status).toBe(200);
+      const row = await prisma.product.findUniqueOrThrow({ where: { id } });
+      expect(row.ingredients).toEqual(fixture.ingredients);
+      expect(row.nutrition).toEqual(fixture.nutrition);
+      const visible = (await service.products("editor-r1")).find(p => p.id === id)!;
+      expect((visible.ingredients as { name: string }[]).map(x => x.name)).toEqual(fixture.names);
+      if (i === 1) expect(visible.nutrition).toMatchObject({ details: [{ label: "Weight", value: "0" }] });
+      if (i === 2) expect(visible.nutrition).toMatchObject({ details: [{ label: "Vegan", valueType: "PRESENCE" }] });
+      if (i === 4 || i === 7) expect(visible.nutrition).toMatchObject({ details: [] });
+      if (i === 6 || i === 7) {
+        const unsafe = await existing(id);
+        unsafe.libraryReadVersion = 1;
+        unsafe.product.mealDetails = [{ label: "Weight", value: "123", icon: "scale" }];
+        expect((await put(id, unsafe)).status).toBe(400);
+        expect((await prisma.product.findUniqueOrThrow({ where: { id } })).nutrition).toEqual(fixture.nutrition);
+      }
+  });
+
+  it("requires an informed replacement to clear a historical direct array", async () => {
+    const id = "legacy-direct-clear";
+    expect((await put(id, draft())).status).toBe(200);
+    await prisma.product.update({ where: { id }, data: { nutrition: [{ label: "Weight", value: 240 }] } });
+    const clear = await existing(id);
+    clear.product.mealDetails = [];
+    expect((await put(id, clear)).status).toBe(400);
+    clear.libraryReadVersion = 1;
+    expect((await put(id, clear)).status).toBe(200);
+    expect((await existing(id)).product.mealDetails).toEqual([]);
+  });
+
   it("rejects missing, unvalidated and foreign media", async () => {
     await prisma.mediaAsset.create({ data: { restaurantId: "editor-r2", url: "/uploads/foreign.jpg", type: "IMAGE" } });
     for (const url of ["/uploads/missing.jpg", "/uploads/foreign.jpg", "javascript:alert(1)", "https://example.test/active.svg"]) {
