@@ -46,3 +46,10 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 - Hours/About/Feedback are exclusive, collapsible in-drawer sections; changing sections preserves the feedback draft. AR/EN uses the existing persisted menu language.
 - Anonymous Dashboard feedback: three successful submissions per visitor and restaurant in a rolling 12-hour window; 20 attempts per IP/restaurant in ten minutes. Shared PostgreSQL enforcement, no raw identifiers stored. Clearing browser storage can create a new visitor; the separate IP safety limit remains.
 - WhatsApp link opening is not a sent-message receipt. Financial confirmations in acceptance tests are synthetic and isolated.
+
+## Track B scalability deferrals — 2026-11-23
+
+- A2 Excel import/export and legacy library backfill await agreement on Track A data ownership and contracts.
+- A8 media/library paging awaits agreement on search and retrieval of selected items outside the current page.
+- A1 retiring the unlimited legacy product-list contract requires a consumer inventory and a separate compatibility decision.
+- A1 server-side on-demand picker search awaits evidence that the lightweight paged picker is insufficient at actual catalog sizes.

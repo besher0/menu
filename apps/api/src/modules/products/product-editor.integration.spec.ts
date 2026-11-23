@@ -682,6 +682,27 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const after=await prisma.product.findMany({where:{restaurantId:"editor-r1",categoryId:"management-category",deletedAt:null},orderBy:{sortOrder:"asc"}});
     expect(after.map(x=>x.id)).toEqual([records[1].id,records[0].id,...records.slice(2).map(x=>x.id)]);
   });
+  it("commits only one conflicting reorder and rejects an outdated product version",async()=>{
+    const categoryId="reorder-concurrency";
+    await prisma.category.create({data:{id:categoryId,restaurantId:"editor-r1",name:"Race",slug:categoryId}});
+    await prisma.product.createMany({data:[0,1,2].map(i=>({id:"race-order-"+i,restaurantId:"editor-r1",categoryId,slug:"race-order-"+i,name:"Race "+i,basePrice:10,sortOrder:i}))});
+    const changes=(ranks:number[])=>ranks.map((sortOrder,i)=>({id:"race-order-"+i,sortOrder,expectedSortOrder:i,expectedEditVersion:0}));
+    const send=(items:ReturnType<typeof changes>)=>fetch(origin+"/dashboard/products/reorder",{method:"PATCH",
+      headers:{authorization:"Bearer "+owner,"x-restaurant-id":"editor-r1","content-type":"application/json"},
+      body:JSON.stringify({response:"ack",categoryId,items})});
+    const sorted=await fetch(origin+"/dashboard/products?view=order&categoryId="+categoryId,{
+      headers:{authorization:"Bearer "+owner,"x-restaurant-id":"editor-r1"}});
+    expect((await sorted.json()).data.data).toEqual([0,1,2].map(i=>({id:"race-order-"+i,sortOrder:i,editVersion:0})));
+    const proposed=[changes([2,0,1]),changes([1,2,0])];
+    const responses=await Promise.all(proposed.map(send));
+    expect(responses.map(r=>r.status).sort()).toEqual([200,409]);
+    const winner=responses.findIndex(r=>r.ok);
+    expect((await responses[winner].json()).data).toEqual({updated:3});
+    const current=()=>prisma.product.findMany({where:{categoryId},select:{id:true,sortOrder:true},orderBy:{id:"asc"}});
+    const saved=await current();expect(saved.map(r=>r.sortOrder)).toEqual(proposed[winner].map(r=>r.sortOrder));
+    const stale=saved.map((row,i)=>({...row,expectedSortOrder:row.sortOrder,sortOrder:i,expectedEditVersion:i===2?1:0}));
+    expect((await send(stale)).status).toBe(409);expect(await current()).toEqual(saved);
+  });
   it("appends new Legacy and V2 products after the destination tail, excluding deleted/foreign rows",async()=>{
     await prisma.category.createMany({data:[{id:"order-destination",restaurantId:"editor-r1",name:"QA Tail",slug:"order-destination",sortOrder:95},{id:"order-empty",restaurantId:"editor-r1",name:"QA Empty",slug:"order-empty",sortOrder:96}]});
     await prisma.product.createMany({data:[{id:"tail-a",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-a",name:"QA Tail A",basePrice:10,currency:"SYP",sortOrder:4},{id:"tail-b",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-b",name:"QA Tail B",basePrice:10,currency:"SYP",sortOrder:8},{id:"tail-deleted",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-deleted",name:"Deleted",basePrice:10,currency:"SYP",sortOrder:999,deletedAt:new Date()}]});

@@ -14,6 +14,7 @@ import { approvedModelFormat, allowedImageReference } from "../media/asset-refer
 import { ProductLibraryService } from "../media/product-library.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateProductDto } from "./dto/create-product.dto";
+import { ReorderProductItemDto, ReorderProductsDto } from "./dto/reorder-products.dto";
 import { ListProductsQueryDto } from "./dto/list-products-query.dto";
 import { initialNetworkSetupConfiguration, isUnpricedNetworkSetup } from "./network-setup-configuration";
 
@@ -53,6 +54,22 @@ export class ProductsService {
       throw new BadRequestException("Invalid product page or limit");
     }
     return { page, limit };
+  }
+
+  async orderPage(restaurantId: string, query: ListProductsQueryDto) {
+    const { page, limit } = this.boundedPage(query);
+    if (query.categoryId === undefined) throw new BadRequestException("Specify the category to reorder");
+    // An explicit empty category selects only unassigned products.
+    const where = { restaurantId, deletedAt: null, categoryId: query.categoryId || null };
+    const [total, data] = await Promise.all([
+      this.prisma.product.count({ where }),
+      this.prisma.product.findMany({
+        where, select: { id: true, sortOrder: true, editVersion: true },
+        orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }, { id: "asc" }],
+        skip: (page - 1) * limit, take: limit
+      })
+    ]);
+    return { data, meta: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) } };
   }
 
   async choices(restaurantId: string, query: ListProductsQueryDto) {
@@ -565,27 +582,51 @@ export class ProductsService {
     });
   }
 
-  async reorder(restaurantId: string, items: Array<{ id: string; sortOrder: number }>) {
-    await this.prisma.$transaction(async tx => {
-      const catalog = await tx.product.findMany({
-        where: { restaurantId, deletedAt: null }, select: { id: true, categoryId: true }
-      });
-      const ranks = new Map(items.map(item => [item.id, item.sortOrder]));
-      const selected = catalog.filter(row => ranks.has(row.id));
-      if (!items.length || selected.length !== items.length) throw new BadRequestException("Invalid reorder scope");
-      if (new Set(ranks.values()).size !== items.length) throw new BadRequestException("Duplicate ranks");
-      if (selected.length !== catalog.length) {
-        const category = selected[0].categoryId;
-        if (selected.some(row => row.categoryId !== category) ||
-            catalog.some(row => row.categoryId === category && !ranks.has(row.id))) {
-          throw new BadRequestException("Submit the complete catalog or one complete category");
+  async reorder(restaurantId: string, items: ReorderProductItemDto[], options: Pick<ReorderProductsDto, "response" | "categoryId"> = {}) {
+    const compact = options.response === "ack";
+    const proposed = new Map(items.map(item => [item.id, item]));
+    if (!items.length || proposed.size !== items.length || new Set(items.map(item => item.sortOrder)).size !== items.length) {
+      throw new BadRequestException("Submit unique products and ranks");
+    }
+    if (compact && (options.categoryId === undefined || items.some(item =>
+      !Number.isInteger(item.expectedSortOrder) || !Number.isInteger(item.expectedEditVersion)))) {
+      throw new BadRequestException("Category and observed versions are required");
+    }
+    try {
+      await this.prisma.$transaction(async tx => {
+        const catalog = await tx.product.findMany({
+          where: { restaurantId, deletedAt: null, ...(compact ? { categoryId: options.categoryId } : {}) },
+          select: { id: true, categoryId: true, sortOrder: true, editVersion: true }
+        });
+        const selected = catalog.filter(row => proposed.has(row.id));
+        if (compact && (selected.length !== items.length || selected.length !== catalog.length || selected.some(row => {
+          const item = proposed.get(row.id)!;
+          return row.sortOrder !== item.expectedSortOrder || row.editVersion !== item.expectedEditVersion;
+        }))) throw new ConflictException("Category order changed; reload and retry");
+        if (selected.length !== items.length) throw new BadRequestException("Invalid reorder scope");
+        if (selected.length !== catalog.length) {
+          const category = selected[0].categoryId;
+          if (selected.some(row => row.categoryId !== category) || catalog.some(row => row.categoryId === category && !proposed.has(row.id))) {
+            throw new BadRequestException("Submit the complete catalog or one complete category");
+          }
         }
+        const ranks = JSON.stringify(items.map(({ id, sortOrder }) => ({ id, rank: sortOrder })));
+        const updated = await tx.$executeRaw`
+          UPDATE "Product" AS p
+          SET "sortOrder" = r.rank, "updatedAt" = statement_timestamp() AT TIME ZONE 'UTC'
+          FROM jsonb_to_recordset(${ranks}::jsonb) AS r(id text, rank integer)
+          WHERE p.id = r.id AND p."restaurantId" = ${restaurantId} AND p."deletedAt" IS NULL
+        `;
+        if (updated !== items.length) throw new ConflictException("Product scope changed");
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError &&
+          (error.code === "P2034" || (error.code === "P2010" && ["40001", "40P01"].includes(String(error.meta?.code))))) {
+        throw new ConflictException("Concurrent catalog update; reload and retry");
       }
-      for (const item of items) {
-        await tx.product.update({ where: { id: item.id, restaurantId }, data: { sortOrder: item.sortOrder } });
-      }
-    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-
+      throw error;
+    }
+    if (compact) return { updated: items.length };
     return this.list(restaurantId, { page: 1, limit: Math.max(items.length, 20), sort: "sortOrder" });
   }
 

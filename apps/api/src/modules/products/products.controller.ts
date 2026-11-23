@@ -44,6 +44,7 @@ export class ProductsController {
 
   @Get()
   list(@Req() request: AppRequest, @Query() query: ListProductsQueryDto) {
+    if (query.view === "order") return this.productsService.orderPage(request.restaurant!.id, query);
     if (query.view === "choices") return this.productsService.choices(request.restaurant!.id, query);
     return this.productsService.list(request.restaurant!.id, query);
   }
@@ -84,7 +85,7 @@ export class ProductsController {
   @Patch("reorder")
   reorder(@Req() request: AppRequest, @Body() dto: ReorderProductsDto) {
     if (request.user?.role !== "SUPER_ADMIN" && request.restaurant?.role !== "OWNER") throw new ForbiddenException();
-    return this.productsService.reorder(request.restaurant!.id, dto.items);
+    return this.productsService.reorder(request.restaurant!.id, dto.items, dto);
   }
 
   @Get("ingredients")

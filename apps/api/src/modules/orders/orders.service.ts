@@ -8,9 +8,11 @@ export class OrdersService {
   async list(restaurantId: string) {
     const orders = await this.prisma.order.findMany({
       where: { restaurantId },
-      include: {
-        branch: true,
-        items: true
+      select: {
+        id: true, customerName: true, customerPhone: true, totalAmount: true,
+        currency: true, status: true, source: true, createdAt: true,
+        branch: { select: { name: true } },
+        items: { select: { id: true, name: true, quantity: true, unitPrice: true, totalPrice: true, options: true, note: true } }
       },
       orderBy: { createdAt: "desc" },
       take: 50
