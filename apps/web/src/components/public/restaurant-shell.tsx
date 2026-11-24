@@ -62,6 +62,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
     alive.current = true;
     let cancelled = false, busy = false, lastAttempt = Date.now();
     let activeRequest: AbortController | null = null;
+    let validated: { snapshot: PublicMenuData; etag: string } | undefined;
     async function refresh() {
       if (cancelled || busy || document.visibilityState !== "visible" || !navigator.onLine || Date.now() - lastAttempt < freshnessMs) return;
       busy = true; lastAttempt = Date.now();
@@ -69,14 +70,20 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
       const timeout = window.setTimeout(() => controller.abort(), 10_000);
       const observation = beginSnapshot?.();
       try {
-        const value = await getPublicMenu(tenant, controller.signal, observation?.received);
+        const current = snapshotRef.current;
+        let etag = validated?.snapshot === current ? validated.etag : undefined;
+        const value = await getPublicMenu(tenant, controller.signal, observation?.received, {
+          current, etag, remember: tag => { etag = tag ?? undefined; }
+        });
         if (cancelled) return;
         if (!validSnapshot(value, tenant)) throw new Error("Public snapshot scope mismatch");
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
         // configuration caches are invalidated even when summaries are identical.
         const compareStart = observation ? performance.now() : 0;
-        const unchanged = JSON.stringify(value) === JSON.stringify(snapshotRef.current);
+        const unchanged = value === snapshotRef.current || JSON.stringify(value) === JSON.stringify(snapshotRef.current);
+        // Bind the validator to the exact representation the shell will retain.
+        validated = etag ? { etag, snapshot: unchanged ? snapshotRef.current : value } : undefined;
         observation?.finish(unchanged ? "unchanged" : "changed", performance.now() - compareStart);
         if (unchanged) {
           deferred.current = null; configurations.clear(); setStatus("ready"); return;
@@ -85,6 +92,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
         else applySnapshot(value);
       } catch (error) {
         if (!cancelled) {
+          validated = undefined;
           deferred.current = null;
           setStatus(current => isPublicMenuNotFoundError(error) ? "unavailable"
             : current === "unavailable" || current === "scope-changed" ? current : "stale");

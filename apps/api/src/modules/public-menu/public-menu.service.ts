@@ -76,7 +76,7 @@ export class PublicMenuService {
 
     const [features, configurationCapabilityEnabled, menus] = await Promise.all([
       this.featureFlags.listFeatures(restaurant.id),
-      this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION"),
+      this.catalogConfigurationEnabled(restaurant),
       this.prisma.menu.findMany({
         where: { restaurantId: restaurant.id, status: "PUBLISHED" },
         include: {
@@ -156,7 +156,7 @@ export class PublicMenuService {
     const restaurant = await this.findPublicRestaurant(restaurantSlug);
     const [features, configurationCapabilityEnabled] = await Promise.all([
       this.featureFlags.listFeatures(restaurant.id),
-      this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION")
+      this.catalogConfigurationEnabled(restaurant)
     ]);
     return this.serializeProducts(
       restaurant.id,
@@ -758,6 +758,14 @@ export class PublicMenuService {
     };
   }
 
+  private async catalogConfigurationEnabled(restaurant: {
+    id: string;
+    products: readonly { configurationVersion: number; configurationTree: unknown }[];
+  }) {
+    if (!restaurant.products.some(p => p.configurationVersion > 0 && p.configurationTree !== null)) return false;
+    return this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION");
+  }
+
   private async serializeProducts(
     restaurantId: string,
     products: any[],
@@ -766,10 +774,7 @@ export class PublicMenuService {
     currency: string,
     capabilityEnabled: boolean
   ) {
-    const hasNetworkCandidates = products.some(
-      (product) => product.configurationVersion > 0 && product.configurationTree !== null
-    );
-    const catalog = capabilityEnabled && hasNetworkCandidates
+    const catalog = capabilityEnabled
       ? preparePublicConfigurationCatalog({
           restaurantId, currency, capabilityEnabled,
           catalogProducts: await this.configurationCatalogProducts(restaurantId)

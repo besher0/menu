@@ -356,16 +356,33 @@ export function isPublicMenuNotFoundError(error: unknown) {
   return error instanceof PublicMenuApiError && error.kind === "not-found";
 }
 
-async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length: string | null) => void): Promise<T> {
+interface Revalidation<T> {
+  current: T;
+  etag?: string;
+  remember(etag: string | null): void;
+}
+
+async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length: string | null) => void,
+  revalidation?: Revalidation<T>): Promise<T> {
   try {
     // Preview-only server rendering can use the loopback API while browsers use
     // the same-origin /api proxy behind an authenticated external preview.
     const apiUrl = typeof window === "undefined" && process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
       ? process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
       : API_URL;
-    const response = await fetch(`${apiUrl}${path}`, {
-      cache: "no-store", signal
+    const url = `${apiUrl}${path}`;
+    // Custom request headers on a cross-origin API would add a CORS preflight.
+    const sameOrigin = revalidation && typeof window !== "undefined"
+      && new URL(url, window.location.href).origin === window.location.origin;
+    const validator = sameOrigin ? revalidation.etag : undefined;
+    const response = await fetch(url, {
+      cache: "no-store", signal,
+      ...(validator ? { headers: { "If-None-Match": validator, "Cache-Control": "max-age=0" } } : {})
     });
+    if (response.status === 304 && validator && revalidation) {
+      received?.("0");
+      return revalidation.current;
+    }
 
     if (!response.ok) {
       if (response.status === 404) {
@@ -376,6 +393,7 @@ async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length:
     }
 
     const payload = (await response.json()) as ApiResponse<T> | T;
+    if (sameOrigin) revalidation.remember(response.headers.get("etag"));
     if (received) {
       try { received(response.headers.get("content-length")); } catch { /* Optional diagnostics. */ }
     }
@@ -389,9 +407,10 @@ async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length:
   }
 }
 
-export async function getPublicMenu(slug: string, signal?: AbortSignal, received?: (length: string | null) => void): Promise<PublicMenuData> {
+export async function getPublicMenu(slug: string, signal?: AbortSignal, received?: (length: string | null) => void,
+  revalidation?: Revalidation<PublicMenuData>): Promise<PublicMenuData> {
   // One canonical read URL. Keep track=0 during rolling updates with older APIs.
-  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`, signal, received);
+  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`, signal, received, revalidation);
 }
 
 export async function getPublicProductConfiguration(
