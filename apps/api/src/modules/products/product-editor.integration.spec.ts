@@ -13,6 +13,9 @@ import { PrismaService } from "../prisma/prisma.service";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { ProductEditorService } from "./product-editor.service";
 import { ProductsService } from "./products.service";
+import { AdminController } from "../admin/admin.controller";
+import { AdminService } from "../admin/admin.service";
+import { GlobalRoleGuard } from "../../common/guards/global-role.guard";
 import { ProductsController } from "./products.controller";
 import { ProductsImportService } from "./products-import.service";
 import { ProductConfigurationService } from "./product-configuration.service";
@@ -115,8 +118,8 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     ] });
     @Module({
       imports: [JwtModule.register({ secret: randomBytes(32).toString("hex"), signOptions: { expiresIn: "1h" } })],
-      controllers: [ProductsController, DashboardController, MediaController, BuilderController], providers: [
-        JwtAuthGuard, RestaurantContextGuard, { provide: PrismaService, useValue: prisma },
+      controllers: [AdminController, ProductsController, DashboardController, MediaController, BuilderController], providers: [
+        GlobalRoleGuard, { provide: AdminService, useValue: {listRestaurants: () => prisma.restaurant.findMany({select:{id:true,slug:true,name:true}})} }, JwtAuthGuard, RestaurantContextGuard, { provide: PrismaService, useValue: prisma },
         DashboardService, { provide: FeatureFlagsService, useValue: flags },
         MediaWriteGuard, ProductLibraryService, BuilderService,
         { provide: MediaStorageService, inject: [ConfigService], useFactory: (config: ConfigService) => {
@@ -818,4 +821,94 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     });
     expect(result.stdout).toContain("V62_BROWSER_PASS");
   }, (process.env.V62_REFERENCE_HTML ? 920_000 : 490_000) + Number(process.env.UNIFIED_EDITOR_DEMO_SECONDS ?? 0) * 1000);
+  it("manages central definitions with role checks, versioned saves and stable types", async () => {
+    const call = (path: string, method: string, token: string, body?: object) =>
+      fetch(origin + "/admin/library/" + path, {method, headers: {Authorization: "Bearer " + token,
+        "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
+    const payload = {adminName: "صوص BBQ", displayName: "صوص البيت"};
+    expect((await fetch(origin + "/admin/library/ingredients")).status).toBe(401);
+    for (const [method,path] of [["POST","ingredients"],["PATCH","ingredients/editor-ingredient"],["DELETE","ingredients/editor-ingredient"]])
+      expect((await call(path,method,owner,method === "DELETE" ? undefined : payload)).status).toBe(403);
+    expect((await call("ingredients","POST",admin,{...payload,adminName:"BBQ"})).status).toBe(400);
+    expect((await call("ingredients","POST",admin,{...payload,imageUrl:"/uploads/absent.png"})).status).toBe(400);
+    const created=await call("ingredients","POST",admin,payload);
+    expect(created.status).toBe(201);
+    const item=(await created.json()).data;
+    expect((await call("ingredients","POST",admin,payload)).status).toBe(409);
+    const names=["صوص أول","صوص ثاني"];
+    const saves=await Promise.all(names.map(displayName=>call("ingredients/"+item.id,"PATCH",admin,{displayName,expectedUpdatedAt:item.updatedAt})));
+    expect(saves.map(r=>r.status).sort()).toEqual([200,409]);
+    const latest=(await saves.find(r=>r.ok)!.json()).data;
+    expect((await call("ingredients/"+item.id,"PATCH",admin,{expectedUpdatedAt:latest.updatedAt,isActive:false})).ok).toBe(true);
+    expect((await app.get(ProductLibraryService).listIngredients()).data.some(x=>x.id===item.id)).toBe(false);
+    expect((await call("ingredients/"+item.id,"PATCH",admin,{isActive:true})).ok).toBe(true);
+    for(const type of ["VALUE","PRESENCE"]) {
+      const res=await call("meal-details","POST",admin,{adminName:"تفصيل "+type, valueType:type});
+      expect(res.status).toBe(201);
+      const detail=(await res.json()).data;
+      expect(detail).toMatchObject({value:null,valueType:type});
+      expect((await call("meal-details/"+detail.id,"PATCH",admin,{valueType:type==="VALUE"?"PRESENCE":"VALUE"})).status).toBe(400);
+      expect((await call("meal-details/"+detail.id,"PATCH",admin,{value:"500"})).status).toBe(400);
+    }
+  });
+
+  it("previews old name-only Excel rows without borrowing a VALUE or promoting local names", async () => {
+    await prisma.mealDetailLibraryItem.create({data:{id:"a2-old-weight",adminName:"وزن تاريخي",adminNameNormalized:"وزن تاريخي",displayName:"الوزن",value:"950 g",valueType:"VALUE"}});
+    const book=new ExcelJS.Workbook(),sheet=book.addWorksheet("Products");
+    sheet.addRow([...PRODUCT_IMPORT_COLUMNS]);
+    sheet.addRow(["","Historical value","One",100,"",false,false,"","","وزن تاريخي"]);
+    sheet.addRow(["","Presence row","One",100,"",false,false,"","","تفصيل PRESENCE"]);
+    sheet.addRow(["","Unknown local","One",100,"",false,false,"","مكون محلي فقط",""]);
+    const bytes=await book.xlsx.writeBuffer(),form=new FormData();
+    form.append("file",new Blob([bytes as never]),"library-a2.xlsx");
+    const before=await prisma.ingredientLibraryItem.count();
+    const res=await fetch(origin+"/dashboard/products/import/preview",{method:"POST",headers:{Authorization:"Bearer "+admin,"x-restaurant-id":"editor-r1"},body:form});
+    expect(res.status).toBe(201);
+    const preview=(await res.json()).data;
+    expect(preview.summary.invalidRows).toBe(2);
+    expect(preview.summary.validRows).toBe(1);
+    expect(JSON.stringify(preview.rows)).toContain("يحتاج قيمة خاصة بالصنف");
+    expect(await prisma.ingredientLibraryItem.count()).toBe(before);
+  });
+
+  it("plans, removes, verifies and restores only proven links in a disposable database", async () => {
+    const productId="cleanup-mixed";
+    const lib=await prisma.ingredientLibraryItem.create({data:{id:"a2-old-mint",adminName:"نعنع",adminNameNormalized:"نعنع",displayName:"نعنع"}});
+    expect((await put(productId,draft())).ok).toBe(true);
+    const local={name:"نعنع",recipe:"local"};
+    await prisma.product.update({where:{id:productId},data:{ingredients:{items:[local,{libraryId:lib.id,name:"نعنع"}]},nutrition:{weight:250}}});
+    const file=resolve(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY!, "..", "cleanup-manifest.json");
+    const cli=(act:string,digest?:string,manifest=file)=>promisify(execFile)(process.execPath,[
+      resolve(__dirname,"../../../prisma/library-cleanup.cjs"),act,manifest,...(digest?[digest]:[])]);
+    const before=await prisma.product.findUniqueOrThrow({where:{id:productId}});
+    const ambiguousFile=file+".ambiguous";
+    await prisma.product.update({where:{id:productId},data:{ingredients:[{libraryId:lib.id,note:"independent"}]}});
+    const ambiguous=JSON.parse((await cli("plan",undefined,ambiguousFile)).stdout);
+    expect(ambiguous.blockers).toBeGreaterThan(0);
+    await expect(cli("apply",ambiguous.digest,ambiguousFile)).rejects.toThrow();
+    await prisma.product.update({where:{id:productId},data:{ingredients:before.ingredients as object}});
+    const plan=JSON.parse((await cli("plan")).stdout);
+    expect(plan.products).toBeGreaterThan(0);
+    expect(plan.blockers).toBe(0);
+    expect(await prisma.product.findUniqueOrThrow({where:{id:productId}})).toMatchObject({ingredients:before.ingredients,editVersion:before.editVersion});
+    await expect(cli("apply","bad-digest")).rejects.toThrow();
+    await cli("apply",plan.digest);
+    await cli("apply",plan.digest);
+    await cli("verify",plan.digest);
+    const after=await prisma.product.findUniqueOrThrow({where:{id:productId}});
+    expect(after).toMatchObject({ingredients:{items:[local]},nutrition:before.nutrition,name:before.name,currency:before.currency,
+      configurationTree:before.configurationTree,editVersion:before.editVersion+1});
+    expect(after.basePrice?.toString()).toBe(before.basePrice?.toString());
+    expect(await prisma.ingredientLibraryItem.count()).toBe(0);
+    expect(await prisma.mealDetailLibraryItem.count()).toBe(0);
+    const template=await fetch(origin+"/dashboard/products/import/template",{headers:{Authorization:"Bearer "+admin,"x-restaurant-id":"editor-r1"}});
+    expect(template.ok).toBe(true);
+    expect(await prisma.ingredientLibraryItem.count()).toBe(0);
+    expect(await prisma.mealDetailLibraryItem.count()).toBe(0);
+    await cli("restore",plan.digest);
+    await cli("restore",plan.digest);
+    expect(await prisma.product.findUniqueOrThrow({where:{id:productId}})).toMatchObject({ingredients:before.ingredients,nutrition:before.nutrition});
+    expect(await prisma.ingredientLibraryItem.findUniqueOrThrow({where:{id:lib.id}})).toEqual(lib);
+  },60000);
+
 });

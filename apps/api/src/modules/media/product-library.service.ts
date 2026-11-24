@@ -18,6 +18,7 @@ export type MealDetailSnapshot = {
   displayName: string;
   label: string;
   value: string;
+  valueType?: "VALUE" | "PRESENCE";
   icon: string;
   iconUrl: string;
 };
@@ -28,11 +29,6 @@ export class ProductLibraryService {
 
   normalizeAdminName(value: string) {
     return value.trim().toLocaleLowerCase();
-  }
-
-  async backfillLegacyLibrary() {
-    await this.backfillLegacyIngredients();
-    await this.backfillLegacyMealDetails();
   }
 
   async listIngredients(options: { includeInactive?: boolean } = {}) {
@@ -49,9 +45,10 @@ export class ProductLibraryService {
   }
 
   async createIngredient(dto: UpsertIngredientLibraryItemDto) {
-    const adminName = this.requiredName(dto.adminName, "Admin name is required");
+    const adminName = this.adminName(dto.adminName);
     const displayName = this.requiredName(dto.displayName ?? dto.adminName, "Display name is required");
 
+    await this.validateImage(dto.imageUrl);
     try {
       return await this.prisma.ingredientLibraryItem.create({
         data: {
@@ -64,20 +61,23 @@ export class ProductLibraryService {
       });
     } catch (error) {
       this.handleDatabaseError(error);
-      this.handleUniqueError(error, "Ingredient admin name already exists");
+      this.handleUniqueError(error, "الاسم الإداري مستخدم لمكوّن آخر.");
       throw error;
     }
   }
 
   async updateIngredient(id: string, dto: UpsertIngredientLibraryItemDto) {
     try {
-      await this.findIngredient(id);
-      const adminName = dto.adminName !== undefined ? this.requiredName(dto.adminName, "Admin name is required") : undefined;
+      const current = await this.findIngredient(id);
+      const version = this.updateVersion(current.updatedAt, dto.expectedUpdatedAt);
+      const adminName = dto.adminName !== undefined && dto.adminName !== current.adminName ? this.adminName(dto.adminName) : undefined;
       const displayName = dto.displayName !== undefined ? this.requiredName(dto.displayName, "Display name is required") : undefined;
 
+      if (dto.imageUrl !== undefined && dto.imageUrl !== current.imageUrl) await this.validateImage(dto.imageUrl);
       return await this.prisma.ingredientLibraryItem.update({
-        where: { id },
+        where: { id, updatedAt: current.updatedAt },
         data: {
+          updatedAt: version,
           ...(adminName ? { adminName, adminNameNormalized: this.normalizeAdminName(adminName) } : {}),
           ...(displayName ? { displayName } : {}),
           ...(dto.imageUrl !== undefined ? { imageUrl: this.cleanOptional(dto.imageUrl) } : {}),
@@ -86,7 +86,7 @@ export class ProductLibraryService {
       });
     } catch (error) {
       this.handleDatabaseError(error);
-      this.handleUniqueError(error, "Ingredient admin name already exists");
+      this.handleUniqueError(error, "الاسم الإداري مستخدم لمكوّن آخر.");
       throw error;
     }
   }
@@ -119,16 +119,18 @@ export class ProductLibraryService {
   }
 
   async createMealDetail(dto: UpsertMealDetailLibraryItemDto) {
-    const adminName = this.requiredName(dto.adminName, "Admin name is required");
+    const adminName = this.adminName(dto.adminName);
     const displayName = this.requiredName(dto.displayName ?? dto.adminName, "Display name is required");
 
+    await this.validateImage(dto.iconUrl);
+    if (this.cleanOptional(dto.value)) throw new BadRequestException("تُحدّد قيمة التفصيل لكل صنف.");
     try {
       return await this.prisma.mealDetailLibraryItem.create({
         data: {
           adminName,
           adminNameNormalized: this.normalizeAdminName(adminName),
           displayName,
-          value: this.cleanOptional(dto.value),
+          value: null,
           valueType: dto.valueType ?? "VALUE",
           icon: this.cleanOptional(dto.icon) ?? "utensils",
           iconUrl: this.cleanOptional(dto.iconUrl),
@@ -137,24 +139,29 @@ export class ProductLibraryService {
       });
     } catch (error) {
       this.handleDatabaseError(error);
-      this.handleUniqueError(error, "Meal detail admin name already exists");
+      this.handleUniqueError(error, "اسم التفصيل مستخدم بالفعل.");
       throw error;
     }
   }
 
   async updateMealDetail(id: string, dto: UpsertMealDetailLibraryItemDto) {
     try {
-      await this.findMealDetail(id);
-      const adminName = dto.adminName !== undefined ? this.requiredName(dto.adminName, "Admin name is required") : undefined;
+      const current = await this.findMealDetail(id);
+      const version = this.updateVersion(current.updatedAt, dto.expectedUpdatedAt);
+      if (dto.valueType !== undefined && dto.valueType !== current.valueType)
+        throw new BadRequestException("نوع التفصيل ثابت بعد الإنشاء. أنشئ تعريفاً جديداً لتغيير النوع.");
+      if (dto.value !== undefined && this.cleanOptional(dto.value) !== current.value)
+        throw new BadRequestException("تُحدّد قيمة التفصيل لكل صنف.");
+      const adminName = dto.adminName !== undefined && dto.adminName !== current.adminName ? this.adminName(dto.adminName) : undefined;
       const displayName = dto.displayName !== undefined ? this.requiredName(dto.displayName, "Display name is required") : undefined;
 
+      if (dto.iconUrl !== undefined && dto.iconUrl !== current.iconUrl) await this.validateImage(dto.iconUrl);
       return await this.prisma.mealDetailLibraryItem.update({
-        where: { id },
+        where: { id, updatedAt: current.updatedAt },
         data: {
+          updatedAt: version,
           ...(adminName ? { adminName, adminNameNormalized: this.normalizeAdminName(adminName) } : {}),
           ...(displayName ? { displayName } : {}),
-          ...(dto.value !== undefined ? { value: this.cleanOptional(dto.value) } : {}),
-          ...(dto.valueType !== undefined ? { valueType: dto.valueType } : {}),
           ...(dto.icon !== undefined ? { icon: this.cleanOptional(dto.icon) ?? "utensils" } : {}),
           ...(dto.iconUrl !== undefined ? { iconUrl: this.cleanOptional(dto.iconUrl) } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {})
@@ -162,7 +169,7 @@ export class ProductLibraryService {
       });
     } catch (error) {
       this.handleDatabaseError(error);
-      this.handleUniqueError(error, "Meal detail admin name already exists");
+      this.handleUniqueError(error, "اسم التفصيل مستخدم بالفعل.");
       throw error;
     }
   }
@@ -253,6 +260,7 @@ export class ProductLibraryService {
     adminName: string;
     displayName: string;
     value: string | null;
+    valueType?: string;
     icon: string;
     iconUrl: string | null;
   }): MealDetailSnapshot {
@@ -261,7 +269,9 @@ export class ProductLibraryService {
       adminName: item.adminName,
       displayName: item.displayName,
       label: item.displayName,
-      value: item.value ?? "",
+      // A definition cannot supply a product-specific value, including historical defaults.
+      value: "",
+      ...(item.valueType === "PRESENCE" || item.valueType === "VALUE" ? { valueType: item.valueType } : {}),
       icon: item.icon || "utensils",
       iconUrl: item.iconUrl ?? ""
     };
@@ -279,247 +289,28 @@ export class ProductLibraryService {
     return item;
   }
 
-  private async backfillLegacyIngredients() {
-    await this.createMissingIngredients(await this.collectLegacyIngredients());
+  private adminName(value?: string) {
+    const name = this.requiredName(value, "الاسم الإداري مطلوب");
+    if (![...name].some(char => /\p{Script=Arabic}/u.test(char) && /\p{Letter}/u.test(char)))
+      throw new BadRequestException("يجب أن يتضمن الاسم الإداري حرفاً عربياً.");
+    return name;
   }
 
-  private async collectLegacyIngredients() {
-    const products = await this.prisma.product.findMany({
-      where: { deletedAt: null },
-      select: { ingredients: true },
-      orderBy: { updatedAt: "desc" }
-    });
-    const drafts = new Map<string, { adminName: string; displayName: string; imageUrl: string }>();
-
-    for (const product of products) {
-      const ingredients = this.legacyArray(product.ingredients);
-      if (!ingredients.length) continue;
-
-      for (const item of ingredients) {
-        const normalized = this.normalizeLegacyIngredient(item);
-        if (!normalized) continue;
-
-        const adminName = normalized.adminName || normalized.displayName || normalized.name;
-        const key = this.normalizeAdminName(adminName);
-        if (!key) continue;
-
-        const existing = drafts.get(key);
-        if (existing) {
-          if (!existing.imageUrl && normalized.imageUrl) existing.imageUrl = normalized.imageUrl;
-          if (!existing.displayName && normalized.displayName) existing.displayName = normalized.displayName;
-          continue;
-        }
-
-        drafts.set(key, {
-          adminName,
-          displayName: normalized.displayName || normalized.name || adminName,
-          imageUrl: normalized.imageUrl
-        });
-      }
-    }
-
-    return drafts;
+  private updateVersion(current: Date, expected?: string) {
+    if (expected !== undefined && current.getTime() !== Date.parse(expected))
+      throw new ConflictException("تغيّر التعريف في جلسة أخرى. أعد فتحه قبل الحفظ.");
+    return new Date(Math.max(Date.now(), current.getTime() + 1));
   }
 
-  private async backfillLegacyMealDetails() {
-    await this.createMissingMealDetails(await this.collectLegacyMealDetails());
-  }
-
-  private async collectLegacyMealDetails() {
-    const products = await this.prisma.product.findMany({
-      where: { deletedAt: null },
-      select: { nutrition: true },
-      orderBy: { updatedAt: "desc" }
-    });
-    const drafts = new Map<string, { adminName: string; displayName: string; value: string; icon: string; iconUrl: string }>();
-
-    for (const product of products) {
-      for (const detail of this.normalizeLegacyMealDetails(product.nutrition)) {
-        const adminName = detail.adminName || detail.displayName || detail.label;
-        const key = this.normalizeAdminName(adminName);
-        if (!key) continue;
-
-        const existing = drafts.get(key);
-        if (existing) {
-          if (!existing.value && detail.value) existing.value = detail.value;
-          if ((!existing.icon || existing.icon === "utensils") && detail.icon) existing.icon = detail.icon;
-          if (!existing.iconUrl && detail.iconUrl) existing.iconUrl = detail.iconUrl;
-          continue;
-        }
-
-        drafts.set(key, {
-          adminName,
-          displayName: detail.displayName || detail.label || adminName,
-          value: detail.value,
-          icon: detail.icon,
-          iconUrl: detail.iconUrl
-        });
-      }
-    }
-
-    return drafts;
-  }
-
-  private async createMissingIngredients(drafts: Map<string, { adminName: string; displayName: string; imageUrl: string }>) {
-    const keys = Array.from(drafts.keys());
-    if (!keys.length) return;
-
-    const existing = await this.prisma.ingredientLibraryItem.findMany({
-      where: { adminNameNormalized: { in: keys } },
-      select: { adminNameNormalized: true }
-    });
-    const existingKeys = new Set(existing.map((item) => item.adminNameNormalized));
-
-    await Promise.all(keys
-      .filter((key) => !existingKeys.has(key))
-      .map(async (key) => {
-        const draft = drafts.get(key)!;
-        try {
-          await this.prisma.ingredientLibraryItem.create({
-            data: {
-              adminName: draft.adminName,
-              adminNameNormalized: key,
-              displayName: draft.displayName,
-              imageUrl: this.cleanOptional(draft.imageUrl),
-              isActive: true
-            }
-          });
-        } catch (error) {
-          if (!this.isUniqueError(error)) throw error;
-        }
-      }));
-  }
-
-  private async createMissingMealDetails(
-    drafts: Map<string, { adminName: string; displayName: string; value: string; icon: string; iconUrl: string }>
-  ) {
-    const keys = Array.from(drafts.keys());
-    if (!keys.length) return;
-
-    const existing = await this.prisma.mealDetailLibraryItem.findMany({
-      where: { adminNameNormalized: { in: keys } },
-      select: { adminNameNormalized: true }
-    });
-    const existingKeys = new Set(existing.map((item) => item.adminNameNormalized));
-
-    await Promise.all(keys
-      .filter((key) => !existingKeys.has(key))
-      .map(async (key) => {
-        const draft = drafts.get(key)!;
-        try {
-          await this.prisma.mealDetailLibraryItem.create({
-            data: {
-              adminName: draft.adminName,
-              adminNameNormalized: key,
-              displayName: draft.displayName,
-              value: this.cleanOptional(draft.value),
-              icon: this.cleanOptional(draft.icon) ?? "utensils",
-              iconUrl: this.cleanOptional(draft.iconUrl),
-              isActive: true
-            }
-          });
-        } catch (error) {
-          if (!this.isUniqueError(error)) throw error;
-        }
-      }));
-  }
-
-  private normalizeLegacyIngredient(item: Prisma.JsonValue) {
-    if (typeof item === "string") {
-      const name = item.trim();
-      return name ? { name, displayName: name, adminName: "", imageUrl: "" } : null;
-    }
-
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      return null;
-    }
-
-    const record = item as Record<string, Prisma.JsonValue>;
-    const displayName = this.scalarText(record.displayName);
-    const adminName = this.scalarText(record.adminName);
-    const name = this.scalarText(record.name) || displayName || this.scalarText(record.label) || this.scalarText(record.title) || this.scalarText(record.value);
-    const imageUrl = typeof record.imageUrl === "string" ? record.imageUrl.trim() : "";
-
-    return name || adminName ? { name: name || adminName, displayName: displayName || name || adminName, adminName, imageUrl } : null;
-  }
-
-  private normalizeLegacyMealDetails(nutrition: Prisma.JsonValue | null) {
-    if (Array.isArray(nutrition)) {
-      return nutrition
-        .map((item) => this.normalizeLegacyMealDetailItem(item))
-        .filter((item): item is { label: string; displayName: string; adminName: string; value: string; icon: string; iconUrl: string } => Boolean(item));
-    }
-
-    if (!nutrition || typeof nutrition !== "object") return [];
-
-    const record = nutrition as Record<string, Prisma.JsonValue>;
-    const details = this.legacyArray(record.details);
-    const detailItems = details.length ? details : this.legacyArray(record.items);
-    if (detailItems.length) {
-      return detailItems
-        .map((item) => this.normalizeLegacyMealDetailItem(item))
-        .filter((item): item is { label: string; displayName: string; adminName: string; value: string; icon: string; iconUrl: string } => Boolean(item));
-    }
-
-    return [
-      this.legacyMealDetail(record.weight, "الوزن التقريبي", "scale"),
-      this.legacyMealDetail(record.protein, "نوع البروتين", "drumstick"),
-      this.legacyMealDetail(record.breadType, "نوع الخبز", "wheat"),
-      this.legacyMealDetail(record.spice, "مستوى الحدة", "flame")
-    ].filter((item): item is { label: string; displayName: string; adminName: string; value: string; icon: string; iconUrl: string } => Boolean(item));
-  }
-
-  private normalizeLegacyMealDetailItem(item: Prisma.JsonValue) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) {
-      return null;
-    }
-
-    const record = item as Record<string, Prisma.JsonValue>;
-    const displayName = this.scalarText(record.displayName);
-    const adminName = this.scalarText(record.adminName);
-    const label = this.scalarText(record.label) || displayName || this.scalarText(record.name) || this.scalarText(record.title);
-    const value = this.scalarText(record.value) || this.scalarText(record.amount);
-    const icon = typeof record.icon === "string" && record.icon.trim() ? record.icon.trim() : "utensils";
-    const iconUrl = typeof record.iconUrl === "string" && record.iconUrl.trim()
-      ? record.iconUrl.trim()
-      : typeof record.imageUrl === "string" && record.imageUrl.trim()
-        ? record.imageUrl.trim()
-        : "";
-
-    return label || value || adminName ? { label: label || adminName, displayName: displayName || label || adminName, adminName, value, icon, iconUrl } : null;
-  }
-
-  private legacyMealDetail(value: Prisma.JsonValue | undefined, label: string, icon: string) {
-    const normalizedValue = this.scalarText(value);
-    return normalizedValue ? { label, displayName: label, adminName: "", value: normalizedValue, icon, iconUrl: "" } : null;
-  }
-
-  private legacyArray(value: Prisma.JsonValue | undefined | null): Prisma.JsonValue[] {
-    if (Array.isArray(value)) return value;
-    if (!value || typeof value !== "object") return [];
-
-    const record = value as Record<string, Prisma.JsonValue>;
-    if (Array.isArray(record.items)) return record.items;
-    if (Array.isArray(record.data)) return record.data;
-    if (Array.isArray(record.values)) return record.values;
-    if (
-      this.scalarText(record.adminName) ||
-      this.scalarText(record.displayName) ||
-      this.scalarText(record.name) ||
-      this.scalarText(record.label) ||
-      this.scalarText(record.title) ||
-      this.scalarText(record.value)
-    ) {
-      return [value];
-    }
-    return [];
-  }
-
-  private scalarText(value: Prisma.JsonValue | undefined | null) {
-    if (typeof value === "string") return value.trim();
-    if (typeof value === "number" && Number.isFinite(value)) return String(value);
-    if (typeof value === "boolean") return value ? "true" : "false";
-    return "";
+  private async validateImage(raw?: string | null) {
+    const url = raw?.trim();
+    if (!url) return;
+    if (/^\/assets\/(?:public|brand)\/(?:[\w-]+\/)*[\w-]+\.(png|jpe?g|webp|gif)$/i.test(url)) return;
+    if (!/^\/uploads\/[\w.-]+$/.test(url) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/uploads\/[\w.-]+$/i.test(url) && !/^https:\/\//i.test(url))
+      throw new BadRequestException("رابط الصورة غير صالح.");
+    const asset = await this.prisma.mediaAsset.findFirst({ where: { url, type: { in: ["IMAGE", "PNG_ICON"] },
+      size: { gt: 0 }, mimeType: { in: ["image/png", "image/jpeg", "image/webp", "image/gif"] } }, select: { id: true } });
+    if (!asset) throw new BadRequestException("اختر صورة مرفوعة إلى المكتبة.");
   }
 
   private uniqueNames(names: string[]) {
@@ -555,6 +346,7 @@ export class ProductLibraryService {
 
   private handleDatabaseError(error: unknown) {
     const maybeError = error as { code?: string; name?: string; message?: string };
+    if (maybeError.code === "P2025") throw new ConflictException("تغيّر التعريف في جلسة أخرى. أعد فتحه قبل الحفظ.");
     if (
       maybeError.code === "P1001" ||
       maybeError.name === "PrismaClientInitializationError" ||
@@ -564,7 +356,4 @@ export class ProductLibraryService {
     }
   }
 
-  private isUniqueError(error: unknown) {
-    return error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
-  }
 }

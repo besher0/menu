@@ -48,12 +48,12 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await service.createIngredient({ adminName: "Cheese", displayName: "جبنة", imageUrl: "" });
+    await service.createIngredient({ adminName: "جبنة BBQ", displayName: "جبنة", imageUrl: "" });
 
     expect(prisma.ingredientLibraryItem.create).toHaveBeenCalledWith({
       data: {
-        adminName: "Cheese",
-        adminNameNormalized: "cheese",
+        adminName: "جبنة BBQ",
+        adminNameNormalized: "جبنة bbq",
         displayName: "جبنة",
         imageUrl: null,
         isActive: true
@@ -72,7 +72,7 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await expect(service.createIngredient({ adminName: "Cheese", displayName: "Cheese" })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.createIngredient({ adminName: "جبنة BBQ", displayName: "Cheese" })).rejects.toBeInstanceOf(ConflictException);
   });
 
   it("resolves ingredient snapshots from the global active library", async () => {

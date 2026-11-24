@@ -311,8 +311,6 @@ export class ProductsImportService {
   }
 
   private async loadContext(restaurantId: string): Promise<ImportContext> {
-    await this.productLibrary.backfillLegacyLibrary();
-
     const [restaurant, categories, ingredients, mealDetails, productCount, productLimit, maxSort, moodOptions] = await Promise.all([
       this.prisma.restaurant.findUniqueOrThrow({
         where: { id: restaurantId },
@@ -371,6 +369,11 @@ export class ProductsImportService {
 
       const resolvedIngredients = this.resolveLibraryItems(row.ingredientNames, context.ingredients, "المكون", errors);
       const resolvedMealDetails = this.resolveLibraryItems(row.mealDetailNames, context.mealDetails, "تفاصيل الوجبة", errors);
+
+      for (const detail of resolvedMealDetails) {
+        if (detail.valueType === "VALUE" && !detail.value.trim())
+          errors.push(`التفصيل "${detail.displayName}" يحتاج قيمة خاصة بالصنف. أضفه من محرر المنتج.`);
+      }
 
       return {
         ...row,
