@@ -46,3 +46,9 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 - Hours/About/Feedback are exclusive, collapsible in-drawer sections; changing sections preserves the feedback draft. AR/EN uses the existing persisted menu language.
 - Anonymous Dashboard feedback: three successful submissions per visitor and restaurant in a rolling 12-hour window; 20 attempts per IP/restaurant in ten minutes. Shared PostgreSQL enforcement, no raw identifiers stored. Clearing browser storage can create a new visitor; the separate IP safety limit remains.
 - WhatsApp link opening is not a sent-message receipt. Financial confirmations in acceptance tests are synthetic and isolated.
+
+
+## Library Track A — 2026-11-24
+
+- P0 active, pending founder review: product Excel data integrity (A3). XLSX v2 enables imports and exports for the authenticated owner of the selected restaurant and Super Admin. This supersedes the admin-only Excel access described above. Other roles retain their restrictions.
+- P0 deferred: Cloudinary → Cloudflare R2 migration. Independent of Excel acceptance; reopening requires separate approval. Preserve existing delivery and uploads.

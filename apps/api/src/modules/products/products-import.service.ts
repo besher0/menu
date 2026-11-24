@@ -1,4 +1,5 @@
 import { BadRequestException, Inject, Injectable, StreamableFile } from "@nestjs/common";
+import { linkedSelections, planSelections, type Catalog } from "./import/workbook-library";
 import ExcelJS from "exceljs";
 import { Prisma } from "@prisma/client";
 import { validateCurrencyAmount } from "@menu/shared";
@@ -11,7 +12,7 @@ import { ProductLibraryService } from "../media/product-library.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   parseProductImportWorkbook,
-  PRODUCT_IMPORT_COLUMNS,
+  PRODUCT_V2_COLUMNS, SELECTION_COLUMNS, parseMoodSelection, workbookImageDigest,
   PRODUCT_IMPORT_LIMITS,
   ProductImportMoodOption,
   ProductImportParsedImage,
@@ -19,11 +20,15 @@ import {
 } from "./import/product-import-parser";
 import { ProductsService } from "./products.service";
 
+function revisionOf(product: { editVersion: number; updatedAt: Date }) {
+  return `${product.editVersion}@${product.updatedAt.toISOString()}`;
+}
+
 type ImportContext = {
   restaurant: { id: string; currency: string };
   categories: Map<string, Array<{ id: string; name: string }>>;
-  ingredients: Map<string, ReturnType<ProductLibraryService["ingredientSnapshot"]>>;
-  mealDetails: Map<string, ReturnType<ProductLibraryService["mealDetailSnapshot"]>>;
+  ingredients: Catalog;
+  mealDetails: Catalog;
   moodOptions: Array<{ key: string; label: string }>;
   currentProductCount: number;
   productLimit: number | null;
@@ -32,8 +37,11 @@ type ImportContext = {
 
 type ValidatedImportRow = ProductImportParsedRow & {
   categoryId: string | null;
-  resolvedIngredients: ReturnType<ProductLibraryService["ingredientSnapshot"]>[];
-  resolvedMealDetails: ReturnType<ProductLibraryService["mealDetailSnapshot"]>[];
+  ingredients?: Prisma.InputJsonValue[];
+  details?: Prisma.InputJsonValue[];
+  existingId?: string;
+  expectedVersion?: { editVersion: number; updatedAt: Date };
+  changes: Prisma.ProductUncheckedUpdateInput;
   isValid: boolean;
 };
 
@@ -54,12 +62,17 @@ export class ProductsImportService {
 
   async template(restaurantId: string) {
     const context = await this.loadContext(restaurantId);
+    const workbook = this.makeWorkbook(context);
+    return this.download(workbook, "products-import-template.xlsx");
+  }
+
+  private makeWorkbook(context: ImportContext) {
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Menu Dashboard";
     workbook.created = new Date();
 
     const products = workbook.addWorksheet("Products", { views: [{ rightToLeft: true }] });
-    products.addRow([...PRODUCT_IMPORT_COLUMNS]);
+    products.addRow([...PRODUCT_V2_COLUMNS]);
     products.columns = [
       { width: 18 },
       { width: 28 },
@@ -70,7 +83,7 @@ export class ProductsImportService {
       { width: 14 },
       { width: Math.max(22, context.moodOptions.length * 7) },
       { width: 36 },
-      { width: 36 }
+      { width: 36 }, { width: 40 }, { width: 29 }
     ];
     products.getRow(1).font = { bold: true };
     const moodLabels = context.moodOptions.map((item) => item.label).join("، ");
@@ -94,27 +107,24 @@ export class ProductsImportService {
     const instructions = workbook.addWorksheet("Instructions", { views: [{ rightToLeft: true }] });
     instructions.addRows([
       ["طريقة الاستخدام"],
-      ["1. املأ Sheet Products فقط، ولا تضف restaurantId."],
-      ["2. ضع صور المنتج كصور embedded داخل الخلية/منطقة العمود A في نفس صف المنتج."],
-      ["3. أسماء الأقسام والمكونات وتفاصيل الوجبة يجب أن تطابق اسم الإدارة."],
-      ["4. قيم true/false يجب كتابتها بالإنكليزي، والفراغ يعني false."],
-      ["5. شو مزاجك اليوم يقبل true,,true حسب الترتيب، أو أسماء الخيارات مباشرة مفصولة بفواصل."],
+      ["للإضافة املأ Products. اختر مفتاحاً فريداً مثل meal-1 إذا أردت ربط اختيارات مكتبة."],
+      ["في Selections اكتب مفتاح الصنف ثم النوع والمعرّف من Catalog، والقيمة للصنف عند اختيار VALUE فقط."],
+      ["رتّب اختيارات الصنف بترتيب صفوفها. احفظ صفاً مستقلاً لكل مكوّن أو تفصيل."],
+      ["للتعديل صدّر الأصناف أولاً واترك مفتاح id: ونسخة التعديل كما هما."],
+      ["في عمودي المكونات والتفاصيل تعني Library اعتماد قائمة Selections ولو كانت فارغة. الفراغ بلا اختيارات يحافظ على القائمة."],
+      ["الصور المضمّنة في A متاحة للأصناف الجديدة. صور الأصناف الموجودة تُدار من محرر الصنف."],
+      ["للأعلام استخدم true أو false. لا تغيّر سعر صنف الشبكة عبر Excel."],
       ["خيارات شو مزاجك اليوم المتاحة", moodLabels || "لا يوجد خيارات حالياً"],
       [],
       ["الأقسام المتاحة"],
       ...Array.from(context.categories.values()).flat().map((category) => [category.name]),
       [],
-      ["مكتبة المكونات - اسم الإدارة"],
-      ...Array.from(context.ingredients.values()).map((item) => [item.adminName, `يظهر للزبون: ${item.displayName}`]),
-      [],
-      ["تفاصيل الوجبة - اسم الإدارة"],
-      ...Array.from(context.mealDetails.values()).map((item) => [item.adminName, `يظهر للزبون: ${item.displayName}`, item.value]),
-      [],
       ["ترتيب شو مزاجك اليوم"],
       ...context.moodOptions.map((item, index) => [`${index + 1}`, item.key, item.label])
     ]);
-    instructions.columns = [{ width: 32 }, { width: 36 }, { width: 24 }];
+    instructions.columns = [{ width: 92 }, { width: 36 }, { width: 24 }];
 
+    instructions.getColumn(1).alignment = { wrapText: true, vertical: "middle" };
     const mood = workbook.addWorksheet("Mood Options", { views: [{ rightToLeft: true }] });
     mood.addRow(["الترتيب", "اسم الإدارة / المفتاح", "الاسم الظاهر"]);
     context.moodOptions.forEach((item, index) => {
@@ -123,19 +133,35 @@ export class ProductsImportService {
     mood.columns = [{ width: 14 }, { width: 32 }, { width: 32 }];
     mood.getRow(1).font = { bold: true };
 
+    const selections = workbook.addWorksheet("Selections", { views: [{ rightToLeft: true, state: "frozen", ySplit: 1 }] });
+    selections.addRow([...SELECTION_COLUMNS]);
+    selections.columns = [38, 18, 38, 30, 32].map(width => ({ width }));
+    selections.getRow(1).font = { bold: true };
+    const catalog = workbook.addWorksheet("Catalog", { views: [{ rightToLeft: true }] });
+    catalog.addRow(["النوع", "معرّف المكتبة", "اسم الإدارة", "اسم العرض"]);
+    for (const { snapshot, active } of [...context.ingredients.values(), ...context.mealDetails.values()]) {
+      if (active) catalog.addRow(["label" in snapshot ? snapshot.valueType : "INGREDIENT", snapshot.libraryId, snapshot.adminName, snapshot.displayName]);
+    }
+    catalog.columns = [18, 38, 36, 36].map(width => ({ width }));
+    catalog.getRow(1).font = { bold: true };
     const meta = workbook.addWorksheet("__meta");
     meta.state = "hidden";
-    meta.addRow(["templateVersion", "1"]);
+    meta.addRow(["templateVersion", "2"]);
+    meta.addRow(["restaurant", context.restaurant.id]);
     context.moodOptions.forEach((item, index) => {
       meta.addRow(["mood", index + 1, item.key, item.label]);
     });
 
+    return workbook;
+  }
+
+  private async download(workbook: ExcelJS.Workbook, filename: string) {
     const buffer = await workbook.xlsx.writeBuffer();
     return {
       __raw: true,
       value: new StreamableFile(Buffer.from(buffer), {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        disposition: `attachment; filename="products-import-template.xlsx"`
+        disposition: `attachment; filename="${filename}"`
       })
     };
   }
@@ -145,6 +171,7 @@ export class ProductsImportService {
     const exportedProducts = await this.prisma.product.findMany({
       where: { restaurantId, deletedAt: null },
       select: {
+        id: true, editVersion: true, updatedAt: true,
         name: true,
         description: true,
         basePrice: true,
@@ -163,29 +190,13 @@ export class ProductsImportService {
       orderBy: [{ category: { sortOrder: "asc" } }, { sortOrder: "asc" }, { createdAt: "desc" }]
     });
 
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Menu Dashboard";
-    workbook.created = new Date();
-
-    const products = workbook.addWorksheet("Products", { views: [{ rightToLeft: true }] });
-    products.addRow([...PRODUCT_IMPORT_COLUMNS]);
-    products.columns = [
-      { width: 18 },
-      { width: 28 },
-      { width: 24 },
-      { width: 14 },
-      { width: 40 },
-      { width: 16 },
-      { width: 14 },
-      { width: Math.max(22, context.moodOptions.length * 7) },
-      { width: 36 },
-      { width: 36 }
-    ];
-    products.getRow(1).font = { bold: true };
-
-    let imageBudget = 32 * 1024 * 1024;
-    for (const product of exportedProducts) {
-      const row = products.addRow([
+    const workbook = this.makeWorkbook(context);
+    const products = workbook.getWorksheet("Products")!;
+    const selections = workbook.getWorksheet("Selections")!;
+    let imageBudget = Math.floor(PRODUCT_IMPORT_LIMITS.maxFileBytes / 2);
+    for (const [index, product] of exportedProducts.entries()) {
+      const row = products.getRow(index + 2);
+      row.values = [
         "",
         product.name,
         product.category?.name ?? "",
@@ -194,12 +205,16 @@ export class ProductsImportService {
         product.isPopular ? "true" : "false",
         product.isNew ? "true" : "false",
         this.parseStoredMoodKeys(product.moodKey).join(", "),
-        this.exportLibraryNames(product.ingredients, ["adminName", "displayName", "name"]).join(", "),
-        this.exportMealDetailNames(product.nutrition).join(", ")
-      ]);
+        "Library", "Library", `id:${product.id}`, revisionOf(product)
+      ];
+      for (const selection of [
+        ...linkedSelections(product.ingredients, product.nutrition, context.ingredients, false),
+        ...linkedSelections(product.ingredients, product.nutrition, context.mealDetails, true)
+      ]) selections.addRow([`id:${product.id}`, selection.kind, selection.id, selection.value, selection.name]);
       const images = await this.loadExportImages(restaurantId, product.images.map((image) => image.url), imageBudget);
       imageBudget -= images.reduce((total, item) => total + item.buffer.length, 0);
       if (images.length) {
+        workbook.getWorksheet("__meta")!.addRow(["images", `id:${product.id}`, workbookImageDigest(images)]);
         row.height = 42;
         images.forEach((image, imageIndex) => {
           const imageId = workbook.addImage({ buffer: image.buffer as any, extension: image.extension });
@@ -211,38 +226,22 @@ export class ProductsImportService {
       }
     }
 
-    const meta = workbook.addWorksheet("__meta");
-    meta.state = "hidden";
-    meta.addRow(["templateVersion", "1"]);
-    context.moodOptions.forEach((item, index) => {
-      meta.addRow(["mood", index + 1, item.key, item.label]);
-    });
-
-    const buffer = await workbook.xlsx.writeBuffer();
-    return {
-      __raw: true,
-      value: new StreamableFile(Buffer.from(buffer), {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        disposition: `attachment; filename="products-export.xlsx"`
-      })
-    };
+    return this.download(workbook, "products-export.xlsx");
   }
 
   async preview(restaurantId: string, file: Express.Multer.File) {
     this.assertExcelFile(file);
     const context = await this.loadContext(restaurantId);
     const parsed = await this.parseWorkbookOrThrow(file.buffer, context.moodOptions);
-    const validatedRows = this.validateRows(parsed.rows, context);
-    const validRows = validatedRows.filter((row) => row.isValid).length;
-    const globalErrors = [...parsed.globalErrors, ...this.limitErrors(context, validRows)];
-
+    const { rows: validatedRows, globalErrors } = await this.plan(parsed, context, this.prisma);
+    const validRows = validatedRows.filter(row => row.isValid).length;
     return {
       summary: {
         totalRows: validatedRows.length,
         validRows,
         invalidRows: validatedRows.length - validRows,
         imagesCount: parsed.totalImages,
-        wouldImport: globalErrors.length ? 0 : validRows,
+        wouldImport: globalErrors.length || validRows !== validatedRows.length ? 0 : validRows,
         maxProducts: context.productLimit,
         currentProducts: context.currentProductCount,
         remainingProducts: context.productLimit === null ? null : Math.max(0, context.productLimit - context.currentProductCount),
@@ -254,30 +253,34 @@ export class ProductsImportService {
   }
 
   async import(restaurantId: string, userId: string | undefined, file: Express.Multer.File) {
-    const preview = await this.preview(restaurantId, file);
-    if (preview.globalErrors.length || preview.rows.some((row) => !row.isValid)) {
-      throw new BadRequestException({
-        message: "يوجد أخطاء في الملف. أصلح الأخطاء ثم حاول مرة ثانية.",
-        preview
-      });
-    }
-
-    const context = await this.loadContext(restaurantId);
-    const parsed = await this.parseWorkbookOrThrow(file.buffer, context.moodOptions);
-    const rows = this.validateRows(parsed.rows, context).filter((row) => row.isValid);
+    this.assertExcelFile(file);
+    const initial = await this.loadContext(restaurantId);
+    const parsed = await this.parseWorkbookOrThrow(file.buffer, initial.moodOptions);
     const uploaded: StoredUpload[] = [];
-
     try {
-      const rowUploads = new Map<number, StoredUpload[]>();
-      for (const row of rows) {
-        const uploads = await this.uploadRowImages(row.images, row.name);
-        uploads.forEach((upload) => uploaded.push(upload));
-        rowUploads.set(row.rowNumber, uploads);
+      const byRow = new Map<number, StoredUpload[]>();
+      if (parsed.rows.some(row => row.images.length && !row.key.startsWith("id:"))) {
+        const valid = this.requireValid(await this.plan(parsed, initial, this.prisma));
+        for (const row of valid) {
+          if (!row.existingId && row.images.length)
+            byRow.set(row.rowNumber, await this.uploadRowImages(row.images, row.name, uploaded));
+        }
       }
-
-      await this.prisma.$transaction(async (tx) => {
-        for (const [rowIndex, row] of rows.entries()) {
-          const mediaAssets = await this.createMediaAssets(tx, restaurantId, userId, row, rowUploads.get(row.rowNumber) ?? []);
+      const count = await this.prisma.$transaction(async tx => {
+        const context = await this.loadContext(restaurantId, tx);
+        const rows = this.requireValid(await this.plan(parsed, context, tx));
+        let nextSortOrder = context.nextSortOrder;
+        for (const row of rows) {
+          if (row.existingId) {
+            if (Object.keys(row.changes).length) {
+              const result = await tx.product.updateMany({ where: { id: row.existingId, restaurantId,
+                ...row.expectedVersion, deletedAt: null }, data: { ...row.changes, editVersion: { increment: 1 } } });
+              if (result.count !== 1) throw new BadRequestException("تغيّر الصنف. أعد التصدير.");
+            }
+            continue;
+          }
+          const uploads = byRow.get(row.rowNumber) ?? [];
+          const mediaAssets = await this.createMediaAssets(tx, restaurantId, userId, row, uploads);
           await this.productsService.createImportedProduct(tx, restaurantId, {
             categoryId: row.categoryId!,
             name: row.name,
@@ -288,58 +291,68 @@ export class ProductsImportService {
             isPopular: row.isPopular,
             isNew: row.isNew,
             moodKeys: row.moodKeys,
-            ingredients: row.resolvedIngredients as Prisma.InputJsonValue[],
-            nutrition: { details: row.resolvedMealDetails } as Prisma.InputJsonValue,
+            ingredients: row.ingredients ?? [],
+            nutrition: { details: row.details ?? [] } as Prisma.InputJsonValue,
             images: mediaAssets.map((media, imageIndex) => ({
               mediaId: media.id,
               url: media.url,
               altText: `${row.name} ${imageIndex + 1}`
             })),
-            sortOrder: context.nextSortOrder + rowIndex
+            sortOrder: nextSortOrder++
           });
         }
+        return rows.length;
       }, {
+        isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
         maxWait: 10000,
         timeout: 60000
       });
 
-      return { importedCount: rows.length };
+      return { importedCount: count };
     } catch (error) {
       await Promise.all(uploaded.map((upload) => this.storage.cleanupStoredUpload(upload)));
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034")
+        throw new BadRequestException("تغيّرت البيانات أثناء الاستيراد. أعد المعاينة.");
       throw error;
     }
   }
 
-  private async loadContext(restaurantId: string): Promise<ImportContext> {
+  private requireValid(plan: {rows: ValidatedImportRow[]; globalErrors: string[]}) {
+    if (!plan.rows.length || plan.globalErrors.length || plan.rows.some(row => !row.isValid)) {
+      throw new BadRequestException({ message: "تعذّر استيراد الملف. أعد المعاينة وصحّح الأخطاء.",
+        preview: { globalErrors: plan.globalErrors, rows: plan.rows.map(row => this.serializePreviewRow(row)) } });
+    }
+    return plan.rows;
+  }
+
+  private async loadContext(restaurantId: string, db: Prisma.TransactionClient = this.prisma): Promise<ImportContext> {
     const [restaurant, categories, ingredients, mealDetails, productCount, productLimit, maxSort, moodOptions] = await Promise.all([
-      this.prisma.restaurant.findUniqueOrThrow({
+      db.restaurant.findUniqueOrThrow({
         where: { id: restaurantId },
         select: { id: true, currency: true }
       }),
-      this.prisma.category.findMany({
+      db.category.findMany({
         where: { restaurantId, deletedAt: null, isActive: true },
         select: { id: true, name: true },
         orderBy: { sortOrder: "asc" }
       }),
-      this.prisma.ingredientLibraryItem.findMany({
-        where: { isActive: true },
+      db.ingredientLibraryItem.findMany({
         orderBy: { adminName: "asc" }
       }),
-      this.prisma.mealDetailLibraryItem.findMany({
-        where: { isActive: true },
+      db.mealDetailLibraryItem.findMany({
         orderBy: { adminName: "asc" }
       }),
-      this.prisma.product.count({ where: { restaurantId, deletedAt: null } }),
-      this.featureFlags.getFeatureLimit(restaurantId, "MAX_PRODUCTS"),
-      this.prisma.product.aggregate({ where: { restaurantId, deletedAt: null }, _max: { sortOrder: true } }),
-      this.loadMoodOptions(restaurantId)
+      db.product.count({ where: { restaurantId, deletedAt: null } }),
+      this.featureFlags.getFeatureLimit(restaurantId, "MAX_PRODUCTS", db),
+      db.product.aggregate({ where: { restaurantId, deletedAt: null }, _max: { sortOrder: true } }),
+      this.loadMoodOptions(restaurantId, db)
     ]);
 
     return {
       restaurant,
       categories: this.groupByNormalizedName(categories),
-      ingredients: new Map(ingredients.map((item) => [item.adminNameNormalized, this.productLibrary.ingredientSnapshot(item)])),
-      mealDetails: new Map(mealDetails.map((item) => [item.adminNameNormalized, this.productLibrary.mealDetailSnapshot(item)])),
+      ingredients: new Map(ingredients.map((item) => [item.id, { snapshot: this.productLibrary.ingredientSnapshot(item), active: item.isActive }])),
+      mealDetails: new Map(mealDetails.map((item) => [item.id, { snapshot: this.productLibrary.mealDetailSnapshot(item), active: item.isActive }])),
       moodOptions,
       currentProductCount: productCount,
       productLimit,
@@ -347,9 +360,29 @@ export class ProductsImportService {
     };
   }
 
-  private validateRows(rows: ProductImportParsedRow[], context: ImportContext): ValidatedImportRow[] {
-    return rows.map((row) => {
+  private async plan(parsed: Awaited<ReturnType<typeof parseProductImportWorkbook>>, context: ImportContext, db: Prisma.TransactionClient) {
+    const { id: restaurantId } = context.restaurant;
+    const globalErrors = [...parsed.globalErrors];
+    if (parsed.tenant && parsed.tenant !== restaurantId) globalErrors.push("هذا الملف يخص مطعماً آخر.");
+    const ids = parsed.rows.filter(row => row.key.startsWith("id:")).map(row => row.key.slice(3));
+    const products = await db.product.findMany({ where: { restaurantId, deletedAt: null, id: { in: ids } },
+      select: { id: true, editVersion: true, updatedAt: true, name: true, categoryId: true, category: { select: { name: true } },
+        ingredients: true, nutrition: true, basePrice: true, description: true, isPopular: true, isNew: true,
+        moodKey: true, configurationVersion: true, configurationTree: true } });
+    const byId = new Map(products.map(p => [p.id,p]));
+    const nameKey = (category: string | null, name: string) => JSON.stringify([category,this.normalize(name)]);
+    const names = parsed.rows.some(row => !row.key.startsWith("id:")) ? await db.product.findMany({
+      where: { restaurantId, deletedAt: null }, select: { categoryId: true, name: true }
+    }) : [];
+    const existingNames = new Set(names.map(p => nameKey(p.categoryId,p.name)));
+    const newNames = new Set<string>();
+    const rows = parsed.rows.map((row): ValidatedImportRow => {
       const errors = [...row.errors];
+      const existing = row.key.startsWith("id:") ? byId.get(row.key.slice(3)) : undefined;
+      if (row.key.startsWith("id:") && !existing) errors.push("الصنف غير موجود في هذا المطعم.");
+      const changes: Prisma.ProductUncheckedUpdateInput = {};
+      if (row.name.length > 200 && row.name !== existing?.name) errors.push("اسم الصنف يتجاوز 200 حرف.");
+      if (row.description.length > 10000 && row.description !== existing?.description) errors.push("الوصف يتجاوز 10000 حرف.");
       if (row.basePrice !== null && row.basePriceRaw) {
         const currencyIssues = validateCurrencyAmount(row.basePriceRaw.replace(",", "."), context.restaurant.currency, "$row.basePrice");
         if (currencyIssues.length) errors.push(currencyIssues[0].code === "SYP_FRACTIONAL_PRICE"
@@ -357,51 +390,63 @@ export class ProductsImportService {
           : "Product price is invalid for the restaurant currency.");
       }
       const categoryMatches = context.categories.get(this.normalize(row.categoryName)) ?? [];
-      const categoryId = categoryMatches.length === 1 ? categoryMatches[0].id : null;
+      const sameCategory = existing && (existing.category?.name ?? "") === row.categoryName;
+      const categoryId = sameCategory ? existing.categoryId : categoryMatches.length === 1 ? categoryMatches[0].id : null;
+      if (!sameCategory && !categoryId) errors.push(`القسم "${row.categoryName}" غير معروف أو مكرر.`);
+      const key = nameKey(categoryId, row.name);
+      if (!existing && (newNames.has(key) || existingNames.has(key)))
+        errors.push("الصنف موجود أو مكرر. للتعديل استخدم الملف المصدّر بهوية الصنف.");
+      if (!existing) newNames.add(key);
 
-      if (row.categoryName && !categoryMatches.length) {
-        errors.push(`القسم "${row.categoryName}" غير موجود لهذا المطعم`);
+      const ingredients = planSelections(row, context.ingredients, false, existing?.ingredients, existing?.nutrition, errors);
+      const details = planSelections(row, context.mealDetails, true, existing?.ingredients, existing?.nutrition, errors);
+      const mood = parseMoodSelection(row.moodText, context.moodOptions);
+      const savedMood = this.parseStoredMoodKeys(existing?.moodKey ?? null);
+      const sameMood = existing && row.moodText === savedMood.join(", ");
+      if (!sameMood) errors.push(...mood.errors.filter(error => !errors.includes(error)));
+      if (existing) {
+        if (ingredients) changes.ingredients = ingredients;
+        if (details) {
+          const root = existing.nutrition;
+          const nutrition = root && typeof root === "object" && !Array.isArray(root) ? { ...root } : {};
+          if (nutrition.details === undefined) delete nutrition.items;
+          changes.nutrition = { ...nutrition, details } as Prisma.InputJsonObject;
+        }
+        if (!sameCategory) {
+          changes.categoryId = categoryId;
+          changes.sortOrder = context.nextSortOrder + row.rowNumber;
+        }
+        if (row.name !== existing.name) changes.name = row.name;
+        if (row.description !== (existing.description ?? "")) changes.description = row.description || null;
+        if (row.isNew !== existing.isNew) changes.isNew = row.isNew;
+        if (row.isPopular !== existing.isPopular) changes.isPopular = row.isPopular;
+        if (!sameMood) changes.moodKey = mood.keys.length > 1 ? JSON.stringify(mood.keys) : mood.keys[0] ?? null;
+        if (row.basePriceRaw ? row.basePrice !== null && !existing.basePrice?.equals(row.basePriceRaw.replace(",", ".")) : existing.basePrice !== null) {
+          if (existing.configurationTree || existing.configurationVersion) errors.push("عدّل سعر الصنف المكوّن من محرر الصنف.");
+          else if (!row.basePriceRaw) errors.push("السعر مطلوب.");
+          else changes.basePrice = row.basePriceRaw.replace(",", ".");
+        }
+        if (row.revision !== revisionOf(existing) && Object.keys(changes).length)
+          errors.push("تغيّر الصنف منذ التصدير. صدّر ملفاً حديثاً قبل التعديل.");
       }
-
-      if (categoryMatches.length > 1) {
-        errors.push(`القسم "${row.categoryName}" غير واضح بسبب تكرار الاسم`);
+      const ingredientNames = [...row.ingredientNames];
+      const mealDetailNames = [...row.mealDetailNames];
+      for (const selection of row.selections) {
+        const isIngredient = selection.kind === "INGREDIENT";
+        const catalog = isIngredient ? context.ingredients : context.mealDetails;
+        const label = catalog.get(selection.id)?.snapshot.adminName ?? selection.id;
+        (isIngredient ? ingredientNames : mealDetailNames).push([label, selection.value].filter(Boolean).join(" · "));
       }
-
-      const resolvedIngredients = this.resolveLibraryItems(row.ingredientNames, context.ingredients, "المكون", errors);
-      const resolvedMealDetails = this.resolveLibraryItems(row.mealDetailNames, context.mealDetails, "تفاصيل الوجبة", errors);
-
-      for (const detail of resolvedMealDetails) {
-        if (detail.valueType === "VALUE" && !detail.value.trim())
-          errors.push(`التفصيل "${detail.displayName}" يحتاج قيمة خاصة بالصنف. أضفه من محرر المنتج.`);
-      }
-
-      return {
-        ...row,
-        errors,
-        categoryId,
-        resolvedIngredients,
-        resolvedMealDetails,
-        isValid: errors.length === 0
-      };
+      return { ...row, ingredientNames, mealDetailNames, moodKeys: sameMood ? savedMood : mood.keys, errors, categoryId, ingredients, details,
+        existingId: existing?.id, expectedVersion: existing && { editVersion: existing.editVersion, updatedAt: existing.updatedAt },
+        changes, isValid: errors.length === 0 };
     });
-  }
-
-  private resolveLibraryItems<T>(names: string[], lookup: Map<string, T>, label: string, errors: string[]) {
-    const resolved: T[] = [];
-    for (const name of names) {
-      const item = lookup.get(this.normalize(name));
-      if (!item) {
-        errors.push(`${label} "${name}" غير موجود أو غير فعال في المكتبة`);
-      } else {
-        resolved.push(item);
-      }
-    }
-
-    return resolved;
+    globalErrors.push(...this.limitErrors(context, rows.filter(row => !row.existingId && row.isValid).length));
+    return { rows, globalErrors };
   }
 
   private limitErrors(context: ImportContext, validRows: number) {
-    if (context.productLimit !== null && context.currentProductCount + validRows > context.productLimit) {
+    if (validRows > 0 && context.productLimit !== null && context.currentProductCount + validRows > context.productLimit) {
       return [
         `عدد المنتجات يتجاوز حد الاشتراك MAX_PRODUCTS. الحالي ${context.currentProductCount}، الصالح للاستيراد ${validRows}، الحد ${context.productLimit}.`
       ];
@@ -410,15 +455,17 @@ export class ProductsImportService {
     return [];
   }
 
-  private async uploadRowImages(images: ProductImportParsedImage[], productName: string) {
+  private async uploadRowImages(images: ProductImportParsedImage[], productName: string, tracked: StoredUpload[]) {
     const uploads: StoredUpload[] = [];
     for (const [index, image] of images.entries()) {
-      uploads.push(await this.storage.storeBuffer({
+      const upload = await this.storage.storeBuffer({
         buffer: image.buffer,
         originalFilename: `${productName || "product"}-${image.rowNumber}-${index + 1}.${image.extension}`,
         mimeType: image.mimeType,
         type: "IMAGE"
-      }));
+      });
+      uploads.push(upload);
+      tracked.push(upload);
     }
 
     return uploads;
@@ -470,6 +517,7 @@ export class ProductsImportService {
       isPopular: row.isPopular,
       isNew: row.isNew,
       moodKeys: row.moodKeys,
+      action: row.existingId ? "UPDATE" : "CREATE",
       ingredients: row.ingredientNames,
       mealDetails: row.mealDetailNames,
       imagesCount: row.images.length,
@@ -510,8 +558,8 @@ export class ProductsImportService {
     return map;
   }
 
-  private async loadMoodOptions(restaurantId: string) {
-    const sections = await this.prisma.menuSection.findMany({
+  private async loadMoodOptions(restaurantId: string, db: Prisma.TransactionClient) {
+    const sections = await db.menuSection.findMany({
       where: {
         isActive: true,
         page: { menu: { restaurantId } }
@@ -559,32 +607,6 @@ export class ProductsImportService {
     }
 
     return [];
-  }
-
-  private exportLibraryNames(value: Prisma.JsonValue | null, keys: string[]) {
-    if (!Array.isArray(value)) return [];
-
-    return this.uniqueStrings(value.map((item) => {
-      if (typeof item === "string") return item.trim();
-      if (!item || typeof item !== "object" || Array.isArray(item)) return "";
-
-      const record = item as Record<string, Prisma.JsonValue>;
-      for (const key of keys) {
-        const next = record[key];
-        if (typeof next === "string" && next.trim()) {
-          return next.trim();
-        }
-      }
-
-      return "";
-    }));
-  }
-
-  private exportMealDetailNames(nutrition: Prisma.JsonValue | null) {
-    if (!nutrition || typeof nutrition !== "object" || Array.isArray(nutrition)) return [];
-
-    const record = nutrition as Record<string, Prisma.JsonValue>;
-    return this.exportLibraryNames(record.details ?? null, ["adminName", "displayName", "label", "value"]);
   }
 
   private async loadExportImages(restaurantId: string, urls: string[], budget: number) {

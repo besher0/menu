@@ -135,6 +135,7 @@ type ProductGroup = {
 };
 
 type ImportPreviewRow = {
+  action: "UPDATE" | "CREATE";
   rowNumber: number;
   name: string;
   category: string;
@@ -256,6 +257,7 @@ function ProductsTable() {
 }
 
 function ProductImportModal({ onClose, onImported }: { onClose: () => void; onImported: (count: number) => void }) {
+  const selectedFile = useRef<File | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [status, setStatus] = useState<"idle" | "previewing" | "importing" | "error">("idle");
@@ -307,9 +309,11 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
       const payload = await response.json().catch(() => null);
       if (!response.ok) throw new Error(readApiErrorMessage(payload, "تعذر قراءة ملف Excel."));
 
+      if (selectedFile.current !== nextFile) return;
       setPreview(unwrapData<ImportPreview>(payload));
       setStatus("idle");
     } catch (error) {
+      if (selectedFile.current !== nextFile) return;
       setStatus("error");
       setPreview(null);
       setMessage(error instanceof Error ? error.message : "تعذر قراءة ملف Excel.");
@@ -349,6 +353,8 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
   }
 
   function selectFile(nextFile: File | null) {
+    if (status === "importing") return;
+    selectedFile.current = nextFile;
     setFile(nextFile);
     setPreview(null);
     setMessage("");
@@ -415,10 +421,10 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
                   </tr>
                 </thead>
                 <tbody>
-                  {preview.rows.slice(0, 30).map((row) => (
+                  {preview.rows.map((row) => (
                     <tr key={row.rowNumber} className={row.isValid ? undefined : "import-invalid-row"}>
                       <td>{row.rowNumber}</td>
-                      <td>{row.name || "-"}</td>
+                      <td>{row.name || "-"} · {row.action === "UPDATE" ? "تحديث" : "إضافة"}</td>
                       <td>{row.category || "-"}</td>
                       <td>{row.basePrice ?? "-"}</td>
                       <td>{row.isPopular ? "نعم" : "-"}</td>

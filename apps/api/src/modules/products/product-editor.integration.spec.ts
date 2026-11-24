@@ -1,6 +1,7 @@
 import "reflect-metadata";
+import { mkdir, writeFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
-import { PRODUCT_IMPORT_COLUMNS } from "./import/product-import-parser";
+import { PRODUCT_V2_COLUMNS, PRODUCT_IMPORT_COLUMNS } from "./import/product-import-parser";
 import { randomBytes, randomUUID, randomInt } from "node:crypto";
 import { createServer } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -39,7 +40,7 @@ import { BuilderController } from "../builder/builder.controller";
 import { BuilderService } from "../builder/builder.service";
 import { getUploadsDirectory } from "../../common/uploads-directory";
 import { readFileSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, dirname, join } from "node:path";
 import { fileTypeFromBuffer } from "file-type";
 
 const url = process.env.UNIFIED_SAVE_TEST_DATABASE_URL;
@@ -732,20 +733,20 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const found=await get("limit=10&page=1&search=119%20عربي");expect(found.data.map((p:any)=>p.id)).toEqual(["management-120-119"]);
     const denied=await fetch(origin+"/dashboard/products?search=QA",{headers:{authorization:"Bearer "+owner,"x-restaurant-id":"editor-r2"}});expect(denied.status).toBe(403);
   });
-  it("preserves actual admin XLSX template/import/export and rejects owner access",async()=>{
+  it("preserves admin XLSX and grants scoped owner access while denying employees",async()=>{
     const headers=(jwt:string)=>({authorization:"Bearer "+jwt,"x-restaurant-id":"editor-r1"});
     const template=await fetch(origin+"/dashboard/products/import/template",{headers:headers(admin)});expect(template.status).toBe(200);
     const book=new ExcelJS.Workbook();await book.xlsx.load(Buffer.from(await template.arrayBuffer()) as never);const sheet=book.getWorksheet("Products")!;
-    expect(sheet.getRow(1).values).toEqual([undefined,...PRODUCT_IMPORT_COLUMNS]);sheet.getRow(2).values=["","QA Existing Import","One",450,"QA import",false,true,"","",""];
+    expect(sheet.getRow(1).values).toEqual([undefined,...PRODUCT_V2_COLUMNS]);sheet.getRow(2).values=["","QA Existing Import","One",450,"QA import",false,true,"","",""];
     const bytes=await book.xlsx.writeBuffer();const form=()=>{const value=new FormData();value.append("file",new Blob([bytes as never]),"isolated.xlsx");return value};
     const preview=await fetch(origin+"/dashboard/products/import/preview",{method:"POST",headers:headers(admin),body:form()});expect(preview.status,await preview.clone().text()).toBe(201);
     const imported=await fetch(origin+"/dashboard/products/import",{method:"POST",headers:headers(admin),body:form()});expect(imported.status,await imported.clone().text()).toBe(201);
     expect(await prisma.product.count({where:{restaurantId:"editor-r1",name:"QA Existing Import"}})).toBe(1);
     const exported=await fetch(origin+"/dashboard/products/export",{headers:headers(admin)});expect(exported.status).toBe(200);expect(exported.headers.get("content-type")).toContain("spreadsheetml");
-    const output=new ExcelJS.Workbook();await output.xlsx.load(Buffer.from(await exported.arrayBuffer()) as never);expect(output.getWorksheet("Products")!.getRow(1).values).toEqual([undefined,...PRODUCT_IMPORT_COLUMNS]);
+    const output=new ExcelJS.Workbook();await output.xlsx.load(Buffer.from(await exported.arrayBuffer()) as never);expect(output.getWorksheet("Products")!.getRow(1).values).toEqual([undefined,...PRODUCT_V2_COLUMNS]);
     expect(JSON.stringify(output.getWorksheet("Products")!.getSheetValues())).toContain("QA Existing Import");
-    expect((await fetch(origin+"/dashboard/products/export",{headers:headers(owner)})).status).toBe(403);
-    expect((await fetch(origin+"/dashboard/products/import/preview",{method:"POST",headers:headers(owner),body:form()})).status).toBe(403);
+    expect((await fetch(origin+"/dashboard/products/export",{headers:headers(owner)})).status).toBe(200);
+    expect((await fetch(origin+"/dashboard/products/import/preview",{method:"POST",headers:headers(employee),body:form()})).status).toBe(403);
   });
   it("exposes Base editability for empty/optional Network without changing pricing or tenant scoping",async()=>{
     for(const kind of ["empty","optional","size","original-size","custom-size"]){
@@ -871,6 +872,10 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect(await prisma.ingredientLibraryItem.count()).toBe(before);
   });
 
+  it("round-trips XLSX v2 through owner HTTP, PostgreSQL, editor and public projections", async () => {
+    await verifyExcelRoundTrip(prisma, origin, owner, editor, new PublicMenuService(prisma as never, flags, { get: () => undefined } as never));
+  }, 90000);
+
   it("plans, removes, verifies and restores only proven links in a disposable database", async () => {
     const productId="cleanup-mixed";
     const lib=await prisma.ingredientLibraryItem.create({data:{id:"a2-old-mint",adminName:"نعنع",adminNameNormalized:"نعنع",displayName:"نعنع"}});
@@ -912,3 +917,137 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
   },60000);
 
 });
+
+async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner: string,
+  editor: ProductEditorService, publicMenu: PublicMenuService) {
+  const tenant = "excel-qa";
+  const dir = join(dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY!), "xlsx");
+  await mkdir(dir, { recursive: true });
+  const headers = { authorization: "Bearer " + owner, "x-restaurant-id": tenant };
+  await prisma.restaurant.create({ data: { id: tenant, name: "Excel QA", slug: tenant, currency: "SYP",
+    members: { create: { userId: "editor-owner", role: "OWNER" } },
+    categories: { create: { id: "excel-cat", name: "وجبات", slug: "meals" } } } });
+  await prisma.menu.create({data:{restaurantId:tenant,slug:"excel-menu",name:"Excel"}});
+  for (const id of ["a","b","archived"]) await prisma.ingredientLibraryItem.create({data:{
+    id:"excel-"+id, adminName:"excel-"+id,adminNameNormalized:"excel-"+id,displayName:"جبنة",isActive:id!=="archived"}});
+  for (const [id,type] of [["weight","VALUE"],["salt","VALUE"],["halal","PRESENCE"]]) {
+    await prisma.mealDetailLibraryItem.create({data:{id:"excel-"+id,adminName:"excel-"+id,
+      adminNameNormalized:"excel-"+id,displayName:id,valueType:type as "VALUE"|"PRESENCE",value:"ignored"}});
+  }
+  const endpoint = origin+"/dashboard/products/";
+  async function download(path: string, file?: string) {
+    const response = await fetch(endpoint+path,{headers});
+    expect(response.status).toBe(200);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (file) await writeFile(join(dir,file+".xlsx"),bytes);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(bytes as never);
+    return book;
+  }
+  async function upload(book: ExcelJS.Workbook | Buffer, path="import/preview", filename?: string) {
+    const bytes = Buffer.isBuffer(book) ? book : Buffer.from(await book.xlsx.writeBuffer());
+    if(filename) await writeFile(join(dir,filename+".xlsx"),bytes);
+    const form = new FormData();
+    form.append("file",new Blob([bytes as never]),"menu.xlsx");
+    const response = await fetch(endpoint+path,{method:"POST",headers,body:form});
+    return {status:response.status,body:await response.json()};
+  }
+  async function accepted(book: ExcelJS.Workbook, path="import/preview", filename?: string) {
+    const {status,body}=await upload(book,path,filename);
+    expect(status,JSON.stringify(body)).toBe(201);
+    if(path.endsWith("preview")) {
+      expect(body.data.globalErrors).toEqual([]);
+      expect(body.data.rows.filter((x:{isValid:boolean})=>!x.isValid)).toEqual([]);
+    }
+    return body.data;
+  }
+  const snapshot=()=>prisma.product.findMany({where:{restaurantId:tenant},orderBy:{id:"asc"},
+    include:{images:true,configurationDependencies:true}});
+  const definitions=()=>Promise.all([prisma.ingredientLibraryItem.count(),prisma.mealDetailLibraryItem.count()]);
+  const beforeDefinitions=await definitions();
+  const book=await download("import/template","01-template");
+  expect((await accepted(book)).summary.totalRows).toBe(0);
+  const products=book.getWorksheet("Products")!, selections=book.getWorksheet("Selections")!;
+  for(const [i,key] of ["single","double","presence","plain"].entries()) {
+    products.getRow(i+2).values=["","QA "+key,"وجبات",500,"=literal",false,false,"","","",key];
+  }
+  const photo = readFileSync(resolve(process.cwd(),"../web/public/assets/public/demo-pizza-cheese.jpg"));
+  const imageId = book.addImage({buffer:photo as never,extension:"jpeg"});
+  products.addImage(imageId,{tl:{col:0,row:1},ext:{width:42,height:42}});
+  selections.addRows([["single","VALUE","excel-weight","200 غرام"],["single","VALUE","excel-salt",0],
+    ["single","PRESENCE","excel-halal",""],["single","INGREDIENT","excel-b"],["single","INGREDIENT","excel-a"],
+    ["double","VALUE","excel-weight","350 غرام"],["presence","PRESENCE","excel-halal"]]);
+  expect((await accepted(book,"import/preview","02-values-presence")).summary.wouldImport).toBe(4);
+  expect(await snapshot()).toEqual([]);
+  await accepted(book,"import");
+  expect((await upload(book,"import")).status).toBe(400);
+  const rows=await snapshot(), single=rows.find(p=>p.name==="QA single")!,double=rows.find(p=>p.name==="QA double")!;
+  expect(single.images).toHaveLength(1);
+  const edited=(await editor.read(tenant,single.id)).product;
+  expect(edited.mealDetails.map(x=>[x.libraryId,x.value,x.valueType])).toEqual([
+    ["excel-weight","200 غرام","VALUE"],["excel-salt","0","VALUE"],["excel-halal","","PRESENCE"]]);
+  expect(edited.ingredients.map(x=>x.libraryId)).toEqual(["excel-b","excel-a"]);
+  expect((await editor.read(tenant,double.id)).product.mealDetails[0].value).toBe("350 غرام");
+  const plain=rows.find(p=>p.name==="QA plain")!;
+  await prisma.product.update({where:{id:plain.id},data:{ingredients:{items:["local"],vendor:{keep:true}},
+    nutrition:{weight:"old",other:"keep"},images:{create:{url:"/assets/public/product-detail.png",sortOrder:0}},
+    configurationVersion:1,configurationTree:{schemaVersion:2,productId:plain.id,revision:1,basePrice:"500",groups:[
+      {type:"OPTIONS",id:"parent",label:"Main",min:0,max:1,includedQuantity:0,options:[
+        {id:"op",label:"Extra",price:"25",maxQuantity:1,children:[{type:"SIZE",id:"size",label:"Size",sizes:[{id:"small",label:"Small",price:"500"}]}]}]}]}}});
+  await prisma.ingredientLibraryItem.update({where:{id:"excel-b"},data:{isActive:false}});
+  await prisma.productConfigurationDependency.create({data:{restaurantId:tenant,productId:plain.id,
+    sourceProductId:double.id,optionId:"op",path:"groups.0.options.0",mode:"ORIGINAL",configurationVersion:1}});
+  const before=await snapshot(), exported=await download("export","04-roundtrip");
+  expect(exported.getWorksheet("Products")!.getCell("E2").type).toBe(ExcelJS.ValueType.String);
+  expect(exported.getWorksheet("Selections")!.getSheetValues().flat()).toContain("350 غرام");
+  await accepted(exported); await accepted(exported,"import"); await accepted(exported,"import");
+  expect(await snapshot()).toEqual(before);
+  const publicRows=(await publicMenu.menu(tenant)).products;
+  for(const [p,value] of [[single,"200 غرام"],[double,"350 غرام"]] as const) {
+    const nutrition=publicRows.find(x=>x.id===p.id)!.nutrition;
+    expect(JSON.stringify(nutrition)).toContain(value);
+  }
+  expect(JSON.stringify(publicRows.find(x=>x.id===single.id)!.nutrition)).toContain("PRESENCE");
+  const valueRow=exported.getWorksheet("Selections")!.getRows(2,10)!.find(r=>r.getCell(3).text==="excel-weight" && r.getCell(1).text==="id:"+single.id)!;
+  valueRow.getCell(4).value="225 غرام";
+  const table=exported.getWorksheet("Products")!;
+  const plainRow=table.getRows(2,4)!.find(r=>r.getCell(11).text==="id:"+plain.id)!;
+  plainRow.getCell(5).value="updated description";
+  await accepted(exported,"import");
+  expect((await editor.read(tenant,single.id)).product.mealDetails[0].value).toBe("225 غرام");
+  expect((await snapshot()).find(p=>p.id===plain.id)).toMatchObject({configurationTree:before.find(p=>p.id===plain.id)!.configurationTree,
+    ingredients:before.find(p=>p.id===plain.id)!.ingredients,nutrition:{other:"keep"},configurationDependencies:before.find(p=>p.id===plain.id)!.configurationDependencies,images:before.find(p=>p.id===plain.id)!.images});
+  valueRow.getCell(4).value="stale";
+  expect((await upload(exported,"import")).status).toBe(400);
+  const legacy=new ExcelJS.Workbook(),sheet=legacy.addWorksheet("Products");
+  sheet.addRow([...PRODUCT_IMPORT_COLUMNS]);sheet.addRow(["","Old row","وجبات",15,"",false,false,"","excel-a","excel-halal"]);
+  await accepted(legacy,"import","03-legacy");
+  sheet.getCell("J2").value="excel-weight";
+  expect((await upload(legacy)).body.data.rows[0].errors.join(" ")).toContain("قيمة خاصة بالصنف");
+  const invalid=await download("import/template");
+  const ip=invalid.getWorksheet("Products")!, is=invalid.getWorksheet("Selections")!;
+  ip.getRow(2).values=["","Invalid","وجبات",-1,"",false,false,"","","","bad"];
+  ip.getRow(3).values=["","Invalid","وجبات",1,"",false,false,"","","","bad"];
+  ip.getRow(4).values=["","Foreign","وجبات",1,"",false,false,"","","","id:editor-network",new Date().toISOString()];
+  is.addRows([["bad","VALUE","excel-weight",""],["bad","INGREDIENT","unknown"],["bad","INGREDIENT","excel-archived"]]);
+  const last=await snapshot(), bad=await upload(invalid,"import/preview","05-invalid");
+  expect(bad.body.data.summary.wouldImport).toBe(0);
+  expect(bad.body.data.summary.invalidRows).toBe(3);
+  expect((await upload(invalid,"import")).status).toBe(400);
+  expect(await snapshot()).toEqual(last);
+  const candidate=await download("import/template");
+  candidate.getWorksheet("Products")!.getRow(2).values=["","Concurrent archive","وجبات",10,"",false,false,"","","","current"];
+  candidate.getWorksheet("Selections")!.addRow(["current","INGREDIENT","excel-a"]);
+  await accepted(candidate);
+  await prisma.ingredientLibraryItem.update({where:{id:"excel-a"},data:{isActive:false}});
+  expect((await upload(candidate,"import")).status).toBe(400);
+  expect(await snapshot()).toEqual(last);
+  expect(await definitions()).toEqual(beforeDefinitions);
+  expect((await upload(Buffer.from("not an xlsx"))).status).toBe(400);
+  const bulk=new ExcelJS.Workbook(), bulkSheet=bulk.addWorksheet("Products");
+  bulkSheet.addRow([...PRODUCT_IMPORT_COLUMNS]);
+  for(let i=0;i<500;i++) bulkSheet.addRow(["","Bulk "+i,"وجبات",i]);
+  expect((await accepted(bulk)).summary.wouldImport).toBe(500);
+  await accepted(bulk,"import");
+  expect(await prisma.product.count({where:{restaurantId:tenant,name:{startsWith:"Bulk "}}})).toBe(500);
+}

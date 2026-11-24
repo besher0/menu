@@ -160,8 +160,8 @@ export class ProductsController {
   }
 
   private assertCanUseExcel(request: AppRequest) {
-    if (request.user?.role !== "SUPER_ADMIN") {
-      throw new ForbiddenException("Only admins can use product Excel import/export");
+    if (request.user?.role !== "SUPER_ADMIN" && request.restaurant?.role !== "OWNER") {
+      throw new ForbiddenException("Product Excel access requires restaurant ownership");
     }
   }
 

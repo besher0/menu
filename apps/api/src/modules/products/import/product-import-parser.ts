@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { DEFAULT_ENGINE_LIMITS, validateMoneyString } from "@menu/shared";
@@ -15,6 +16,10 @@ export const PRODUCT_IMPORT_COLUMNS = [
   "تفاصيل الوجبة"
 ] as const;
 
+export const PRODUCT_V2_COLUMNS = [...PRODUCT_IMPORT_COLUMNS, "مفتاح الصنف", "نسخة التعديل"] as const;
+export const SELECTION_COLUMNS = ["مفتاح الصنف", "النوع", "معرّف المكتبة", "قيمة الصنف", "اسم التعريف"] as const;
+export type WorkbookSelection = { line: number; kind: string; id: string; value: string };
+
 export const PRODUCT_IMPORT_LIMITS = {
   maxFileBytes: Number(process.env.PRODUCT_IMPORT_MAX_FILE_MB ?? 20) * 1024 * 1024,
   maxRows: Number(process.env.PRODUCT_IMPORT_MAX_ROWS ?? 500),
@@ -22,6 +27,10 @@ export const PRODUCT_IMPORT_LIMITS = {
   maxImageBytes: Number(process.env.PRODUCT_IMPORT_MAX_IMAGE_MB ?? 8) * 1024 * 1024,
   maxTotalImages: Number(process.env.PRODUCT_IMPORT_MAX_TOTAL_IMAGES ?? 1000)
 };
+
+export function workbookImageDigest(images: { buffer: Buffer }[]) {
+  return images.map(image => createHash("sha256").update(image.buffer).digest("hex")).join(",");
+}
 
 export type ProductImportParsedImage = {
   rowNumber: number;
@@ -36,6 +45,12 @@ export type ProductImportParsedImage = {
 
 export type ProductImportParsedRow = {
   rowNumber: number;
+  key: string;
+  revision: string;
+  selections: WorkbookSelection[];
+  ingredientSheet: boolean;
+  detailSheet: boolean;
+  moodText: string;
   name: string;
   categoryName: string;
   basePrice: number | null;
@@ -51,6 +66,7 @@ export type ProductImportParsedRow = {
 };
 
 export type ProductImportParseResult = {
+  tenant?: string;
   globalErrors: string[];
   rows: ProductImportParsedRow[];
   moodOptions: string[];
@@ -93,13 +109,30 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
   const fallbackMoodOptionRecords = normalizeMoodOptions(fallbackMoodOptions);
   const moodOptionRecords = fallbackMoodOptionRecords.length ? fallbackMoodOptionRecords : workbookMoodOptions;
   const moodOptions = moodOptionRecords.map((item) => item.key);
-  if (workbook.getWorksheet("__meta") && !workbookMoodOptions.length) {
-    globalErrors.push("بيانات المزاج داخل النموذج غير موجودة. حمّل النموذج من الداشبورد واستخدمه للاستيراد.");
+  const meta = workbook.getWorksheet("__meta");
+  const version = meta?.getCell("B1").text || "1";
+  const v2 = version === "2";
+  const selections = workbook.getWorksheet("Selections");
+  if (!["1", "2"].includes(version) || (!v2 && (selections || worksheet.getCell("K1").text))) {
+    globalErrors.push("إصدار نموذج Excel غير صالح.");
+  }
+  let tenant: string | undefined;
+  if (v2) {
+    tenant = meta?.getCell("B2").text;
+    if (!tenant || meta?.getCell("A2").text !== "restaurant") globalErrors.push("هوية المطعم مفقودة.");
+    if (!selections || SELECTION_COLUMNS.some((label,i) => selections.getRow(1).getCell(i+1).text !== label)
+      || PRODUCT_V2_COLUMNS.some((label,i) => worksheet.getRow(1).getCell(i+1).text !== label)) {
+      globalErrors.push("أعمدة Products أو Selections ناقصة أو مرتبة بصورة خاطئة.");
+    }
   }
 
   const headerErrors = validateHeaders(worksheet);
   globalErrors.push(...headerErrors);
 
+  const exportedImages = new Map<string,string>();
+  if (v2) meta?.eachRow(row => {
+    if (row.getCell(1).text === "images") exportedImages.set(row.getCell(2).text,row.getCell(3).text);
+  });
   const imagesByRow = mapWorksheetImages(workbook, worksheet);
   const totalImages = Array.from(imagesByRow.values()).reduce((sum, images) => sum + images.length, 0);
   if (totalImages > PRODUCT_IMPORT_LIMITS.maxTotalImages) {
@@ -111,7 +144,7 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
 
   for (let rowNumber = 2; rowNumber <= lastRow; rowNumber += 1) {
     const row = worksheet.getRow(rowNumber);
-    if (isEmptyProductRow(row) && !(imagesByRow.get(rowNumber)?.length)) {
+    if (isEmptyProductRow(row) && !(v2 && (row.getCell(11).text || row.getCell(12).text)) && !(imagesByRow.get(rowNumber)?.length)) {
       continue;
     }
 
@@ -121,7 +154,13 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
     }
 
     const errors: string[] = [];
-    const name = cellText(row.getCell(2));
+    const key = v2 ? cellText(row.getCell(11)) : "";
+    const revision = v2 ? cellText(row.getCell(12)) : "";
+    const existing = key.startsWith("id:");
+    const ingredientSheet = v2 && row.getCell(9).text.trim() === "Library";
+    const detailSheet = v2 && row.getCell(10).text.trim() === "Library";
+    if (existing !== Boolean(revision)) errors.push("هوية الصنف أو نسخة التعديل ناقصة.");
+    const name = typeof row.getCell(2).value === "string" ? String(row.getCell(2).value) : cellText(row.getCell(2));
     const categoryName = cellText(row.getCell(3));
     const basePriceRaw = cellText(row.getCell(4));
     const price = parsePrice(basePriceRaw);
@@ -130,32 +169,53 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
     const mood = parseMoodSelection(cellText(row.getCell(8)), moodOptionRecords);
     const images = imagesByRow.get(rowNumber) ?? [];
 
-    if (!name) errors.push("اسم الوجبة مطلوب");
-    if (!categoryName) errors.push("القسم مطلوب");
-    if (!price.valid) errors.push(price.error);
+    if (!name.trim()) errors.push("اسم الوجبة مطلوب");
+    if (!categoryName && !existing) errors.push("القسم مطلوب");
+    if (!price.valid && (!existing || basePriceRaw)) errors.push(price.error);
     if (!popular.valid) errors.push(popular.error);
     if (!isNew.valid) errors.push(isNew.error);
-    errors.push(...mood.errors);
+    if (!existing) errors.push(...mood.errors);
+    if (existing && workbookImageDigest(images) !== (exportedImages.get(key) ?? "")) {
+      errors.push("تغيّرت الصور المضمّنة. لتعديل صور صنف موجود استخدم محرر الصنف.");
+    }
     errors.push(...validateImages(images));
 
     rows.push({
-      rowNumber,
+      rowNumber, key, revision, ingredientSheet, detailSheet, selections: [], moodText: cellText(row.getCell(8)),
       name,
       categoryName,
       basePrice: price.value,
       basePriceRaw,
-      description: cellText(row.getCell(5)),
+      description: typeof row.getCell(5).value === "string" ? String(row.getCell(5).value) : cellText(row.getCell(5)),
       isPopular: popular.value,
       isNew: isNew.value,
       moodKeys: mood.keys,
-      ingredientNames: splitNames(cellText(row.getCell(9))),
-      mealDetailNames: splitNames(cellText(row.getCell(10))),
+      ingredientNames: ingredientSheet ? [] : splitNames(cellText(row.getCell(9))),
+      mealDetailNames: detailSheet ? [] : splitNames(cellText(row.getCell(10))),
       images,
       errors
     });
   }
 
-  return { globalErrors, rows, moodOptions, totalImages };
+  const keyed = new Map<string, ProductImportParsedRow>();
+  for (const row of rows) {
+    if (!row.key) continue;
+    const duplicate = keyed.get(row.key);
+    if (duplicate) {
+      row.errors.push("مفتاح الصنف مكرر.");
+      duplicate.errors.push("مفتاح الصنف مكرر.");
+    }
+    keyed.set(row.key, row);
+  }
+  if (v2 && selections) selections.eachRow((row, line) => {
+    if (line === 1) return;
+    const [key, kind, id, value] = [1,2,3,4].map(index => cellText(row.getCell(index)));
+    const inputValue = row.getCell(4).value;
+    const product = keyed.get(key);
+    if (!product) globalErrors.push(`Selections • ${line}: مفتاح صنف غير موجود في Products.`);
+    else product.selections.push({ line, kind, id, value: typeof inputValue === "string" ? inputValue : value });
+  });
+  return { tenant, globalErrors, rows, moodOptions, totalImages };
 }
 
 export function parseBoolean(value: string, label = "القيمة") {

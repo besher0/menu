@@ -1,4 +1,5 @@
 import { ForbiddenException, Inject, Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { FeatureKey } from "@menu/shared";
 import { PrismaService } from "../prisma/prisma.service";
 
@@ -13,8 +14,8 @@ export class FeatureFlagsService {
     return Boolean(feature?.enabled);
   }
 
-  async getFeatureLimit(restaurantId: string, key: FeatureKey): Promise<number | null> {
-    const feature = await this.getFeature(restaurantId, key);
+  async getFeatureLimit(restaurantId: string, key: FeatureKey, db: Prisma.TransactionClient = this.prisma): Promise<number | null> {
+    const feature = await this.getFeature(restaurantId, key, db);
     return feature?.limit ?? null;
   }
 
@@ -75,8 +76,8 @@ export class FeatureFlagsService {
     }));
   }
 
-  private async getFeature(restaurantId: string, key: FeatureKey) {
-    const subscription = await this.prisma.restaurantSubscription.findUnique({
+  private async getFeature(restaurantId: string, key: FeatureKey, db: Prisma.TransactionClient = this.prisma) {
+    const subscription = await db.restaurantSubscription.findUnique({
       where: { restaurantId },
       include: {
         plan: {

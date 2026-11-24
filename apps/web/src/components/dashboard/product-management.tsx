@@ -33,6 +33,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  const snapshot=useRef({products,meta,query,loading,error});snapshot.current={products,meta,query,loading,error};
  const session=getBrowserSession(),restaurant=resolveStoredRestaurant(session),admin=session?.user.role==='SUPER_ADMIN';
  const role=session?.memberships.find(x=>x.restaurant.id===restaurant?.id)?.role;
+ const canUseExcel=admin||role==='OWNER';
  const canEdit=admin||!!role&&roleHasPermission(role as Parameters<typeof roleHasPermission>[0],'product.update');
  const canOrder=canReorderCatalog()&&!review&&!search&&!query&&!loading&&!busy.size&&!ordering;
  const groups=useMemo(()=>{const map=new Map<string,{id:string;name:string;products:Product[]}>();for(const p of products){const id=p.category?.id??'uncategorized';if(!map.has(id))map.set(id,{id,name:p.category?.name??'بدون قسم',products:[]});map.get(id)!.products.push(p)}return [...map.values()]},[products]);
@@ -104,7 +105,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  return <section className={styles.management} dir="rtl" aria-label="إدارة الأصناف">
   <header className="section-head"><h3>الأصناف</h3><div className="actions">
    <Link className="btn primary" href="/dashboard/products/new"><Plus size={20}/>إضافة صنف</Link>
-   {admin&&<><button type="button" className="btn" onClick={()=>setImportOpen(true)}><FileSpreadsheet size={20}/>استيراد من Excel</button><button type="button" className="btn" onClick={()=>void exportProducts()} disabled={exporting}><Upload size={20}/>تصدير</button></>}
+   {canUseExcel&&<><button type="button" className="btn" onClick={()=>setImportOpen(true)}><FileSpreadsheet size={20}/>استيراد من Excel</button><button type="button" className="btn" onClick={()=>void exportProducts()} disabled={exporting}><Upload size={20}/>تصدير</button></>}
   </div></header>
   <div className="toolbar">
     <select aria-label={english?"Product filter":"فلتر الأصناف"} value={review} onChange={e=>router.replace("/dashboard/products"+(e.target.value?"?review="+e.target.value:""),{scroll:false})}>
@@ -134,6 +135,6 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
   <div ref={sentinel} data-product-pagination-sentinel aria-hidden="true" style={{height:1}}/>
   {!loading&&products.length>0&&meta.page>=meta.pages&&<span className="subtle" role="status">نهاية الأصناف</span>}
   {moodProduct&&<div className="quick-mood-popover" role="dialog" aria-label="شو مزاجك اليوم" style={moodPosition}><div className="quick-mood-popover-title">شو مزاجك اليوم</div><div className="quick-mood-options">{moods.map(x=><label className="quick-mood-option" key={x.key}><input type="checkbox" checked={moodDraft.includes(x.key)} onChange={e=>setMoodDraft(old=>e.target.checked?[...old,x.key]:old.filter(k=>k!==x.key))}/>{x.label}</label>)}</div><div className="actions"><button className="btn small" type="button" onClick={()=>{const p=products.find(x=>x.id===moodProduct);if(p)void quickSave(p,{moodKeys:moodDraft});setMoodProduct(null)}}>تطبيق</button><button className="btn small" type="button" onClick={()=>setMoodProduct(null)}>إلغاء</button></div></div>}
-  {admin&&importOpen&&renderImport({onClose:()=>setImportOpen(false),onImported:count=>{setImportOpen(false);setNotice(`تم استيراد ${count} منتج بنجاح`);setRefresh(n=>n+1)}})}
+  {canUseExcel&&importOpen&&renderImport({onClose:()=>setImportOpen(false),onImported:count=>{setImportOpen(false);setNotice(`تم استيراد ${count} منتج بنجاح`);setRefresh(n=>n+1)}})}
  </section>;
 }
