@@ -48,6 +48,32 @@ async function workbookBufferWithoutMeta(rows: unknown[][]) {
 }
 
 describe("product import parser", () => {
+  it("retains the original sheet, row, values and error coordinates in a hand-authored workbook", async () => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("قائمة الأصناف");
+    sheet.addRow([...PRODUCT_IMPORT_COLUMNS, "ملاحظاتي"]);
+    sheet.getCell("A1").value = "الصورة";
+    sheet.getRow(27).values = ["", "وجبة", "قسم", "  غير رقمي  ", "وصف", false, "YeS"];
+    const result = await parseProductImportWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+    expect(result.globalErrors).toEqual([]);
+    expect(result.columns).toEqual(["الصورة", ...PRODUCT_IMPORT_COLUMNS.slice(1)]);
+    expect(result.rows).toHaveLength(1);
+    const [row] = result.rows;
+    expect(row).toMatchObject({rowNumber: 27, isPopular: false, isNew: true});
+    expect(row.cells.slice(3, 7)).toEqual(["  غير رقمي  ", "وصف", "FALSE", "YeS"]);
+    expect(row.issues).toEqual([expect.objectContaining({sheet: sheet.name, row: 27, column: "D",
+      cell: "D27", value: "  غير رقمي  ", fix: expect.any(String)})]);
+  });
+
+  it("identifies advanced fields without metadata at their own sheet coordinates", async () => {
+    const book = new ExcelJS.Workbook();
+    const products = book.addWorksheet("Products");
+    products.addRow([...PRODUCT_IMPORT_COLUMNS, "", "نسخة التعديل"]);
+    book.addWorksheet("Selections").getCell("A1").value = "مفتاح الصنف";
+    const result = await parseProductImportWorkbook(Buffer.from(await book.xlsx.writeBuffer()));
+    expect(result.issues.map(issue => [issue.sheet, issue.cell])).toEqual([["Products","L1"],["Selections","A1"]]);
+  });
+
   it("parses a product with one embedded image", async () => {
     const buffer = await workbookBuffer([
       ["", "عصير", "مشروبات", 0, "وصف", "true", "", "true,,true", "سكر, ثلج,سكر", "الحجم;السعرات"]

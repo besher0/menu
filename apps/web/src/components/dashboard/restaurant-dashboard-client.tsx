@@ -2,7 +2,7 @@
 import { googleMapsShareUrl } from "@menu/shared";
 import { displayCurrencyAmount } from "@/lib/currency-display";
 
-import { ChangeEvent, Fragment, FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { ChangeEvent, Fragment, FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as React from "react";
 import Link from "next/link";
 import {
@@ -134,7 +134,10 @@ type ProductGroup = {
   items: Product[];
 };
 
+type ImportCellIssue = { sheet: string; row: number; column: string; cell: string; value: string; message: string; fix: string; productRow?: number };
+
 type ImportPreviewRow = {
+  cells: string[];
   action: "UPDATE" | "CREATE";
   rowNumber: number;
   name: string;
@@ -151,6 +154,9 @@ type ImportPreviewRow = {
 };
 
 type ImportPreview = {
+  sheet: string;
+  columns: string[];
+  issues: ImportCellIssue[];
   summary: {
     totalRows: number;
     validRows: number;
@@ -265,6 +271,10 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
 
   const importBlockReason = getImportBlockReason(file, preview);
   const canImport = Boolean(file && preview && !importBlockReason);
+  const workbookErrors = useMemo(() => {
+    const located = new Set(preview?.issues.map(issue => issue.message));
+    return [...new Set(preview?.globalErrors)].filter(message => !located.has(message));
+  }, [preview]);
 
   async function downloadTemplate() {
     setMessage("");
@@ -395,50 +405,15 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
               <span>صالح: {preview.summary.validRows}</span>
               <span>غير صالح: {preview.summary.invalidRows}</span>
               <span>الصور: {preview.summary.imagesCount}</span>
-              <span>عدد الصفحات: {preview.summary.pages}</span>
+              <span dir="auto">{preview.sheet}</span>
             </div>
             {importBlockReason ? <p className="form-message import-block-message">{importBlockReason}</p> : null}
-            {preview.globalErrors.length ? (
+            {workbookErrors.length ? (
               <ul className="import-error-list">
-                {preview.globalErrors.map((error) => <li key={error}>{error}</li>)}
+                {workbookErrors.map((error) => <li key={error}>{error}</li>)}
               </ul>
             ) : null}
-            <div className="table-scroll">
-              <table className="restaurant-table import-preview-table">
-                <thead>
-                  <tr>
-                    <th>الصف</th>
-                    <th>المنتج</th>
-                    <th>القسم</th>
-                    <th>السعر</th>
-                    <th>الأكثر طلباً</th>
-                    <th>جديدنا</th>
-                    <th>شو مزاجك اليوم</th>
-                    <th>المكونات</th>
-                    <th>تفاصيل الوجبة</th>
-                    <th>الصور</th>
-                    <th>الحالة</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.rows.map((row) => (
-                    <tr key={row.rowNumber} className={row.isValid ? undefined : "import-invalid-row"}>
-                      <td>{row.rowNumber}</td>
-                      <td>{row.name || "-"} · {row.action === "UPDATE" ? "تحديث" : "إضافة"}</td>
-                      <td>{row.category || "-"}</td>
-                      <td>{row.basePrice ?? "-"}</td>
-                      <td>{row.isPopular ? "نعم" : "-"}</td>
-                      <td>{row.isNew ? "نعم" : "-"}</td>
-                      <td>{formatImportPreviewList(row.moodKeys)}</td>
-                      <td>{formatImportPreviewList(row.ingredients)}</td>
-                      <td>{formatImportPreviewList(row.mealDetails)}</td>
-                      <td>{row.imagesCount}</td>
-                      <td>{row.isValid ? "جاهز" : row.errors.join(" | ")}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <WorkbookPreviewGrid key={file?.name} preview={preview} />
           </div>
         ) : null}
 
@@ -468,8 +443,66 @@ function getImportBlockReason(file: File | null, preview: ImportPreview | null) 
   return "";
 }
 
-function formatImportPreviewList(values: string[] | undefined) {
-  return values?.length ? values.join("، ") : "-";
+function WorkbookPreviewGrid({ preview }: { preview: ImportPreview }) {
+  const [position, setPosition] = useState(0);
+  const grid = useRef<HTMLDivElement>(null);
+  const { sheet, columns, rows, issues } = preview;
+  const index = Math.min(position, Math.max(0, issues.length - 1));
+  const current = issues[index];
+  const cells = useMemo(() => {
+    const map = new Map<string, ImportCellIssue[]>();
+    for (const issue of issues) {
+      if (issue.sheet !== sheet) continue;
+      const list = map.get(issue.cell) ?? [];
+      list.push(issue);
+      map.set(issue.cell, list);
+    }
+    return map;
+  }, [issues, sheet]);
+  function gridAddress(issue: ImportCellIssue) {
+    if (issue.sheet === sheet) return issue.column.charCodeAt(0) - 65 < columns.length ? issue.cell : null;
+    return issue.productRow ? "K"+issue.productRow : null;
+  }
+  function reveal(next: number) {
+    setPosition(next);
+    const issue = issues[next];
+    const address = gridAddress(issue);
+    if (address) grid.current?.querySelector<HTMLElement>(`[data-excel-cell="${address}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  return <>
+    {current && <div className="excel-issue" aria-live="polite">
+      <div className="excel-issue-controls">
+        <strong>الخطأ {index+1} من {issues.length}</strong>
+        <button type="button" disabled={!index} onClick={() => reveal(index-1)}>السابق</button>
+        <button type="button" disabled={index+1 >= issues.length} onClick={() => reveal(index+1)}>التالي</button>
+        {gridAddress(current) && <button type="button" onClick={() => reveal(index)}>عرض الموضع</button>}
+      </div>
+      <div><bdi dir="ltr">{current.sheet} · {current.cell}</bdi> — القيمة <bdi>{current.value || "فارغة"}</bdi>
+        {current.sheet !== sheet && current.productRow && <> · صف الصنف {current.productRow}</>}</div>
+      <div>{current.message} {current.fix}</div>
+    </div>}
+    <div className="excel-preview-scroll" ref={grid} role="region" aria-label="معاينة خلايا Excel" tabIndex={0}>
+      <table className="excel-preview-grid">
+        <thead><tr><th scope="col">الصف</th>{columns.map((label,i) => {
+          const column = String.fromCharCode(65+i);
+          return <th key={column} scope="col" data-excel-cell={column+"1"} data-invalid={cells.has(column+"1") || undefined}>
+            <bdi>{column}</bdi> · {label}</th>;
+        })}<th scope="col">العملية</th></tr></thead>
+        <tbody>{rows.map(row => <tr key={row.rowNumber}>
+          <th scope="row">{row.rowNumber}</th>
+          {row.cells.map((value,i) => {
+            const cell = String.fromCharCode(65+i) + row.rowNumber;
+            const problems = cells.get(cell);
+            return <td key={cell} data-excel-cell={cell} data-invalid={problems ? true : undefined}>
+              <bdi>{value}</bdi>{i === 0 && row.imagesCount > 0 && <span>صور مضمّنة ({row.imagesCount})</span>}
+              {problems?.map((issue,n) => <small key={n}><bdi>{cell}</bdi> · {issue.message} {issue.fix}</small>)}</td>;
+          })}
+          <td>{row.action === "UPDATE" ? "تحديث" : "إضافة"}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>
+  </>;
 }
 
 function readApiErrorMessage(payload: unknown, fallback: string) {

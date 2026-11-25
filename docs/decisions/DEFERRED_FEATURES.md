@@ -52,3 +52,9 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 
 - P0 active, pending founder review: product Excel data integrity (A3). XLSX v2 enables imports and exports for the authenticated owner of the selected restaurant and Super Admin. This supersedes the admin-only Excel access described above. Other roles retain their restrictions.
 - P0 deferred: Cloudinary → Cloudflare R2 migration. Independent of Excel acceptance; reopening requires separate approval. Preserve existing delivery and uploads.
+
+## Library Track A3.1 - 2026-11-25
+
+- Excel compatibility and preview: P0 OPEN until the owner accepts the full experience.
+- Product Configuration Excel import/export: DEFERRED awaiting Product Owner design decision. Preserve existing configuration on ordinary Excel edits.
+- Cloudinary to Cloudflare R2 and Comprehensive Security Audit: independent deferred P0 items.

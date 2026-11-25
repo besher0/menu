@@ -11,7 +11,7 @@ import { MediaStorageService, StoredUpload } from "../media/media-storage.servic
 import { ProductLibraryService } from "../media/product-library.service";
 import { PrismaService } from "../prisma/prisma.service";
 import {
-  parseProductImportWorkbook,
+  cellIssue, parseProductImportWorkbook,
   PRODUCT_V2_COLUMNS, SELECTION_COLUMNS, parseMoodSelection, workbookImageDigest,
   PRODUCT_IMPORT_LIMITS,
   ProductImportMoodOption,
@@ -233,9 +233,12 @@ export class ProductsImportService {
     this.assertExcelFile(file);
     const context = await this.loadContext(restaurantId);
     const parsed = await this.parseWorkbookOrThrow(file.buffer, context.moodOptions);
-    const { rows: validatedRows, globalErrors } = await this.plan(parsed, context, this.prisma);
+    const { rows: validatedRows, globalErrors, workbookIssues } = await this.plan(parsed, context, this.prisma);
     const validRows = validatedRows.filter(row => row.isValid).length;
     return {
+      sheet: parsed.sheet,
+      columns: parsed.columns,
+      issues: [...workbookIssues, ...validatedRows.flatMap(row => row.issues)],
       summary: {
         totalRows: validatedRows.length,
         validRows,
@@ -363,7 +366,12 @@ export class ProductsImportService {
   private async plan(parsed: Awaited<ReturnType<typeof parseProductImportWorkbook>>, context: ImportContext, db: Prisma.TransactionClient) {
     const { id: restaurantId } = context.restaurant;
     const globalErrors = [...parsed.globalErrors];
-    if (parsed.tenant && parsed.tenant !== restaurantId) globalErrors.push("هذا الملف يخص مطعماً آخر.");
+    const workbookIssues = [...parsed.issues];
+    if (parsed.tenant && parsed.tenant !== restaurantId) {
+      const message = "هذا الملف يخص مطعماً آخر.";
+      globalErrors.push(message);
+      workbookIssues.push(cellIssue("__meta", 2, "B", parsed.tenant, message, "استخدم تصدير المطعم الحالي."));
+    }
     const ids = parsed.rows.filter(row => row.key.startsWith("id:")).map(row => row.key.slice(3));
     const products = await db.product.findMany({ where: { restaurantId, deletedAt: null, id: { in: ids } },
       select: { id: true, editVersion: true, updatedAt: true, name: true, categoryId: true, category: { select: { name: true } },
@@ -377,33 +385,35 @@ export class ProductsImportService {
     const existingNames = new Set(names.map(p => nameKey(p.categoryId,p.name)));
     const newNames = new Set<string>();
     const rows = parsed.rows.map((row): ValidatedImportRow => {
-      const errors = [...row.errors];
+      const issues = [...row.issues];
+      const problem = (col: string, message: string, fix: string) =>
+        issues.push(cellIssue(row.sheet,row.rowNumber,col,row.cells[col.charCodeAt(0)-65],message,fix,row.rowNumber));
       const existing = row.key.startsWith("id:") ? byId.get(row.key.slice(3)) : undefined;
-      if (row.key.startsWith("id:") && !existing) errors.push("الصنف غير موجود في هذا المطعم.");
+      if (row.key.startsWith("id:") && !existing) problem("K", "الصنف غير موجود في هذا المطعم.", "استخدم ملفًا مصدّرًا من المطعم الحالي.");
       const changes: Prisma.ProductUncheckedUpdateInput = {};
-      if (row.name.length > 200 && row.name !== existing?.name) errors.push("اسم الصنف يتجاوز 200 حرف.");
-      if (row.description.length > 10000 && row.description !== existing?.description) errors.push("الوصف يتجاوز 10000 حرف.");
+      if (row.name.length > 200 && row.name !== existing?.name) problem("B", "اسم الصنف يتجاوز 200 حرف.", "اختصر الاسم إلى 200 حرف.");
+      if (row.description.length > 10000 && row.description !== existing?.description) problem("E", "الوصف يتجاوز 10000 حرف.", "اختصر الوصف إلى 10000 حرف.");
       if (row.basePrice !== null && row.basePriceRaw) {
         const currencyIssues = validateCurrencyAmount(row.basePriceRaw.replace(",", "."), context.restaurant.currency, "$row.basePrice");
-        if (currencyIssues.length) errors.push(currencyIssues[0].code === "SYP_FRACTIONAL_PRICE"
-          ? "SYP prices must be whole amounts; fractional values are not allowed."
-          : "Product price is invalid for the restaurant currency.");
+        if (currencyIssues.length) problem("D", currencyIssues[0].code === "SYP_FRACTIONAL_PRICE"
+          ? "أسعار الليرة السورية تتطلب مبلغًا صحيحًا."
+          : "المبلغ غير صالح لعملة المطعم.", "أدخل مبلغًا بالدقة المعتمدة للعملة.");
       }
       const categoryMatches = context.categories.get(this.normalize(row.categoryName)) ?? [];
       const sameCategory = existing && (existing.category?.name ?? "") === row.categoryName;
       const categoryId = sameCategory ? existing.categoryId : categoryMatches.length === 1 ? categoryMatches[0].id : null;
-      if (!sameCategory && !categoryId) errors.push(`القسم "${row.categoryName}" غير معروف أو مكرر.`);
+      if (!sameCategory && !categoryId) problem("C", `القسم "${row.categoryName}" غير معروف أو مكرر.`, "انسخ اسم قسم نشط ومميز من الداشبورد.");
       const key = nameKey(categoryId, row.name);
       if (!existing && (newNames.has(key) || existingNames.has(key)))
-        errors.push("الصنف موجود أو مكرر. للتعديل استخدم الملف المصدّر بهوية الصنف.");
+        problem("B", "الصنف موجود أو مكرر. للتعديل استخدم الملف المصدّر بهوية الصنف.", "أزل التكرار أو عدّل صف الصنف في التصدير.");
       if (!existing) newNames.add(key);
 
-      const ingredients = planSelections(row, context.ingredients, false, existing?.ingredients, existing?.nutrition, errors);
-      const details = planSelections(row, context.mealDetails, true, existing?.ingredients, existing?.nutrition, errors);
+      const ingredients = planSelections(row, context.ingredients, false, existing?.ingredients, existing?.nutrition, issues);
+      const details = planSelections(row, context.mealDetails, true, existing?.ingredients, existing?.nutrition, issues);
       const mood = parseMoodSelection(row.moodText, context.moodOptions);
       const savedMood = this.parseStoredMoodKeys(existing?.moodKey ?? null);
       const sameMood = existing && row.moodText === savedMood.join(", ");
-      if (!sameMood) errors.push(...mood.errors.filter(error => !errors.includes(error)));
+      if (!sameMood) mood.errors.filter(message => !issues.some(issue => issue.message === message)).forEach(message => problem("H", message, "اختر من خيارات المزاج في هذا المطعم."));
       if (existing) {
         if (ingredients) changes.ingredients = ingredients;
         if (details) {
@@ -422,12 +432,12 @@ export class ProductsImportService {
         if (row.isPopular !== existing.isPopular) changes.isPopular = row.isPopular;
         if (!sameMood) changes.moodKey = mood.keys.length > 1 ? JSON.stringify(mood.keys) : mood.keys[0] ?? null;
         if (row.basePriceRaw ? row.basePrice !== null && !existing.basePrice?.equals(row.basePriceRaw.replace(",", ".")) : existing.basePrice !== null) {
-          if (existing.configurationTree || existing.configurationVersion) errors.push("عدّل سعر الصنف المكوّن من محرر الصنف.");
-          else if (!row.basePriceRaw) errors.push("السعر مطلوب.");
+          if (existing.configurationTree || existing.configurationVersion) problem("D", "عدّل سعر الصنف المكوّن من محرر الصنف.", "أعد السعر المصدّر قبل الاستيراد.");
+          else if (!row.basePriceRaw) problem("D", "السعر مطلوب.", "أدخل سعرًا غير سالب.");
           else changes.basePrice = row.basePriceRaw.replace(",", ".");
         }
         if (row.revision !== revisionOf(existing) && Object.keys(changes).length)
-          errors.push("تغيّر الصنف منذ التصدير. صدّر ملفاً حديثاً قبل التعديل.");
+          problem("L", "تغيّر الصنف منذ التصدير. صدّر ملفاً حديثاً قبل التعديل.", "صدّر نسخة حديثة وأعد التعديل.");
       }
       const ingredientNames = [...row.ingredientNames];
       const mealDetailNames = [...row.mealDetailNames];
@@ -437,12 +447,13 @@ export class ProductsImportService {
         const label = catalog.get(selection.id)?.snapshot.adminName ?? selection.id;
         (isIngredient ? ingredientNames : mealDetailNames).push([label, selection.value].filter(Boolean).join(" · "));
       }
-      return { ...row, ingredientNames, mealDetailNames, moodKeys: sameMood ? savedMood : mood.keys, errors, categoryId, ingredients, details,
+      const errors = issues.map(issue => issue.message);
+      return { ...row, issues, ingredientNames, mealDetailNames, moodKeys: sameMood ? savedMood : mood.keys, errors, categoryId, ingredients, details,
         existingId: existing?.id, expectedVersion: existing && { editVersion: existing.editVersion, updatedAt: existing.updatedAt },
         changes, isValid: errors.length === 0 };
     });
     globalErrors.push(...this.limitErrors(context, rows.filter(row => !row.existingId && row.isValid).length));
-    return { rows, globalErrors };
+    return { rows, globalErrors, workbookIssues };
   }
 
   private limitErrors(context: ImportContext, validRows: number) {
@@ -510,6 +521,7 @@ export class ProductsImportService {
 
   private serializePreviewRow(row: ValidatedImportRow) {
     return {
+      cells: row.cells,
       rowNumber: row.rowNumber,
       name: row.name,
       category: row.categoryName,
