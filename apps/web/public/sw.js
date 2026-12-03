@@ -1,4 +1,4 @@
-const CACHE_NAME = "menu-builder-v6";
+const CACHE_NAME = "menu-builder-v7";
 const ASSETS = [
   "/offline",
   "/assets/public/menu-home.png",
@@ -30,6 +30,8 @@ self.addEventListener("fetch", (event) => {
     !isSameOrigin ||
     url.pathname === "/api" ||
     url.pathname.startsWith("/api/") ||
+    url.pathname.startsWith("/public/") ||
+    url.pathname.startsWith("/g/") ||
     url.pathname.startsWith("/admin") ||
     url.pathname.startsWith("/dashboard") ||
     url.pathname.startsWith("/login") ||
@@ -44,7 +46,7 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (event.request.mode === "navigate" || url.pathname === "/branches" || url.pathname.startsWith("/m/") || url.pathname.startsWith("/_next") || url.pathname.startsWith("/assets/")) {
+  if (event.request.mode === "navigate" || url.searchParams.has("selectedBranch") || url.searchParams.has("branch") || url.pathname === "/branches" || url.pathname.startsWith("/m/") || url.pathname.startsWith("/_next") || url.pathname.startsWith("/assets/")) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {

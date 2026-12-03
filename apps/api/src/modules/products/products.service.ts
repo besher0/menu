@@ -350,11 +350,13 @@ export class ProductsService {
     const productSlug = dto.slug ? await this.uniqueProductSlug(restaurantId, dto.slug, id) : existing.slug;
     const assignment = dto.allBranches !== undefined || dto.branchIds !== undefined ? await this.branchAssignment(restaurantId, dto) : undefined;
 
-    const product = await this.prisma.product.update({
+    await this.prisma.$transaction(async tx => {
+      if (assignment) await tx.branchProduct.deleteMany({ where: { productId: id } });
+      return tx.product.update({
       where: { id },
       data: {
         categoryId: dto.categoryId || null,
-        ...(assignment ? { allBranches: assignment.allBranches, branchProducts: { deleteMany: {}, create: assignment.branchIds.map(branchId => ({ branchId })) } } : {}),
+        ...(assignment ? { allBranches: assignment.allBranches, branchProducts: { create: assignment.branchIds.map(branchId => ({ branchId })) } } : {}),
         name: dto.name,
         slug: productSlug,
         description: dto.description,
@@ -375,6 +377,7 @@ export class ProductsService {
         vrMedia: true,
         options: { include: { options: true } }
       }
+      });
     });
 
     if (dto.images !== undefined || dto.imageUrl !== undefined) {

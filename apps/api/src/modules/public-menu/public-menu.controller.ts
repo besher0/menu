@@ -8,13 +8,13 @@ export class PublicMenuController {
   constructor(@Inject(PublicMenuService) private readonly publicMenuService: PublicMenuService) {}
 
   @Get("by-host/current")
-  @Header("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300")
+  @Header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
   menuByHost(@Req() request: Request, @Query("track") track?: string, @Query("branchId") branchId?: string) {
     return this.publicMenuService.menuByHost(request.headers.host, request.headers["user-agent"], track === "1", branchId);
   }
 
   @Get(":restaurantSlug")
-  @Header("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300")
+  @Header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
   menu(@Param("restaurantSlug") restaurantSlug: string, @Req() request: Request, @Query("track") track?: string, @Query("branchId") branchId?: string) {
     return this.publicMenuService.menu(restaurantSlug, request.headers["user-agent"], track === "1", branchId);
   }

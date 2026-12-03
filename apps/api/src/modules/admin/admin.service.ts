@@ -51,7 +51,10 @@ export class AdminService {
     if (count !== branchIds.length) throw new BadRequestException("One or more branches are unavailable");
     const data = { name: body.name.trim(), logoUrl: body.logoUrl?.trim() || null, heroImageUrl: body.heroImageUrl?.trim() || null, isActive: body.isActive ?? true };
     const members = branchIds.map((branchId, sortOrder) => ({ branchId, sortOrder }));
-    if (id) return this.prisma.restaurantCollection.update({ where: { id }, data: { ...data, members: { deleteMany: {}, create: members } } });
+    if (id) return this.prisma.$transaction(async tx => {
+      await tx.collectionMember.deleteMany({ where: { collectionId: id } });
+      return tx.restaurantCollection.update({ where: { id }, data: { ...data, members: { create: members } } });
+    });
     const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
     if (!/^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/.test(slug)) throw new BadRequestException("الرابط يجب أن يتكون من أحرف إنجليزية وأرقام وشرطات");
     if (await this.prisma.restaurantCollection.findUnique({ where: { slug } })) throw new ConflictException("Collection slug already exists");

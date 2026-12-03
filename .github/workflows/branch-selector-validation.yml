@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/multi-branch-qr-system
+      - feature/branch-products-collections
       - integration/qr-only-main
       - main
   pull_request:

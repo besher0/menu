@@ -685,8 +685,7 @@ export function PublicMenuClient({
   const currency = data.restaurant.currency ?? cart[0]?.currency ?? "ل.س";
   const currentLanguageLabel = language === "ar" ? "\u0627\u0644\u0639\u0631\u0628\u064a\u0629" : "English";
   const firstBranch = data.restaurant.branches?.[0];
-  // Only the new selectedBranch parameter activates branch-specific behavior.
-  // Old printed QR codes and legacy ?branch= routes retain their original behavior.
+  // The server resolves both new and legacy branch QR URLs to selectedBranch.
   const selectedBranch = selectedBranchId
     ? data.restaurant.branches?.find((branch) => branch.id === selectedBranchId)
     : undefined;
@@ -757,7 +756,7 @@ export function PublicMenuClient({
     if (stored) {
       try {
         const parsed = JSON.parse(stored) as CartItem[];
-        setCart(parsed.map((item) => ({
+        setCart(parsed.filter(item => products.some(product => product.slug === item.slug)).map((item) => ({
           ...item,
           name: item.name || item.slug,
           quantity: Math.max(1, Number(item.quantity) || 1),
@@ -773,7 +772,7 @@ export function PublicMenuClient({
       setCart([]);
     }
     setLoadedCartKey(storageKey);
-  }, [data.restaurant.currency, storageKey, whatsappOrderingEnabled]);
+  }, [data.restaurant.currency, products, storageKey, whatsappOrderingEnabled]);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(languageStorageKey);
@@ -1083,6 +1082,10 @@ export function PublicMenuClient({
       return;
     }
 
+    if (cart.some(item => !products.some(product => product.slug === item.slug))) {
+      setOrderMessage("بعض المنتجات لم تعد متوفرة في هذا الفرع، حدّث السلة.");
+      return;
+    }
     setOrderSubmitting(true);
     setOrderMessage(null);
     const checkoutDetails = normalizeCheckoutDetails(details);
@@ -1109,12 +1112,15 @@ export function PublicMenuClient({
       const nextWhatsappUrl = payload?.data?.whatsappUrl ?? payload?.whatsappUrl;
 
       if (!response.ok || !nextWhatsappUrl) {
-        throw new Error(payload?.message ?? "WhatsApp order failed");
+        setOrderMessage(t.orderError);
+        return;
       }
 
       window.open(nextWhatsappUrl, "_blank", "noreferrer");
     } catch {
       setOrderMessage(t.orderError);
+      // Do not bypass server-side availability validation for branch orders.
+      if (selectedBranch) return;
       const fallbackMessage = `${whatsappMessage}${checkoutDetailsMessage(checkoutDetails)}`;
       const fallbackPhone = selectedBranch
         ? selectedBranch.whatsappPhone ?? data.restaurant.whatsappPhone ?? ""
