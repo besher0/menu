@@ -56,16 +56,23 @@ export class AdminService {
       return tx.restaurantCollection.update({ where: { id }, data: { ...data, members: { create: members } } });
     });
     const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
-    if (!/^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/.test(slug)) throw new BadRequestException("الرابط يجب أن يتكون من أحرف إنجليزية وأرقام وشرطات");
-    if (await this.prisma.restaurantCollection.findUnique({ where: { slug } })) throw new ConflictException("Collection slug already exists");
-    return this.prisma.restaurantCollection.create({ data: { ...data, slug, members: { create: members } } });
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || ["www", "api", "admin", "dashboard", "app"].includes(slug)) throw new BadRequestException("اسم النطاق غير صالح أو محجوز");
+    return this.prisma.$transaction(async tx => {
+      await this.lockPublicSlug(tx, slug);
+      const [restaurant, collection] = await Promise.all([
+        tx.restaurant.findUnique({ where: { slug }, select: { id: true } }),
+        tx.restaurantCollection.findUnique({ where: { slug }, select: { id: true } })
+      ]);
+      if (restaurant || collection) throw new ConflictException("اسم النطاق مستخدم لمطعم أو تجمع آخر");
+      return tx.restaurantCollection.create({ data: { ...data, slug, members: { create: members } } });
+    });
   }
 
   async collectionQr(id: string) {
     const collection = await this.prisma.restaurantCollection.findUnique({ where: { id }, select: { slug: true } });
     if (!collection) throw new BadRequestException("Collection not found");
     const domain = (process.env.ROOT_DOMAIN || process.env.NEXT_PUBLIC_ROOT_DOMAIN || "ordersawa.com").replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
-    const url = "https://" + domain + "/g/" + collection.slug;
+    const url = "https://" + collection.slug + "." + domain;
     return { url, svg: await qrSvg(url, { type: "svg", width: 320, margin: 2 }) };
   }
 
@@ -205,6 +212,10 @@ export class AdminService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockPublicSlug(tx, slug);
+        if (await tx.restaurantCollection.findUnique({ where: { slug }, select: { id: true } })) {
+          throw new ConflictException("اسم النطاق مستخدم لتجمع مطاعم");
+        }
         const owner = await tx.user.upsert({
           where: { email: dto.ownerEmail },
           update: {
@@ -853,15 +864,18 @@ export class AdminService {
     return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
   }
 
-  private async nextRestaurantSlug(baseSlug: string) {
-    const existing = await this.prisma.restaurant.findMany({
-      where: {
-        OR: [{ slug: baseSlug }, { slug: { startsWith: `${baseSlug}-` } }]
-      },
-      select: { slug: true }
-    });
+  // Serialize competing restaurant/collection creations for the same public hostname.
+  private async lockPublicSlug(tx: Prisma.TransactionClient, slug: string) {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${slug}))::text AS locked`;
+  }
 
-    const usedSlugs = new Set(existing.map((restaurant) => restaurant.slug));
+  private async nextRestaurantSlug(baseSlug: string) {
+    const where = { OR: [{ slug: baseSlug }, { slug: { startsWith: `${baseSlug}-` } }] };
+    const [existing, collections] = await Promise.all([
+      this.prisma.restaurant.findMany({ where, select: { slug: true } }),
+      this.prisma.restaurantCollection.findMany({ where, select: { slug: true } })
+    ]);
+    const usedSlugs = new Set([...existing, ...collections].map(item => item.slug));
     if (!usedSlugs.has(baseSlug)) {
       return baseSlug;
     }

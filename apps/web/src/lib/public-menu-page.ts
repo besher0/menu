@@ -30,8 +30,8 @@ export async function getPublicBranchesOrNotFound(slug: string): Promise<PublicB
 export type BranchQuery = Record<string, string | string[] | undefined>;
 
 // Resolve the branch on the server for every menu surface, including old printed QR links.
-export async function getPublicMenuForBranch(slug: string, query: BranchQuery, pathname = "/") {
-  const { restaurant } = await getPublicBranchesOrNotFound(slug);
+export async function getPublicMenuForBranch(slug: string, query: BranchQuery, pathname = "/", discovery?: PublicBranchesData) {
+  const { restaurant } = discovery ?? await getPublicBranchesOrNotFound(slug);
   const branches = restaurant.branches ?? [];
   const selected = typeof query.selectedBranch === "string" ? query.selectedBranch : undefined;
   const legacy = typeof query.branch === "string" ? query.branch : undefined;

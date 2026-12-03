@@ -1,7 +1,7 @@
 "use client";
 import { FormEvent, useEffect, useState } from "react";
 import { apiFetch } from "@/lib/client-api";
-import { rootDomain } from "@/lib/public-routes";
+import { preferredCollectionUrl, rootDomain } from "@/lib/public-routes";
 import { getBrowserSession } from "@/lib/session";
 
 type Branch = { id: string; name: string; restaurant: { name: string; slug: string } };
@@ -63,7 +63,7 @@ export function CollectionsClient() {
     {draft && <form className="product-form-card" onSubmit={save} style={{ marginBlock: 20 }}>
       <h2 className="full">{draft.id ? "تعديل التجمع" : "تجمع جديد"}</h2>
       <label><span>الاسم</span><input required value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-      <label><span>معرّف الرابط (إنجليزي)</span><input required pattern="[a-z0-9]+(-[a-z0-9]+)*" disabled={Boolean(draft.id)} value={draft.slug} onChange={e => setDraft({ ...draft, slug: e.target.value.toLowerCase() })} /></label>
+      <label><span>اسم النطاق الفرعي (إنجليزي)</span><input required maxLength={63} pattern="[a-z0-9]+(-[a-z0-9]+)*" disabled={Boolean(draft.id)} value={draft.slug} onChange={e => setDraft({ ...draft, slug: e.target.value.toLowerCase() })} /><small dir="ltr">{draft.slug || "foodcourt"}.{rootDomain()}</small></label>
       <label><span>رابط اللوغو</span><input type="url" value={draft.logoUrl} onChange={e => setDraft({ ...draft, logoUrl: e.target.value })} /></label>
       <label><span>رابط الغلاف</span><input type="url" value={draft.heroImageUrl} onChange={e => setDraft({ ...draft, heroImageUrl: e.target.value })} /></label>
       <label className="full"><span>البحث عن مطعم أو فرع</span><input value={search} onChange={e => setSearch(e.target.value)} /></label>
@@ -81,7 +81,7 @@ export function CollectionsClient() {
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16, marginTop: 16 }}>
       {collections.map(item => <article className="product-form-card" key={item.id}>
         <h2 className="full">{item.name}</h2><p className="full">{item.isActive ? "مفعّل" : "متوقف"} · {item.members.length} فرع</p>
-        <a className="full" href={"https://" + rootDomain() + "/g/" + item.slug} target="_blank" rel="noreferrer">فتح رابط التجمع</a>
+        <a className="full" href={preferredCollectionUrl(item.slug)} target="_blank" rel="noreferrer" dir="ltr">{preferredCollectionUrl(item.slug)}</a>
         <div className="full" style={{ display: "flex", gap: 10 }}><button className="primary-action" type="button" onClick={() => void downloadQr(item)}>تنزيل QR</button>
         <button type="button" onClick={() => { setSearch(""); setDraft({ id: item.id, name: item.name, slug: item.slug, logoUrl: item.logoUrl ?? "", heroImageUrl: item.heroImageUrl ?? "", isActive: item.isActive, branchIds: item.members.map(m => m.branch.id) }); }}>تعديل</button></div>
       </article>)}
