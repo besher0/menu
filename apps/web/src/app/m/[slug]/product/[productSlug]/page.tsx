@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { getPublicMenuOrNotFound } from "@/lib/public-menu-page";
+import { notFound } from "next/navigation";
+import { getPublicMenuForBranch, getPublicMenuOrNotFound, type BranchQuery } from "@/lib/public-menu-page";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
 import { PublicMenuClient } from "@/components/public/public-menu-client";
 
@@ -50,12 +51,14 @@ export async function generateMetadata({
 }
 
 export default async function ProductPage({
-  params
+  params, searchParams
 }: {
   params: Promise<{ slug: string; productSlug: string }>;
+  searchParams: Promise<BranchQuery>;
 }) {
   const { slug, productSlug } = await params;
-  const data = await getPublicMenuOrNotFound(slug, { track: false });
+  const data = await getPublicMenuForBranch(slug, await searchParams, "/product/" + encodeURIComponent(productSlug));
+  if (!data.products.some(product => productMatchesRoute(product, productSlug))) notFound();
   return (
     <div className="public-page">
       <PublicMenuClient data={data} view="product" productSlug={productSlug} initialUseSubdomainRoutes />

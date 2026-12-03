@@ -211,9 +211,16 @@ async function apiGet<T>(path: string, fresh = false): Promise<T> {
   }
 }
 
-export async function getPublicMenu(slug: string, options: { track?: boolean } = {}): Promise<PublicMenuData> {
-  void options;
-  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`);
+export async function getPublicMenu(slug: string, options: { track?: boolean; branchId?: string } = {}): Promise<PublicMenuData> {
+  const query = new URLSearchParams({ track: "0" });
+  if (options.branchId) query.set("branchId", options.branchId);
+  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?${query}`, true);
+}
+
+export type PublicCollection = { slug: string; name: string; logoUrl?: string | null; heroImageUrl?: string | null; members: Array<{ branchId: string; branchName: string; restaurantSlug: string; restaurantName: string; type?: string | null; imageUrl?: string | null; logoUrl?: string | null }> };
+
+export function getPublicCollection(slug: string) {
+  return apiGet<PublicCollection>(`/public/collections/${encodeURIComponent(slug)}`, true);
 }
 
 export type PublicBranchesData = {
