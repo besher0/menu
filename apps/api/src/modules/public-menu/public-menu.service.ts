@@ -1,3 +1,4 @@
+import { libraryForProducts, projectLibrary, hasLibraryLinks } from "../products/market-library";
 import { storedLibraryRows } from "../products/product-editor-library";
 import { feedbackMode, googleMapsShareUrl } from "@menu/shared";
 import { publicUploadUrl } from "../../common/public-upload-url";
@@ -101,7 +102,7 @@ export class PublicMenuService {
       restaurant.categories,
       features,
       restaurant.currency,
-      configurationCapabilityEnabled
+      configurationCapabilityEnabled, restaurant.marketId
     );
 
     return {
@@ -165,7 +166,7 @@ export class PublicMenuService {
       restaurant.categories,
       features,
       restaurant.currency,
-      configurationCapabilityEnabled
+      configurationCapabilityEnabled, restaurant.marketId
     );
   }
 
@@ -760,8 +761,9 @@ export class PublicMenuService {
     categories: readonly { slug: string }[],
     features: Array<{ key: string; enabled: boolean }>,
     currency: string,
-    capabilityEnabled: boolean
+    capabilityEnabled: boolean, marketId: string | null
   ) {
+    const definitions = await libraryForProducts(this.prisma, marketId, products);
     const hasNetworkCandidates = products.some(
       (product) => product.configurationVersion > 0 && product.configurationTree !== null
     );
@@ -772,7 +774,9 @@ export class PublicMenuService {
         })
       : null;
 
-    const visible = products.flatMap((product) => {
+    const visible = products.flatMap((stored) => {
+      const product = hasLibraryLinks(stored) ? {...stored, ingredients:projectLibrary(stored.ingredients,definitions,false,"public"),
+        nutrition:projectLibrary(stored.nutrition,definitions,true,"public")} : stored;
       const legacy = product.configurationVersion === 0 && product.configurationTree === null;
       if (legacy) {
         if (product.basePrice === null || validateCurrencyAmount(product.basePrice.toString(), currency, "$product.basePrice").length) return [];

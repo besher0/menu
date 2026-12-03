@@ -1,3 +1,4 @@
+import { hasLibraryLinks, libraryForProducts, projectLibrary } from "./market-library";
 import { productReviewWhere } from "./product-review-filter";
 import { publicUploadUrl } from "../../common/public-upload-url";
 import { nextProductSortOrder, productOrderTransaction } from "./product-sort-order";
@@ -96,7 +97,7 @@ export class ProductsService {
       }
     }
     return {
-      data: products.map((product) => ({...this.serializeProduct(product, views.get(product.id) ?? 0),
+      data: (await this.dashboardLibraryRows(restaurantId,products)).map((product) => ({...this.serializeProduct(product, views.get(product.id) ?? 0),
         ...(configurationBaseEditable.has(product.id)?{basePriceEditable:configurationBaseEditable.get(product.id)}:{}),
         ...(configurationPrices.has(product.id)?{configurationPrice:configurationPrices.get(product.id)}:{})})),
       meta: {
@@ -145,64 +146,74 @@ export class ProductsService {
     const setupProductId = networkSetup ? randomUUID() : undefined;
     const setupConfiguration = setupProductId ? initialNetworkSetupConfiguration(setupProductId) : undefined;
 
-    const product = await productOrderTransaction(this.prisma,async tx=>tx.product.create({
-      data: {
-        ...(setupProductId ? { id: setupProductId } : {}),
-        restaurantId,
-        sortOrder:await nextProductSortOrder(tx,restaurantId,dto.categoryId??null),
-        categoryId: dto.categoryId,
-        name: dto.name,
-        slug: productSlug,
-        description: dto.description,
-        basePrice: networkSetup ? null : dto.basePrice,
-        ...(setupConfiguration ? {
-          configurationTree: setupConfiguration as Prisma.InputJsonValue,
-          configurationVersion: setupConfiguration.revision
-        } : {}),
-        // One INSERT persists Network identity and null Base atomically; no
-        // priced Legacy shell is ever visible, even if creation is interrupted.
-        ...(networkSetup ? { isAvailable: false } : {}),
-        currency: dto.currency ?? "ل.س",
-        moodKey: this.serializeMoodKeyValue(this.normalizeMoodKeysInput(dto)),
-        ingredients: dto.ingredients as Prisma.InputJsonValue | undefined,
-        nutrition: dto.nutrition as Prisma.InputJsonValue | undefined,
-        isFeatured: dto.isFeatured ?? false,
-        isNew: dto.isNew ?? dto.isFeatured ?? false,
-        isPopular: dto.isPopular ?? false,
-        media3d: allowAdvancedMedia && dto.model3dUrl
-          ? {
-              create: {
-                url: dto.model3dUrl,
-                format: dto.model3dFormat || this.infer3dFormat(dto.model3dUrl)
-              }
-            }
-          : undefined,
-        vrMedia: allowAdvancedMedia && dto.vrUrl
-          ? {
-              create: {
-                panoramaUrl: dto.vrUrl,
-                type: dto.vrType || "PANORAMA"
-              }
-            }
-          : undefined,
-        images: this.productImageInputs(dto).length
-          ? {
-              create: this.productImageInputs(dto).map((image, index) => ({
-                url: image.url,
-                altText: image.altText ?? dto.name,
-                sortOrder: index
-              }))
-            }
-          : undefined
-      },
-      include: {
-        category: true,
-        images: true,
-        media3d: true,
-        vrMedia: true,
-        options: { include: { options: true } }
+    const product = await productOrderTransaction(this.prisma,async tx => {
+      let ingredients = dto.ingredients as Prisma.JsonValue | undefined;
+      let nutrition = dto.nutrition as Prisma.JsonValue | undefined;
+      if (hasLibraryLinks({ingredients,nutrition})) {
+        const {marketId} = await tx.restaurant.findUniqueOrThrow({where:{id:restaurantId},select:{marketId:true}});
+        const definitions = await libraryForProducts(tx,marketId,[{ingredients,nutrition}]);
+        ingredients = projectLibrary(ingredients,definitions,false,"create");
+        nutrition = projectLibrary(nutrition,definitions,true,"create");
       }
-    }));
+      return tx.product.create({
+        data: {
+          ...(setupProductId ? { id: setupProductId } : {}),
+          restaurantId,
+          sortOrder:await nextProductSortOrder(tx,restaurantId,dto.categoryId??null),
+          categoryId: dto.categoryId,
+          name: dto.name,
+          slug: productSlug,
+          description: dto.description,
+          basePrice: networkSetup ? null : dto.basePrice,
+          ...(setupConfiguration ? {
+            configurationTree: setupConfiguration as Prisma.InputJsonValue,
+            configurationVersion: setupConfiguration.revision
+          } : {}),
+          // One INSERT persists Network identity and null Base atomically; no
+          // priced Legacy shell is ever visible, even if creation is interrupted.
+          ...(networkSetup ? { isAvailable: false } : {}),
+          currency: dto.currency ?? "ل.س",
+          moodKey: this.serializeMoodKeyValue(this.normalizeMoodKeysInput(dto)),
+          ingredients: ingredients as Prisma.InputJsonValue | undefined,
+          nutrition: nutrition as Prisma.InputJsonValue | undefined,
+          isFeatured: dto.isFeatured ?? false,
+          isNew: dto.isNew ?? dto.isFeatured ?? false,
+          isPopular: dto.isPopular ?? false,
+          media3d: allowAdvancedMedia && dto.model3dUrl
+            ? {
+                create: {
+                  url: dto.model3dUrl,
+                  format: dto.model3dFormat || this.infer3dFormat(dto.model3dUrl)
+                }
+              }
+            : undefined,
+          vrMedia: allowAdvancedMedia && dto.vrUrl
+            ? {
+                create: {
+                  panoramaUrl: dto.vrUrl,
+                  type: dto.vrType || "PANORAMA"
+                }
+              }
+            : undefined,
+          images: this.productImageInputs(dto).length
+            ? {
+                create: this.productImageInputs(dto).map((image, index) => ({
+                  url: image.url,
+                  altText: image.altText ?? dto.name,
+                  sortOrder: index
+                }))
+              }
+            : undefined
+        },
+        include: {
+          category: true,
+          images: true,
+          media3d: true,
+          vrMedia: true,
+          options: { include: { options: true } }
+        }
+      });
+    });
 
     return this.serializeProduct(product);
   }
@@ -223,13 +234,13 @@ export class ProductsService {
       throw new NotFoundException("Product not found");
     }
 
-    return this.serializeProduct(product);
+    return this.serializeProduct((await this.dashboardLibraryRows(restaurantId,[product]))[0]);
   }
 
   async ingredients(restaurantId: string) {
     const [library, products] = await Promise.all([
       this.prisma.ingredientLibraryItem.findMany({
-        where: { isActive: true },
+        where: { isActive: true, market: {restaurants: {some: {id:restaurantId}}} },
         orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
       }),
       this.prisma.product.findMany({
@@ -239,6 +250,7 @@ export class ProductsService {
       take: 500
       })
     ]);
+    const linkedUsage = new Map<string, number>();
     const usage = new Map<string, number>();
     const legacy = new Map<string, { name: string; displayName: string; imageUrl: string; usageCount: number }>();
 
@@ -246,6 +258,10 @@ export class ProductsService {
       if (!Array.isArray(product.ingredients)) continue;
 
       for (const item of product.ingredients) {
+        if (item && typeof item === "object" && !Array.isArray(item) && typeof item.libraryId === "string") {
+          linkedUsage.set(item.libraryId,(linkedUsage.get(item.libraryId) ?? 0)+1);
+          continue;
+        }
         const normalized = this.normalizeIngredientItem(item);
         if (!normalized) continue;
 
@@ -278,7 +294,7 @@ export class ProductsService {
       name: item.displayName,
       imageUrl: this.publicAssetUrl(item.imageUrl) ?? "",
       isActive: item.isActive,
-      usageCount: usage.get(item.adminNameNormalized) ?? 0
+      usageCount: (linkedUsage.get(item.id) ?? 0) + (usage.get(item.adminNameNormalized) ?? 0)
     }));
     const legacySuggestions = Array.from(legacy.entries())
       .filter(([key]) => !libraryKeys.has(key))
@@ -294,7 +310,7 @@ export class ProductsService {
   async mealDetails(restaurantId: string) {
     const [library, products] = await Promise.all([
       this.prisma.mealDetailLibraryItem.findMany({
-        where: { isActive: true },
+        where: { isActive: true, market: {restaurants: {some: {id:restaurantId}}} },
         orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
       }),
       this.prisma.product.findMany({
@@ -304,11 +320,12 @@ export class ProductsService {
       take: 500
       })
     ]);
+    const linkedUsage = new Map<string, number>();
     const usage = new Map<string, number>();
     const details = new Map<string, { label: string; displayName: string; value: string; icon: string; iconUrl: string; usageCount: number }>();
 
     for (const product of products) {
-      for (const detail of this.normalizeMealDetails(product.nutrition)) {
+      for (const detail of this.normalizeMealDetails(product.nutrition,linkedUsage)) {
         const key = (detail.adminName || detail.label).toLocaleLowerCase();
         usage.set(key, (usage.get(key) ?? 0) + 1);
         const existing = details.get(key);
@@ -327,12 +344,12 @@ export class ProductsService {
       adminName: item.adminName,
       displayName: item.displayName,
       label: item.displayName,
-      value: item.value ?? "",
+      value: "",
       valueType: item.valueType,
       icon: item.icon,
       iconUrl: this.publicAssetUrl(item.iconUrl) ?? "",
       isActive: item.isActive,
-      usageCount: usage.get(item.adminNameNormalized) ?? 0
+      usageCount: (linkedUsage.get(item.id) ?? 0) + (usage.get(item.adminNameNormalized) ?? 0)
     }));
     const legacySuggestions = Array.from(details.entries())
       .filter(([key]) => !libraryKeys.has(key))
@@ -474,7 +491,7 @@ export class ProductsService {
       }
     });
 
-    return this.serializeProduct(updated);
+    return this.serializeProduct((await this.dashboardLibraryRows(restaurantId,[updated]))[0]);
   }
 
   async updatePrice(restaurantId: string, id: string, basePrice: number, expectedProductVersion?: number) {
@@ -607,6 +624,15 @@ export class ProductsService {
     }
 
     return { deleted: true };
+  }
+
+  private async dashboardLibraryRows<T extends {ingredients: Prisma.JsonValue; nutrition: Prisma.JsonValue}>(restaurantId:string, rows:T[]) {
+    if (!rows.some(hasLibraryLinks)) return rows;
+    const {marketId} = await this.prisma.restaurant.findUniqueOrThrow({where:{id:restaurantId},select:{marketId:true}});
+    const definitions = await libraryForProducts(this.prisma,marketId,rows);
+    return rows.map(row => hasLibraryLinks(row) ? {...row,
+      ingredients:projectLibrary(row.ingredients,definitions,false,"editor") ?? null,
+      nutrition:projectLibrary(row.nutrition,definitions,true,"editor") ?? null} : row);
   }
 
   private serializeProduct(product: any, views = 0) {
@@ -768,14 +794,18 @@ export class ProductsService {
     return name ? { name, displayName: displayName || name, adminName, imageUrl } : null;
   }
 
-  private normalizeMealDetails(nutrition: Prisma.JsonValue | null) {
+  private normalizeMealDetails(nutrition: Prisma.JsonValue | null, linkedUsage:Map<string,number>) {
     if (!nutrition || typeof nutrition !== "object" || Array.isArray(nutrition)) {
       return [];
     }
 
     const record = nutrition as Record<string, Prisma.JsonValue>;
     if (Array.isArray(record.details)) {
-      return record.details
+      return record.details.filter(item => {
+        if (!item || typeof item !== "object" || Array.isArray(item) || typeof item.libraryId !== "string") return true;
+        linkedUsage.set(item.libraryId,(linkedUsage.get(item.libraryId) ?? 0)+1);
+        return false;
+      })
         .map((item) => this.normalizeMealDetailItem(item))
         .filter((item): item is { label: string; displayName: string; adminName: string; value: string; icon: string; iconUrl: string } => Boolean(item));
     }

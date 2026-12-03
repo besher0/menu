@@ -329,22 +329,16 @@ export class ProductsImportService {
   }
 
   private async loadContext(restaurantId: string, db: Prisma.TransactionClient = this.prisma): Promise<ImportContext> {
-    const [restaurant, categories, ingredients, mealDetails, productCount, productLimit, maxSort, moodOptions] = await Promise.all([
-      db.restaurant.findUniqueOrThrow({
-        where: { id: restaurantId },
-        select: { id: true, currency: true }
-      }),
+    const restaurant = await db.restaurant.findUniqueOrThrow({where:{id:restaurantId}, select:{id:true,currency:true,marketId:true}});
+    const { marketId } = restaurant;
+    const [categories, ingredients, mealDetails, productCount, productLimit, maxSort, moodOptions] = await Promise.all([
       db.category.findMany({
         where: { restaurantId, deletedAt: null, isActive: true },
         select: { id: true, name: true },
         orderBy: { sortOrder: "asc" }
       }),
-      db.ingredientLibraryItem.findMany({
-        orderBy: { adminName: "asc" }
-      }),
-      db.mealDetailLibraryItem.findMany({
-        orderBy: { adminName: "asc" }
-      }),
+      marketId ? db.ingredientLibraryItem.findMany({where:{marketId},orderBy:{adminName:"asc"}}) : [],
+      marketId ? db.mealDetailLibraryItem.findMany({where:{marketId},orderBy:{adminName:"asc"}}) : [],
       db.product.count({ where: { restaurantId, deletedAt: null } }),
       this.featureFlags.getFeatureLimit(restaurantId, "MAX_PRODUCTS", db),
       db.product.aggregate({ where: { restaurantId, deletedAt: null }, _max: { sortOrder: true } }),

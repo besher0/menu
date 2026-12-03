@@ -7,7 +7,7 @@ function createService(prisma: Record<string, any>) {
   return new ProductLibraryService(prisma as any);
 }
 
-describe("ProductLibraryService global library", () => {
+describe("ProductLibraryService market library", () => {
   it("lists only active ingredients for restaurant-facing reads", async () => {
     const prisma = {
       ingredientLibraryItem: {
@@ -16,10 +16,10 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await service.listIngredients();
+    await service.listIngredients("market-a");
 
     expect(prisma.ingredientLibraryItem.findMany).toHaveBeenCalledWith({
-      where: { isActive: true },
+      where: { marketId:"market-a", isActive: true },
       orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
     });
   });
@@ -32,10 +32,10 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await service.listIngredients({ includeInactive: true });
+    await service.listIngredients("market-a", { includeInactive: true });
 
     expect(prisma.ingredientLibraryItem.findMany).toHaveBeenCalledWith({
-      where: undefined,
+      where: {marketId:"market-a"},
       orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
     });
   });
@@ -48,10 +48,11 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await service.createIngredient({ adminName: "جبنة BBQ", displayName: "جبنة", imageUrl: "" });
+    await service.createIngredient("market-a", { adminName: "جبنة BBQ", displayName: "جبنة", imageUrl: "" });
 
     expect(prisma.ingredientLibraryItem.create).toHaveBeenCalledWith({
       data: {
+        marketId:"market-a",
         adminName: "جبنة BBQ",
         adminNameNormalized: "جبنة bbq",
         displayName: "جبنة",
@@ -61,7 +62,7 @@ describe("ProductLibraryService global library", () => {
     });
   });
 
-  it("maps duplicate global admin names to conflict errors", async () => {
+  it("maps duplicate market admin names to conflict errors", async () => {
     const prisma = {
       ingredientLibraryItem: {
         create: vi.fn().mockRejectedValue(new Prisma.PrismaClientKnownRequestError("Unique", {
@@ -72,10 +73,10 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await expect(service.createIngredient({ adminName: "جبنة BBQ", displayName: "Cheese" })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.createIngredient("market-a", { adminName: "جبنة BBQ", displayName: "Cheese" })).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it("resolves ingredient snapshots from the global active library", async () => {
+  it("resolves ingredient snapshots from the market active library", async () => {
     const prisma = {
       ingredientLibraryItem: {
         findMany: vi.fn().mockResolvedValue([
@@ -85,10 +86,11 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    const result = await service.resolveIngredientSnapshots(["Cheese", "Tomato"]);
+    const result = await service.resolveIngredientSnapshots("market-a", ["Cheese", "Tomato"]);
 
     expect(prisma.ingredientLibraryItem.findMany).toHaveBeenCalledWith({
       where: {
+        marketId:"market-a",
         isActive: true,
         adminNameNormalized: { in: ["cheese", "tomato"] }
       }
@@ -99,7 +101,7 @@ describe("ProductLibraryService global library", () => {
     expect(result.unknown).toEqual(["Tomato"]);
   });
 
-  it("soft deletes meal details globally by id only", async () => {
+  it("soft deletes meal details by id within the market", async () => {
     const prisma = {
       mealDetailLibraryItem: {
         findUnique: vi.fn().mockResolvedValue({ id: "detail-1" }),
@@ -108,16 +110,16 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await service.deleteMealDetail("detail-1");
+    await service.deleteMealDetail("market-a", "detail-1");
 
-    expect(prisma.mealDetailLibraryItem.findUnique).toHaveBeenCalledWith({ where: { id: "detail-1" } });
+    expect(prisma.mealDetailLibraryItem.findUnique).toHaveBeenCalledWith({ where: { id: "detail-1", marketId:"market-a" } });
     expect(prisma.mealDetailLibraryItem.update).toHaveBeenCalledWith({
-      where: { id: "detail-1" },
+      where: { id: "detail-1", marketId:"market-a" },
       data: { isActive: false }
     });
   });
 
-  it("returns not found when deleting a missing global ingredient", async () => {
+  it("returns not found when deleting a missing scoped ingredient", async () => {
     const prisma = {
       ingredientLibraryItem: {
         findUnique: vi.fn().mockResolvedValue(null),
@@ -126,7 +128,7 @@ describe("ProductLibraryService global library", () => {
     };
     const service = createService(prisma);
 
-    await expect(service.deleteIngredient("missing")).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.deleteIngredient("market-a", "missing")).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.ingredientLibraryItem.update).not.toHaveBeenCalled();
   });
 });

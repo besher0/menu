@@ -1,3 +1,7 @@
+import assert from "node:assert/strict";
+import { createServer as createHttpServer } from "node:http";
+import { ingredientView, detailView } from "./product-editor-library";
+import {libraryForProducts,projectLibrary} from "./market-library";
 import "reflect-metadata";
 import { mkdir, writeFile } from "node:fs/promises";
 import ExcelJS from "exceljs";
@@ -76,9 +80,10 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const directory = await prisma.$queryRawUnsafe<Array<{ data_directory: string }>>("SHOW data_directory");
     if (directory[0].data_directory.replaceAll("\\", "/").toLowerCase() !==
       process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY?.replaceAll("\\", "/").toLowerCase()) throw new Error("PostgreSQL identity mismatch");
+    await prisma.market.createMany({data:[{id:"market-a",code:"AA",name:"السوق الأول"},{id:"market-b",code:"BB",name:"السوق الثاني"}]});
     await prisma.restaurant.createMany({ data: [
-      { id: "editor-r1", slug: "editor-r1", name: "Synthetic one", currency: "SYP" },
-      { id: "editor-r2", slug: "editor-r2", name: "Synthetic two", currency: "USD" }
+      { marketId:"market-a", id: "editor-r1", slug: "editor-r1", name: "Synthetic one", currency: "SYP" },
+      { marketId:"market-b", id: "editor-r2", slug: "editor-r2", name: "Synthetic two", currency: "USD" }
     ] });
     await prisma.category.createMany({ data: [
       { id: "editor-c1", restaurantId: "editor-r1", name: "One", slug: "one" },
@@ -93,15 +98,15 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     await prisma.subscriptionPlan.create({ data: { id: "editor-plan", name: "Synthetic", key: "editor-test",
       features: { create: ["PRODUCT_CONFIGURATION", "PRODUCT_IMAGES", "PRODUCT_3D_VIEWER", "PRODUCT_VR_VIEWER", "WHATSAPP_ORDERING"].map(key => ({ key, enabled: true })) } } });
     await prisma.restaurantSubscription.create({ data: { restaurantId: "editor-r1", planId: "editor-plan", status: "ACTIVE", startsAt: new Date() } });
-    await prisma.ingredientLibraryItem.create({ data: { id: "editor-ingredient", adminName: "cheese", adminNameNormalized: "editor-cheese", displayName: "جبن" } });
+    await prisma.ingredientLibraryItem.create({ data: { marketId:"market-a", id: "editor-ingredient", adminName: "cheese", adminNameNormalized: "editor-cheese", displayName: "جبن" } });
     await prisma.mealDetailLibraryItem.createMany({ data: [
-      { id: "editor-detail", adminName: "weight", adminNameNormalized: "editor-weight", displayName: "Weight", valueType: "VALUE" },
-      { id: "editor-presence", adminName: "spicy", adminNameNormalized: "editor-spicy", displayName: "Spicy", valueType: "PRESENCE" }
+      { marketId:"market-a", id: "editor-detail", adminName: "weight", adminNameNormalized: "editor-weight", displayName: "Weight", valueType: "VALUE" },
+      { marketId:"market-a", id: "editor-presence", adminName: "spicy", adminNameNormalized: "editor-spicy", displayName: "Spicy", valueType: "PRESENCE" }
     ] });
-    await prisma.ingredientLibraryItem.create({ data: { id: "editor-ingredient-bbq", adminName: "BBQ", adminNameNormalized: "editor-bbq", displayName: "صوص BBQ", imageUrl: "/assets/public/demo-pizza-slices.jpg" } });
+    await prisma.ingredientLibraryItem.create({ data: { marketId:"market-a", id: "editor-ingredient-bbq", adminName: "BBQ", adminNameNormalized: "editor-bbq", displayName: "صوص BBQ", imageUrl: "/assets/public/demo-pizza-slices.jpg" } });
     await prisma.mealDetailLibraryItem.createMany({ data: [
-      { id: "editor-value-demo", adminName: "DEMO weight", adminNameNormalized: "editor-demo-weight", displayName: "الوزن التقريبي", valueType: "VALUE", value: "قيمة مكتبة عامة", icon: "scale" },
-      { id: "editor-presence-demo", adminName: "DEMO vegetarian", adminNameNormalized: "editor-demo-vegetarian", displayName: "مناسب للنباتيين", valueType: "PRESENCE", icon: "heart" }
+      { marketId:"market-a", id: "editor-value-demo", adminName: "DEMO weight", adminNameNormalized: "editor-demo-weight", displayName: "الوزن التقريبي", valueType: "VALUE", value: "قيمة مكتبة عامة", icon: "scale" },
+      { marketId:"market-a", id: "editor-presence-demo", adminName: "DEMO vegetarian", adminNameNormalized: "editor-demo-vegetarian", displayName: "مناسب للنباتيين", valueType: "PRESENCE", icon: "heart" }
     ] });
     await prisma.menu.create({ data: { restaurantId: "editor-r1", name: "DEMO", slug: "editor-demo", pages: {
       create: { title: "DEMO", slug: "home", isHome: true, sections: { create: { type: "MOOD_STRIP", sortOrder: 0,
@@ -120,7 +125,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     @Module({
       imports: [JwtModule.register({ secret: randomBytes(32).toString("hex"), signOptions: { expiresIn: "1h" } })],
       controllers: [AdminController, ProductsController, DashboardController, MediaController, BuilderController], providers: [
-        GlobalRoleGuard, { provide: AdminService, useValue: {listRestaurants: () => prisma.restaurant.findMany({select:{id:true,slug:true,name:true}})} }, JwtAuthGuard, RestaurantContextGuard, { provide: PrismaService, useValue: prisma },
+        GlobalRoleGuard, AdminService, JwtAuthGuard, RestaurantContextGuard, { provide: PrismaService, useValue: prisma },
         DashboardService, { provide: FeatureFlagsService, useValue: flags },
         MediaWriteGuard, ProductLibraryService, BuilderService,
         { provide: MediaStorageService, inject: [ConfigService], useFactory: (config: ConfigService) => {
@@ -191,8 +196,8 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const id = "meal-visibility";
     expect((await put(id, draft("Meal visibility"))).status).toBe(200);
     const service = new PublicMenuService(prisma as never, flags, { get: () => undefined } as never);
-    const detail = { label: "Weight", value: "300 g", adminName: "internal", libraryId: "private-id" };
-    const publicDetail = { label: "Weight", displayName: "Weight", value: "300 g", icon: "utensils" };
+    const detail = { label: "Weight", value: "300 g", adminName: "internal", libraryId: "editor-detail" };
+    const publicDetail = { label: "Weight", displayName: "Weight", value: "300 g", icon: "utensils", iconUrl:"" };
     for (const [nutrition, expected] of [
       [[detail], [publicDetail]],
       [{ calories: "200", details: [detail], otherMetadata: "private" }, { calories: "200", details: [publicDetail] }]
@@ -349,15 +354,33 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect((await put(randomUUID(), input)).status).toBe(400);
     await prisma.ingredientLibraryItem.update({ where: { id: "editor-ingredient" }, data: { isActive: true } });
   });
+  it("preserves a missing definition only as the original product's trusted snapshot", async () => {
+    const id = "lost-library-product";
+    expect((await put(id, draft())).status).toBe(200);
+    const orphan = { libraryId: "lost-library-id", name: "Original", imageUrl: "" };
+    await prisma.product.update({where: {id}, data: {ingredients: [orphan]}});
+    const input = await existing(id);
+    input.product.description = "edited while linked definition is missing";
+    expect((await put(id, input)).status).toBe(200);
+    expect((await existing(id)).product.ingredients[0]).toMatchObject({libraryId:orphan.libraryId,name:"مكوّن غير متاح"});
+    expect((await prisma.product.findUniqueOrThrow({where:{id}})).ingredients).toEqual([orphan]);
+    const forged = await existing(id);
+    forged.product.ingredients[0].name = "Replacement";
+    expect((await put(id, forged)).status).toBe(400);
+    const newProduct = draft();
+    newProduct.product.ingredients = [orphan];
+    expect((await put("other-orphan-product", newProduct)).status).toBe(400);
+  });
+
   it("retains only this product's archived snapshots across saves, unlink and reactivation", async () => {
     const id = "archive-owner";
     const cheese = "archive-cheese";
     const duplicateName = "other-cheese";
     const detail = "archive-weight";
     for (const key of [cheese, duplicateName]) {
-      await prisma.ingredientLibraryItem.create({ data: { id: key, adminName: key, adminNameNormalized: key, displayName: "Mozzarella" } });
+      await prisma.ingredientLibraryItem.create({ data: { marketId:"market-a", id: key, adminName: key, adminNameNormalized: key, displayName: "Mozzarella" } });
     }
-    await prisma.mealDetailLibraryItem.create({ data: { id: detail, adminName: detail, adminNameNormalized: detail, displayName: "Weight" } });
+    await prisma.mealDetailLibraryItem.create({ data: { marketId:"market-a", id: detail, adminName: detail, adminNameNormalized: detail, displayName: "Weight" } });
     const input = draft();
     input.product.ingredients = [cheese, duplicateName].map(libraryId => ({ libraryId, name: "untrusted" }));
     input.product.mealDetails = [{ libraryId: detail, label: "untrusted", icon: "scale", value: "300 g" }];
@@ -374,7 +397,8 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const race = await Promise.all([put(id, edit), put(id, edit)]);
     expect(race.map(r => r.status).sort()).toEqual([200, 409]);
     const saved = await existing(id);
-    expect(saved.product.ingredients).toEqual(before.product.ingredients);
+    expect(saved.product.ingredients[0]).toMatchObject({libraryId:cheese,name:"Edited after archive",imageUrl:""});
+    expect(saved.product.ingredients[1]).toEqual(before.product.ingredients[1]);
     expect(saved.product.mealDetails).toEqual(before.product.mealDetails);
     saved.product.basePrice = "1500";
     saved.product.mealDetails[0].value = "350 g";
@@ -405,7 +429,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
 
   it("changes a V2 configuration with an archived ingredient in the same versioned save", async () => {
     const id = "archive-network";
-    const source = await prisma.ingredientLibraryItem.create({ data: { adminName: id, adminNameNormalized: id, displayName: "Herbs" } });
+    const source = await prisma.ingredientLibraryItem.create({ data: { marketId:"market-a",  adminName: id, adminNameNormalized: id, displayName: "Herbs" } });
     const input = draft();
     input.configuration = config(id);
     input.product.ingredients = [{ libraryId: source.id, name: "Herbs" }];
@@ -814,6 +838,85 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const response=await fetch(origin+"/dashboard/products",{method:"POST",headers:{authorization:"Bearer "+owner,"x-restaurant-id":"editor-r1","content-type":"application/json"},body:JSON.stringify({name:"QA Tail old API",categoryId:"order-destination",basePrice:10,currency:"SYP"})});
     expect(response.status,await response.clone().text()).toBe(201);expect((await response.json()).data.sortOrder).toBe(15);
   });
+  it("keeps live menu and editor projections consistent across overlapping definition and product saves",async()=>{
+    const definition=await prisma.mealDetailLibraryItem.create({data:{marketId:"market-a",adminName:"وزن مركزي",
+      adminNameNormalized:"وزن مركزي",displayName:"الوزن",icon:"scale",iconUrl:"/assets/public/demo-pizza-cheese.jpg"}});
+    const id="a4-concurrent-projection";
+    const input=draft();
+    input.product.mealDetails=[{libraryId:definition.id,label:"الوزن",value:"200 g",icon:"scale"}];
+    expect((await put(id,input)).status).toBe(200);
+    const menu=new PublicMenuService(prisma as never,flags,{get:()=>undefined} as never);
+    const read=async()=>JSON.parse(JSON.stringify((await menu.menu("editor-r1",undefined,false)).products.find(p=>p.id===id)));
+    const before=await read();
+    const update=await existing(id);
+    update.product.mealDetails[0].value="350 g";
+    const [response]=await Promise.all([put(id,update),prisma.mealDetailLibraryItem.update({
+      where:{id:definition.id},data:{displayName:"وزن الحصة",icon:"heart",iconUrl:null}
+    })]);
+    if(response.status===409){
+      const fresh=await existing(id); fresh.product.mealDetails[0].value="350 g";
+      expect((await put(id,fresh)).status).toBe(200);
+    }else expect(response.status).toBe(200);
+    const after=await read();
+    expect(before.nutrition.details[0]).toMatchObject({displayName:"الوزن",value:"200 g"});
+    expect(after.nutrition.details[0]).toMatchObject({displayName:"وزن الحصة",value:"350 g",icon:"heart",iconUrl:""});
+    expect(after.price).toEqual(before.price);
+    expect((await existing(id)).product.mealDetails[0]).toMatchObject({label:"وزن الحصة",value:"350 g",iconUrl:""});
+    const version=(await existing(id)).expectedProductVersion;
+    await prisma.mealDetailLibraryItem.update({where:{id:definition.id},data:{displayName:"وزن الوجبة"}});
+    const changed=await read();
+    expect(changed.nutrition.details[0]).toMatchObject({displayName:"وزن الوجبة",value:"350 g"});
+    expect(await read()).toEqual(changed);
+    expect((await existing(id)).expectedProductVersion).toBe(version);
+  });
+
+  it("isolates owner and admin library operations and refuses reassignment with existing links", async () => {
+    const call = (path:string,method="GET",body?:unknown,token=admin,tenant="editor-r1") => fetch(origin+path,{
+      method,headers:{authorization:"Bearer "+token,"x-restaurant-id":tenant,"content-type":"application/json"},
+      ...(body ? {body:JSON.stringify(body)} : {})});
+    const foreign = await prisma.ingredientLibraryItem.create({data:{marketId:"market-b",adminName:"cheese",adminNameNormalized:"editor-cheese",displayName:"Foreign-only"}});
+    const list = await call("/dashboard/media/ingredients?marketId=market-b","GET",undefined,owner);
+    expect(list.status).toBe(200);
+    expect(await list.text()).not.toContain(foreign.id);
+    for(const action of ["PATCH","DELETE"])
+      expect((await call("/admin/library/ingredients/"+foreign.id+"?marketId=market-a",action,action==="PATCH"?{displayName:"Overwritten"}:undefined)).status).toBe(404);
+    const input=draft();
+    input.product.ingredients=[{libraryId:foreign.id,name:"ignored"}];
+    expect((await put("wrong-market",input)).status).toBe(400);
+    const switchMarket = {expectedMarketId:"market-a",marketId:"market-b"};
+    expect((await call("/admin/restaurants/editor-r1/market","PATCH",switchMarket,owner)).status).toBe(403);
+    expect((await call("/admin/restaurants/editor-r1/market","PATCH",switchMarket)).status).toBe(409);
+    expect((await prisma.restaurant.findUniqueOrThrow({where:{id:"editor-r1"}})).marketId).toBe("market-a");
+    const id="a4-unassigned";
+    await prisma.restaurant.create({data:{id,slug:id,name:"Unassigned",country:"AA",currency:"SYP",
+      members:{create:{userId:"editor-owner",role:"OWNER"}}}});
+    const plain=draft("Manual meal"); plain.product.categoryId=null; plain.product.ingredients=[{name:"Local herb"}];
+    expect((await put("a4-manual",plain,owner,id)).status).toBe(200);
+    expect(await (await call("/dashboard/media/ingredients?marketId=market-a","GET",undefined,owner,id)).text()).not.toContain("editor-ingredient");
+    input.product.categoryId=null;
+    expect((await put("unassigned-linked",input,owner,id)).status).toBe(400);
+    const menu=new PublicMenuService(prisma as never,flags,{get:()=>undefined} as never);
+    expect((await menu.products(id)).find(p=>p.id==="a4-manual")?.ingredients).toMatchObject([{name:"Local herb"}]);
+    expect((await call("/admin/restaurants/"+id+"/market","PATCH",{expectedMarketId:null,marketId:"market-a"})).status).toBe(200);
+    expect((await call("/admin/restaurants/"+id+"/market","PATCH",{expectedMarketId:null,marketId:"market-b"})).status).toBe(409);
+    expect((await call("/admin/restaurants/"+id+"/market","PATCH",switchMarket)).status).toBe(200);
+    const current=await call("/dashboard/media/ingredients","GET",undefined,owner,id);
+    expect(await current.text()).toContain(foreign.id);
+    const forged="corrupt-foreign-link";
+    expect((await put(forged,draft())).status).toBe(200);
+    await prisma.product.update({where:{id:forged},data:{ingredients:[{libraryId:foreign.id,name:"Foreign-only"},{name:"Local"}]}});
+    const view=(await menu.products("editor-r1")).find(p=>p.id===forged)!;
+    expect(view.ingredients).toMatchObject([{name:"Local"}]);
+    expect(JSON.stringify((await existing(forged)).product.ingredients)).not.toContain("Foreign-only");
+  });
+
+  it("measures batched library projection on isolated catalogs with 20, 100 and 500 products", async () => {
+    await measureLinkedLibraryReads();
+    if (process.env.LIBRARY_A4_FULL_BENCHMARK === "1") {
+      await promisify(execFile)(process.execPath,[resolve(__dirname,"../../../prisma/library-market-benchmark.cjs")],{timeout:120_000});
+    }
+  }, 90_000);
+
   it.skipIf(!process.env.UNIFIED_V62_BROWSER_SCRIPT)("runs the V62 browser lifecycle against this isolated authenticated API", async () => {
     const script = process.env.UNIFIED_V62_BROWSER_SCRIPT!;
     const result = await promisify(execFile)(process.execPath, [script], {
@@ -824,7 +927,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
   }, (process.env.V62_REFERENCE_HTML ? 920_000 : 490_000) + Number(process.env.UNIFIED_EDITOR_DEMO_SECONDS ?? 0) * 1000);
   it("manages central definitions with role checks, versioned saves and stable types", async () => {
     const call = (path: string, method: string, token: string, body?: object) =>
-      fetch(origin + "/admin/library/" + path, {method, headers: {Authorization: "Bearer " + token,
+      fetch(origin + "/admin/library/" + path + "?marketId=market-a", {method, headers: {Authorization: "Bearer " + token,
         "Content-Type": "application/json"}, body: body && JSON.stringify(body)});
     const payload = {adminName: "صوص BBQ", displayName: "صوص البيت"};
     expect((await fetch(origin + "/admin/library/ingredients")).status).toBe(401);
@@ -841,7 +944,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect(saves.map(r=>r.status).sort()).toEqual([200,409]);
     const latest=(await saves.find(r=>r.ok)!.json()).data;
     expect((await call("ingredients/"+item.id,"PATCH",admin,{expectedUpdatedAt:latest.updatedAt,isActive:false})).ok).toBe(true);
-    expect((await app.get(ProductLibraryService).listIngredients()).data.some(x=>x.id===item.id)).toBe(false);
+    expect((await app.get(ProductLibraryService).listIngredients("market-a")).data.some(x=>x.id===item.id)).toBe(false);
     expect((await call("ingredients/"+item.id,"PATCH",admin,{isActive:true})).ok).toBe(true);
     for(const type of ["VALUE","PRESENCE"]) {
       const res=await call("meal-details","POST",admin,{adminName:"تفصيل "+type, valueType:type});
@@ -854,7 +957,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
   });
 
   it("previews old name-only Excel rows without borrowing a VALUE or promoting local names", async () => {
-    await prisma.mealDetailLibraryItem.create({data:{id:"a2-old-weight",adminName:"وزن تاريخي",adminNameNormalized:"وزن تاريخي",displayName:"الوزن",value:"950 g",valueType:"VALUE"}});
+    await prisma.mealDetailLibraryItem.create({data:{ marketId:"market-a", id:"a2-old-weight",adminName:"وزن تاريخي",adminNameNormalized:"وزن تاريخي",displayName:"الوزن",value:"950 g",valueType:"VALUE"}});
     const book=new ExcelJS.Workbook(),sheet=book.addWorksheet("Products");
     sheet.addRow([...PRODUCT_IMPORT_COLUMNS]);
     sheet.addRow(["","Historical value","One",100,"",false,false,"","","وزن تاريخي"]);
@@ -878,7 +981,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
 
   it("plans, removes, verifies and restores only proven links in a disposable database", async () => {
     const productId="cleanup-mixed";
-    const lib=await prisma.ingredientLibraryItem.create({data:{id:"a2-old-mint",adminName:"نعنع",adminNameNormalized:"نعنع",displayName:"نعنع"}});
+    const lib=await prisma.ingredientLibraryItem.create({data:{ marketId:"market-a", id:"a2-old-mint",adminName:"نعنع",adminNameNormalized:"نعنع",displayName:"نعنع"}});
     expect((await put(productId,draft())).ok).toBe(true);
     const local={name:"نعنع",recipe:"local"};
     await prisma.product.update({where:{id:productId},data:{ingredients:{items:[local,{libraryId:lib.id,name:"نعنع"}]},nutrition:{weight:250}}});
@@ -924,14 +1027,14 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner:
   const dir = join(dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY!), "xlsx");
   await mkdir(dir, { recursive: true });
   const headers = { authorization: "Bearer " + owner, "x-restaurant-id": tenant };
-  await prisma.restaurant.create({ data: { id: tenant, name: "Excel QA", slug: tenant, currency: "SYP",
+  await prisma.restaurant.create({ data: { marketId:"market-a", id: tenant, name: "Excel QA", slug: tenant, currency: "SYP",
     members: { create: { userId: "editor-owner", role: "OWNER" } },
     categories: { create: { id: "excel-cat", name: "وجبات", slug: "meals" } } } });
   await prisma.menu.create({data:{restaurantId:tenant,slug:"excel-menu",name:"Excel"}});
-  for (const id of ["a","b","archived"]) await prisma.ingredientLibraryItem.create({data:{
+  for (const id of ["a","b","archived"]) await prisma.ingredientLibraryItem.create({data:{ marketId:"market-a",
     id:"excel-"+id, adminName:"excel-"+id,adminNameNormalized:"excel-"+id,displayName:"جبنة",isActive:id!=="archived"}});
   for (const [id,type] of [["weight","VALUE"],["salt","VALUE"],["halal","PRESENCE"]]) {
-    await prisma.mealDetailLibraryItem.create({data:{id:"excel-"+id,adminName:"excel-"+id,
+    await prisma.mealDetailLibraryItem.create({data:{ marketId:"market-a", id:"excel-"+id,adminName:"excel-"+id,
       adminNameNormalized:"excel-"+id,displayName:id,valueType:type as "VALUE"|"PRESENCE",value:"ignored"}});
   }
   const endpoint = origin+"/dashboard/products/";
@@ -964,8 +1067,10 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner:
   const snapshot=()=>prisma.product.findMany({where:{restaurantId:tenant},orderBy:{id:"asc"},
     include:{images:true,configurationDependencies:true}});
   const definitions=()=>Promise.all([prisma.ingredientLibraryItem.count(),prisma.mealDetailLibraryItem.count()]);
+  const wrongExcel = await prisma.ingredientLibraryItem.create({data:{marketId:"market-b",adminName:"excel-a",adminNameNormalized:"excel-a",displayName:"Foreign Excel"}});
   const beforeDefinitions=await definitions();
   const book=await download("import/template","01-template");
+  expect(JSON.stringify(book.getWorksheet("Catalog")!.getSheetValues())).not.toContain(wrongExcel.id);
   expect((await accepted(book)).summary.totalRows).toBe(0);
   const products=book.getWorksheet("Products")!, selections=book.getWorksheet("Selections")!;
   for(const [i,key] of ["single","double","presence","plain"].entries()) {
@@ -1029,7 +1134,7 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner:
   ip.getRow(2).values=["","Invalid","وجبات",-1,"",false,false,"","","","bad"];
   ip.getRow(3).values=["","Invalid","وجبات",1,"",false,false,"","","","bad"];
   ip.getRow(4).values=["","Foreign","وجبات",1,"",false,false,"","","","id:editor-network",new Date().toISOString()];
-  is.addRows([["bad","VALUE","excel-weight",""],["bad","INGREDIENT","unknown"],["bad","INGREDIENT","excel-archived"]]);
+  is.addRows([["bad","VALUE","excel-weight",""],["bad","INGREDIENT",wrongExcel.id],["bad","INGREDIENT","excel-archived"]]);
   const last=await snapshot(), bad=await upload(invalid,"import/preview","05-invalid");
   expect(bad.body.data.summary.wouldImport).toBe(0);
   expect(bad.body.data.summary.invalidRows).toBe(3);
@@ -1050,4 +1155,97 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner:
   expect((await accepted(bulk)).summary.wouldImport).toBe(500);
   await accepted(bulk,"import");
   expect(await prisma.product.count({where:{restaurantId:tenant,name:{startsWith:"Bulk "}}})).toBe(500);
+}
+
+async function measureLinkedLibraryReads() {
+  const datasourceUrl = process.env.UNIFIED_SAVE_TEST_DATABASE_URL!;
+  assert.match(datasourceUrl, /@127\.0\.0\.1:\d+\/unified_save_[a-f0-9]+$/);
+  const db = new PrismaClient({datasourceUrl, log: [{level: "query", emit: "event"}]});
+  let queries = 0, sqlMs = 0;
+  db.$on("query", event => { queries++; sqlMs += event.duration; });
+  const dir = process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY!;
+  const owners = ["bench-alfa", "bench-bravo", "bench-charlie"];
+  // Explicit synthetic memberships for the experiment only. No country or currency inference.
+  const allowed = new Map(owners.map((owner, i) => [owner, i === 2 ? ["other"] : ["a","b","c","d"]]));
+  const iid = (key: string) => "bench-ing-" + key;
+  const did = (key: string) => "bench-detail-" + key;
+  async function render(owner: string, take: number, live: boolean) {
+    const marketId = owner === owners[2] ? "market-b" : "market-a";
+    const products = await db.product.findMany({where: {restaurantId: owner}, orderBy: {slug:"asc"}, take,
+      select: {id:true, ingredients:true, nutrition:true}});
+    const defs = await libraryForProducts(db,marketId,live ? products : []);
+    return products.map(p => {
+      const ingredients = live ? projectLibrary(p.ingredients,defs,false,"public") : p.ingredients;
+      const nutrition = live ? projectLibrary(p.nutrition,defs,true,"public") : p.nutrition;
+      return {id:p.id,ingredients:ingredientView(ingredients ?? null).entries.map(({field:{name,imageUrl}})=>({name,imageUrl})),
+        details:detailView(nutrition ?? null).entries.map(({field:{label,value,icon,iconUrl}})=>({label,value,icon,iconUrl}))};
+    });
+  }
+  const server = createHttpServer(async (req,res)=>{
+    try {
+      const url = new URL(req.url!, "http://localhost");
+      const data = await render(owners[0], Number(url.searchParams.get("n")), url.pathname==="/linked");
+      res.end(JSON.stringify(data));
+    } catch { res.statusCode=500; res.end(); }
+  });
+  const summary=[];
+  try {
+    await db.restaurant.createMany({data:owners.map((id,i)=>({id,slug:id,name:id,marketId:i===2?"market-b":"market-a"}))});
+    for (const key of ["a","b","c","d","other"]) {
+      await db.ingredientLibraryItem.create({data:{marketId:key==="other"?"market-b":"market-a",id:iid(key),adminName:iid(key),adminNameNormalized:iid(key),displayName:"Fresh",imageUrl:"/new.jpg",isActive:key!=="b"}});
+      await db.mealDetailLibraryItem.create({data:{marketId:key==="other"?"market-b":"market-a",id:did(key),adminName:did(key),adminNameNormalized:did(key),displayName:"Weight",valueType:key==="d"?"PRESENCE":"VALUE",icon:"scale",iconUrl:"/scale.png"}});
+    }
+    for (const owner of owners) {
+      const keys=allowed.get(owner)!;
+      await db.product.createMany({data:Array.from({length:owner===owners[0]?500:2},(_,i)=>{
+        const k=keys[i%keys.length];
+        return {restaurantId:owner,name:"Fixture",slug:String(i).padStart(3,"0"),basePrice:100,
+          ingredients:[{libraryId:iid(k),name:"Old",imageUrl:"/old.jpg"},{name:"Local"}],
+          nutrition:{details:[{libraryId:did(k),label:"Old detail",value:k==="d"?"":(i%2?"350 g":"200 g"),icon:"old"}]}};
+      })});
+    }
+    const original = await db.product.findFirstOrThrow({where:{restaurantId:owners[0],slug:"000"},
+      select:{updatedAt:true,editVersion:true,ingredients:true,nutrition:true,basePrice:true}});
+    await db.ingredientLibraryItem.update({where:{id:iid("a")},data:{displayName:"Updated",imageUrl:"/changed.jpg"}});
+    for (const owner of owners.slice(0,2)) {
+      const rendered=await render(owner,2,true);
+      assert.deepEqual(rendered[0].ingredients[0],{name:"Updated",imageUrl:"/changed.jpg"});
+      assert.equal(rendered[1].ingredients[0].name,"Fresh"); // archived
+      assert.equal(rendered[0].ingredients[1].name,"Local");
+      assert.deepEqual(rendered.map(p=>p.details[0].value),["200 g","350 g"]);
+    }
+    assert.equal((await render(owners[2],1,true))[0].ingredients[0].name,"Fresh");
+    const presence = (await render(owners[0],4,true))[3].details[0];
+    assert.deepEqual(presence, {label:"Weight",value:"",icon:"scale",iconUrl:"/scale.png"});
+    const after = await db.product.findFirstOrThrow({where:{restaurantId:owners[0],slug:"000"},
+      select:{updatedAt:true,editVersion:true,ingredients:true,nutrition:true,basePrice:true}});
+    assert.deepEqual(after, original);
+    await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+    const address=server.address(); assert(address && typeof address!=="string");
+    for (const n of [20,100,500]) for (const mode of ["stored","linked"]) {
+      const url: string="http://127.0.0.1:"+address.port+"/"+mode+"?n="+n;
+      const warm: Response=await fetch(url); assert.equal(warm.status,200); await warm.arrayBuffer();
+      const elapsed:number[]=[], counts:number[]=[], durations:number[]=[];
+      let bytes=0;
+      const cpu=process.cpuUsage();
+      for(let i=0;i<20;i++) {
+        queries=sqlMs=0;
+        const start=performance.now();
+        const response=await fetch(url); assert.equal(response.status,200);
+        const body=await response.arrayBuffer();
+        elapsed.push(performance.now()-start); bytes=body.byteLength;
+        counts.push(queries); durations.push(sqlMs);
+      }
+      const used=process.cpuUsage(cpu);
+      assert(counts.every(count=>count===(mode==="linked"?3:1)));
+      elapsed.sort((a,b)=>a-b);
+      summary.push({products:n,mode,samples:elapsed.length,queriesPerRequest:counts[0],
+        meanSqlMs:durations.reduce((a,b)=>a+b)/durations.length,httpP50Ms:elapsed[9],httpP95Ms:elapsed[18],
+        responseBytes:bytes,processCpuMsPerRequest:(used.user+used.system)/1000/elapsed.length});
+    }
+    await writeFile(join(dirname(dir),"library-performance.json"),JSON.stringify({scope:"Isolated HTTP projection probe over PostgreSQL; production market loader and projection; excludes unrelated public menu payload. CPU includes local HTTP client.",summary},null,2));
+  } finally {
+    if(server.listening) await new Promise<void>(resolve=>server.close(()=>resolve()));
+    await db.$disconnect();
+  }
 }

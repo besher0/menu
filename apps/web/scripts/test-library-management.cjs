@@ -96,13 +96,51 @@ async function main(){
     const write=product.waitForResponse(r=>r.request().method()==="PUT" && r.url().endsWith("/editor"));
     await button(product,"حفظ المنتج").click();assert.equal((await write).status(),200);
     const saved=(await (await write).json()).data;
-    await button(card(page,renamed),"أرشفة").click();await button(dialog,"أرشفة").click();
-    await button(card(page,renamed),"استعادة").waitFor();
-    const opts=async()=>{const r=await fetch(api+"/dashboard/media/ingredients",{headers:{authorization:"Bearer "+process.env.UNIFIED_V62_OWNER_TOKEN,"x-restaurant-id":"editor-r1"}});return (await r.json()).data;};
-    const items=await opts();assert.ok(!(items.data || items).some(i=>i.displayName===renamed));
+    const headers={authorization:"Bearer "+process.env.UNIFIED_V62_OWNER_TOKEN,"x-restaurant-id":"editor-r1","content-type":"application/json"};
+    const ids=["a4-browser-small","a4-browser-large"];
+    for(const [index,id] of ids.entries()){
+      const data={...saved.product,name:index?"بيتزا كبيرة":"بيتزا صغيرة",mealDetails:[{libraryId:"editor-detail",label:"Weight",value:index?"350 g":"200 g",icon:"scale"}]};
+      const response=await fetch(api+"/dashboard/products/"+id+"/editor",{method:"PUT",headers,body:JSON.stringify({
+        create:true,expectedProductVersion:0,expectedConfigurationVersion:0,product:data
+      })});
+      assert.equal(response.status,200,await response.text());
+    }
+    await page.getByLabel("سوق المكتبة").selectOption("market-b");
+    await card(page,"Foreign-only").waitFor();
+    assert.equal(await card(page,renamed).count(),0);
+    await page.getByLabel("سوق المكتبة").selectOption("market-a");
+    await card(page,renamed).waitFor();
+    await page.screenshot({path:path.join(out,"market-before.png")});
+    const latest="جبنة الموزاريلا الطازجة";
+    await button(card(page,renamed),"تعديل").click();
+    await dialog.getByLabel("الاسم الظاهر للزبون").fill(latest);
+    await dialog.getByLabel("صورة المكوّن").setInputFiles({name:"demo-pizza-margherita.jpg",mimeType:"image/jpeg",
+      buffer:fs.readFileSync(path.join(root,"apps/web/public/assets/public/demo-pizza-margherita.jpg"))});
+    await button(dialog,"حفظ").click(); await card(page,latest).waitFor();
+    await page.screenshot({path:path.join(out,"market-after.png")});
+    for(const [index,id] of ids.entries()){
+      await product.goto(origin+"/dashboard/products/"+id+"/edit");
+      const selection=button(product,"إزالة "+latest+" من الصنف");
+      await selection.waitFor();
+      const row=(await (await fetch(api+"/dashboard/products/"+id+"/editor",{headers})).json()).data;
+      assert.equal(row.product.mealDetails[0].value,index?"350 g":"200 g");
+      assert.equal(row.editVersion,1);
+      await selection.scrollIntoViewIfNeeded();
+      await product.screenshot({path:path.join(out,id+".png"),fullPage:true});
+    }
+    await button(card(page,latest),"أرشفة").click();await button(dialog,"أرشفة").click();
+    await button(card(page,latest),"استعادة").waitFor();
+    const opts=async()=>{const r=await fetch(api+"/dashboard/media/ingredients",{headers});return (await r.json()).data;};
+    const items=await opts();assert.ok(!(items.data || items).some(i=>i.displayName===latest));
     await product.goto(origin+"/dashboard/products/"+saved.id+"/edit");
-    await button(product,"إزالة "+renamed+" من الصنف").waitFor();
-    await button(card(page,renamed),"استعادة").click();await button(dialog,"استعادة").click();await button(card(page,renamed),"أرشفة").waitFor();
+    const archived=button(product,"إزالة "+latest+" من الصنف");
+    await archived.scrollIntoViewIfNeeded();await product.screenshot({path:path.join(out,"archive-existing.png")});
+    await product.goto(origin+"/dashboard/products/new"); await open();
+    await product.locator(".library-dialog .library-choice").first().waitFor();
+    assert.equal(await product.locator(".library-dialog .library-choice").filter({hasText:latest}).count(),0);
+    await product.screenshot({path:path.join(out,"archive-new-picker.png")});
+    await button(card(page,latest),"استعادة").click();await button(dialog,"استعادة").click();await button(card(page,latest),"أرشفة").waitFor();
+    note("Market isolation, central rename and replacement image on two saved products, independent 200g/350g values, archived existing and new picker");
     note("Owner picker: new definition saved, excluded, unlinked and reselected; archived reference retained, restored for new selection");
     await button(page,"تفاصيل الوجبات").click();
     for(const [value,name] of [["VALUE","وزن الحصة"],["PRESENCE","وجبة نباتية"]]){
@@ -117,6 +155,24 @@ async function main(){
     assert.equal(await phone.getByRole("region",{name:"مكتبة الأصناف"}).getAttribute("dir"),"rtl");
     await phone.screenshot({path:path.join(out,"library-mobile.png")});
     note("VALUE and PRESENCE persisted after reopening; 390px RTL cards and 1280px desktop verified");
+    await page.getByText("إضافة سوق",{exact:true}).click();
+    await page.getByLabel("اسم السوق",{exact:true}).fill("السوق الثالث");
+    await page.getByLabel("رمز السوق",{exact:true}).fill("CC");
+    await button(page,"حفظ السوق").click();
+    await page.getByRole("option",{name:"السوق الثالث (CC)"}).waitFor({state:"attached"});
+    const createdMarket=await page.getByLabel("سوق المكتبة").inputValue();
+    const restaurants=await admin.newPage(); await restaurants.goto(origin+"/admin/restaurants");
+    const assignment=restaurants.getByRole("combobox",{name:"سوق Unassigned",exact:true});
+    await assignment.waitFor(); assert.equal(await assignment.inputValue(),"market-b");
+    const changed=restaurants.waitForResponse(r=>r.request().method()==="PATCH" && r.url().endsWith("/market"));
+    await assignment.selectOption(createdMarket);assert.equal((await changed).status(),200);
+    await restaurants.reload(); await assignment.waitFor();assert.equal(await assignment.inputValue(),createdMarket);
+    const protectedMarket=restaurants.getByRole("combobox",{name:"سوق Synthetic one",exact:true});
+    const rejected=restaurants.waitForResponse(r=>r.request().method()==="PATCH" && r.url().endsWith("/market"));
+    await protectedMarket.selectOption(createdMarket);assert.equal((await rejected).status(),409);
+    assert.equal(await protectedMarket.inputValue(),"market-a");
+    await restaurants.screenshot({path:path.join(out,"market-assignment.png")});
+    note("Super admin creates and assigns a market; linked restaurant change rejected and selection retained after reload");
     console.log("V62_BROWSER_PASS");
   }finally{await browser?.close(); proxy.closeAllConnections(); await new Promise(r=>proxy.close(r)); if(next.exitCode===null){next.kill();await new Promise(r=>next.once("exit",r));}}
 }

@@ -22,7 +22,7 @@ b.mkdir(parents=True)
 env={k:v for k,v in os.environ.items() if k.upper() in {
  'PATH','COMSPEC','SYSTEMROOT','WINDIR','PATHEXT','USERPROFILE','LOCALAPPDATA','APPDATA',
  'TEMP','TMP','HOME','PRISMA_SCHEMA_ENGINE_BINARY','PRISMA_QUERY_ENGINE_LIBRARY',
- 'UNIFIED_V62_BROWSER_SCRIPT','UNIFIED_V62_BROWSER_OUTPUT','PLAYWRIGHT_MODULE','UNIFIED_EDITOR_DEMO_SECONDS','V62_BROWSER_EXECUTABLE','V62_REFERENCE_HTML'}}
+ 'LIBRARY_A4_FULL_BENCHMARK','UNIFIED_V62_BROWSER_SCRIPT','UNIFIED_V62_BROWSER_OUTPUT','PLAYWRIGHT_MODULE','UNIFIED_EDITOR_DEMO_SECONDS','V62_BROWSER_EXECUTABLE','V62_REFERENCE_HTML'}}
 demo_seconds=int(env.get('UNIFIED_EDITOR_DEMO_SECONDS','0'))
 if not 0<=demo_seconds<=900:raise ValueError('DEMO wait must be 0..900 seconds')
 uploads=b/'uploads';uploads.mkdir()
@@ -64,7 +64,7 @@ try:
  migrations=s/'apps/api/prisma/migrations'
  target=schema/'migrations';target.mkdir(exist_ok=True)
  for f in migrations.iterdir():
-  if f.name.startswith('20261114000000'):continue
+  if f.name.startswith(('20261114000000','20261203000000')):continue
   if f.is_dir():shutil.copytree(f,target/f.name,dirs_exist_ok=True)
   else:shutil.copy2(f,target/f.name)
  prisma=[node,s/'node_modules/prisma/build/index.js']
@@ -82,7 +82,7 @@ INSERT INTO "MealDetailLibraryItem" ("id","adminName","adminNameNormalized","dis
  # Fingerprint every pre-existing row, omitting only the two additive columns after migration.
  def sql_value(sql):
   out=subprocess.check_output(list(map(str,base+['-d',dbname,'-At','-c',sql])),env=env).decode().strip();return out
- before={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType')::text)) FROM "{table}" t;''')
+ before={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text)) FROM "{table}" t;''')
   for table in ['Restaurant','Category','Product','ProductImage','MediaAsset','MealDetailLibraryItem']}
  # Rehearse the migration's no-conversion guard on an independent pre-upgrade clone.
  guarddb=dbname+'_unsupported'
@@ -95,8 +95,12 @@ INSERT INTO "MealDetailLibraryItem" ("id","adminName","adminNameNormalized","dis
  guard_columns=subprocess.check_output(list(map(str,base+['-d',guarddb,'-At','-c',"""SELECT count(*) FROM information_schema.columns WHERE table_name='Product' AND column_name='editVersion'"""])),env=env).decode().strip()
  assert guard_columns=='0','Failed migration must not add columns'
  shutil.copytree(migrations/'20261114000000_unified_product_editor',target/'20261114000000_unified_product_editor',dirs_exist_ok=True)
+ shutil.copytree(migrations/'20261203000000_market_library',target/'20261203000000_market_library')
  if call('migrate-after',prisma+['migrate','deploy','--schema',schema/'schema.prisma']):sys.exit(1)
- after={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType')::text)) FROM "{table}" t;''') for table in before}
+ after={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text)) FROM "{table}" t;''') for table in before}
+ assert sql_value('SELECT count(*) FROM "Market"')=='0'
+ assert sql_value('SELECT count(*) FROM "Restaurant" WHERE "marketId" IS NOT NULL')=='0'
+ assert sql_value('SELECT count(*) FROM "MealDetailLibraryItem" WHERE "marketId" IS NOT NULL')=='0'
  assert before==after,'Pre-existing data changed'
  (b/'migration-evidence.json').write_text(json.dumps({'sameExistingRows':before==after,'before':before,'after':after,'versionDefault':sql_value('SELECT "editVersion" FROM "Product"'),'detailDefault':sql_value('SELECT "valueType" FROM "MealDetailLibraryItem"'),'postgresVersion':sql_value('SHOW server_version;'),'port':port,'onlyDisposableDatabase':dbname},indent=2),'utf8')
  if call('unified-postgres-tests',[node,s/'node_modules/vitest/vitest.mjs','run','src/modules/products/product-editor.integration.spec.ts','--reporter=json','--outputFile',b/'integration-results.json'],s/'apps/api'):sys.exit(1)

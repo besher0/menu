@@ -130,6 +130,7 @@ export class AdminService {
 
     return restaurants.map((restaurant) => ({
       id: restaurant.id,
+      marketId: restaurant.marketId,
       name: restaurant.name,
       slug: restaurant.slug,
       city: restaurant.city,

@@ -64,8 +64,8 @@ export class MediaController {
   }
 
   @Get("ingredients")
-  ingredients() {
-    return this.productLibrary.listIngredients();
+  async ingredients(@Req() request: AppRequest) {
+    return this.productLibrary.listIngredients(await this.productLibrary.restaurantMarket(request.restaurant!.id));
   }
 
   @Post("ingredients")
@@ -84,8 +84,8 @@ export class MediaController {
   }
 
   @Get("meal-details")
-  mealDetails() {
-    return this.productLibrary.listMealDetails();
+  async mealDetails(@Req() request: AppRequest) {
+    return this.productLibrary.listMealDetails(await this.productLibrary.restaurantMarket(request.restaurant!.id));
   }
 
   @Post("meal-details")

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { GlobalRoles } from "../../common/global-role.decorator";
 import { GlobalRoleGuard } from "../../common/guards/global-role.guard";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -75,43 +75,54 @@ export class AdminController {
     return this.adminService.updateSubscriptionPlan(id, dto);
   }
 
+  @Get("markets")
+  markets() { return this.productLibrary.listMarkets(); }
+
+  @Post("markets")
+  createMarket(@Body() body: {code:string;name:string}) { return this.productLibrary.createMarket(body.code,body.name); }
+
+  @Patch("restaurants/:id/market")
+  assignMarket(@Param("id") id: string, @Body() body: {marketId:string|null;expectedMarketId:string|null}) {
+    return this.productLibrary.assignMarket(id,body.marketId,body.expectedMarketId);
+  }
+
   @Get("library/ingredients")
-  libraryIngredients() {
-    return this.productLibrary.listIngredients({ includeInactive: true });
+  libraryIngredients(@Query("marketId") marketId: string) {
+    return this.productLibrary.listIngredients(marketId, { includeInactive: true });
   }
 
   @Post("library/ingredients")
-  createLibraryIngredient(@Body() dto: UpsertIngredientLibraryItemDto) {
-    return this.productLibrary.createIngredient(dto);
+  createLibraryIngredient(@Query("marketId") marketId: string, @Body() dto: UpsertIngredientLibraryItemDto) {
+    return this.productLibrary.createIngredient(marketId, dto);
   }
 
   @Patch("library/ingredients/:id")
-  updateLibraryIngredient(@Param("id") id: string, @Body() dto: UpsertIngredientLibraryItemDto) {
-    return this.productLibrary.updateIngredient(id, dto);
+  updateLibraryIngredient(@Query("marketId") marketId: string, @Param("id") id: string, @Body() dto: UpsertIngredientLibraryItemDto) {
+    return this.productLibrary.updateIngredient(marketId, id, dto);
   }
 
   @Delete("library/ingredients/:id")
-  deleteLibraryIngredient(@Param("id") id: string) {
-    return this.productLibrary.deleteIngredient(id);
+  deleteLibraryIngredient(@Query("marketId") marketId: string, @Param("id") id: string) {
+    return this.productLibrary.deleteIngredient(marketId, id);
   }
 
   @Get("library/meal-details")
-  libraryMealDetails() {
-    return this.productLibrary.listMealDetails({ includeInactive: true });
+  libraryMealDetails(@Query("marketId") marketId: string) {
+    return this.productLibrary.listMealDetails(marketId, { includeInactive: true });
   }
 
   @Post("library/meal-details")
-  createLibraryMealDetail(@Body() dto: UpsertMealDetailLibraryItemDto) {
-    return this.productLibrary.createMealDetail(dto);
+  createLibraryMealDetail(@Query("marketId") marketId: string, @Body() dto: UpsertMealDetailLibraryItemDto) {
+    return this.productLibrary.createMealDetail(marketId, dto);
   }
 
   @Patch("library/meal-details/:id")
-  updateLibraryMealDetail(@Param("id") id: string, @Body() dto: UpsertMealDetailLibraryItemDto) {
-    return this.productLibrary.updateMealDetail(id, dto);
+  updateLibraryMealDetail(@Query("marketId") marketId: string, @Param("id") id: string, @Body() dto: UpsertMealDetailLibraryItemDto) {
+    return this.productLibrary.updateMealDetail(marketId, id, dto);
   }
 
   @Delete("library/meal-details/:id")
-  deleteLibraryMealDetail(@Param("id") id: string) {
-    return this.productLibrary.deleteMealDetail(id);
+  deleteLibraryMealDetail(@Query("marketId") marketId: string, @Param("id") id: string) {
+    return this.productLibrary.deleteMealDetail(marketId, id);
   }
 }

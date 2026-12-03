@@ -20,7 +20,18 @@ model User {
   memberships  RestaurantMember[]
 }
 
+model Market {
+  id          String @id @default(cuid())
+  code        String @unique
+  name        String
+  restaurants Restaurant[]
+  ingredients IngredientLibraryItem[]
+  mealDetails MealDetailLibraryItem[]
+}
+
 model Restaurant {
+  marketId String?
+  market   Market? @relation(fields: [marketId], references: [id], onDelete: Restrict)
   id                     String                   @id @default(cuid())
   name                   String
   slug                   String                   @unique
@@ -58,6 +69,7 @@ model Restaurant {
   themeSettings          RestaurantThemeSettings?
 
   @@index([slug])
+  @@index([marketId])
 }
 
 model Branch {
@@ -324,22 +336,27 @@ model ProductVrMedia {
 }
 
 model IngredientLibraryItem {
+  marketId String?
+  market   Market? @relation(fields: [marketId], references: [id], onDelete: Restrict)
   id                  String   @id @default(cuid())
   adminName           String
-  adminNameNormalized String   @unique
+  adminNameNormalized String
   displayName         String
   imageUrl            String?
   isActive            Boolean  @default(true)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  @@index([isActive])
+  @@unique([marketId, adminNameNormalized])
+  @@index([marketId, isActive, adminName])
 }
 
 model MealDetailLibraryItem {
+  marketId String?
+  market   Market? @relation(fields: [marketId], references: [id], onDelete: Restrict)
   id                  String   @id @default(cuid())
   adminName           String
-  adminNameNormalized String   @unique
+  adminNameNormalized String
   displayName         String
   value               String?
   valueType           String   @default("VALUE")
@@ -349,7 +366,8 @@ model MealDetailLibraryItem {
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 
-  @@index([isActive])
+  @@unique([marketId, adminNameNormalized])
+  @@index([marketId, isActive, adminName])
 }
 
 model MediaAsset {

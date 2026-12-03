@@ -1,3 +1,4 @@
+import { libraryForProducts, projectLibrary } from "./market-library";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { productEditorFingerprint, validateCurrencyAmount, currencyDisplayScale, validateConfigurationV2,
@@ -9,6 +10,7 @@ import { slugify } from "../../common/slugify";
 import { persistProductConfigurationInTransaction, ProductConfigurationValidationError,
   ProductConfigurationConflictError, ProductConfigurationCapabilityError } from "./product-configuration.persistence";
 
+import { definitionsById, ingredientFields, detailFields } from "./linked-library-definition";
 import { ingredientView, detailView, sameSelection, type LibraryView } from "./product-editor-library";
 
 const include = {
@@ -35,11 +37,12 @@ export class ProductEditorService {
     if (!row) throw new NotFoundException("Product not found");
     const restaurant = await tx.restaurant.findFirst({ where: { id: restaurantId, deletedAt: null } });
     if (!restaurant) throw new NotFoundException("Restaurant not found");
+    const definitions = await libraryForProducts(tx, restaurant.marketId, [row]);
     return {
       id, currency: restaurant.currency, editVersion: row.editVersion,
       configurationVersion: row.configurationVersion,
       primaryImageId: row.images[0]?.id ?? null,
-      product: this.fields(row),
+      product: this.fields({...row, ingredients:projectLibrary(row.ingredients,definitions,false,"editor") ?? null, nutrition:projectLibrary(row.nutrition,definitions,true,"editor") ?? null}),
       configuration: row.configurationTree as unknown as ProductConfigurationV2 | null,
       dependencies: row.configurationDependencies.map(({ sourceProductId, optionId, path, mode }) => ({ sourceProductId, optionId, path, mode })),
       advancedMedia: { model3dUrl: row.media3d?.isActive ? row.media3d.url : "",
@@ -105,8 +108,8 @@ export class ProductEditorService {
             ? p.basePrice !== input.configuration.basePrice : !new Prisma.Decimal(p.basePrice).equals(input.configuration.basePrice)))
             this.invalid("product.basePrice", "Product and configuration Base prices must agree");
           for (const image of p.images) await allowedImageReference(tx, restaurantId, image.url);
-          const ingredients = await this.resolveLibrary(tx, restaurantId, p.ingredients, false, ingredientView(existing?.ingredients), Boolean(existing), input.libraryReadVersion);
-          const details = await this.resolveLibrary(tx, restaurantId, p.mealDetails, true, detailView(existing?.nutrition), Boolean(existing), input.libraryReadVersion);
+          const ingredients = await this.resolveLibrary(tx, restaurantId, restaurant.marketId, p.ingredients, false, ingredientView(existing?.ingredients), Boolean(existing), input.libraryReadVersion);
+          const details = await this.resolveLibrary(tx, restaurantId, restaurant.marketId, p.mealDetails, true, detailView(existing?.nutrition), Boolean(existing), input.libraryReadVersion);
           const nutrition = { ...object(existing?.nutrition) };
           if (details !== undefined) {
             // Old readers may fall back to items after an intentional clear.
@@ -202,11 +205,21 @@ export class ProductEditorService {
     this.conflict();
   }
 
-  private async resolveLibrary(tx: Prisma.TransactionClient, restaurantId: string,
+  private async resolveLibrary(tx: Prisma.TransactionClient, restaurantId: string, marketId: string | null,
     items: ProductEditorFields["ingredients"] | ProductEditorFields["mealDetails"], detail: boolean,
     saved: LibraryView, existing: boolean, readVersion?: 1) {
     const path = detail ? "product.mealDetails" : "product.ingredients";
-    const unchanged = items.length === saved.entries.length && items.every((item, i) => sameSelection(item, saved.entries[i].field));
+    const ids = [...items.map(item => item.libraryId), ...saved.entries.map(entry => entry.field.libraryId)];
+    const detailById = await definitionsById(marketId && detail ? ids : [], keys =>
+      tx.mealDetailLibraryItem.findMany({ where: { marketId, id: { in: keys } } }));
+    const ingredientById = await definitionsById(marketId && !detail ? ids : [], keys =>
+      tx.ingredientLibraryItem.findMany({ where: { marketId, id: { in: keys } } }));
+    const savedById = new Map(saved.entries.map(entry => [entry.field.libraryId, entry]));
+    const unchanged = items.length === saved.entries.length && items.every((item,i) => {
+      const field = saved.entries[i].field;
+      if (!field.libraryId) return sameSelection(item, field);
+      return item.libraryId === field.libraryId && (!("value" in item) || ("value" in field && item.value === field.value));
+    });
     if (!unchanged && (saved.opaque || (saved.legacy && readVersion !== 1))) {
       this.invalid(path, "تعذّر استبدال بيانات المكتبة القديمة بأمان. أعد فتح الصنف قبل تعديل اختيارات المكتبة.");
     }
@@ -219,9 +232,16 @@ export class ProductEditorService {
       if (item.libraryId) {
         if (seen.has(item.libraryId)) this.invalid(detail ? "product.mealDetails" : "product.ingredients", "Duplicate library selection");
         seen.add(item.libraryId);
-        const previous = saved.entries.find(entry => entry.field.libraryId === item.libraryId);
+        const previous = savedById.get(item.libraryId);
+        if (previous && !(detail ? detailById.has(item.libraryId) : ingredientById.has(item.libraryId))) {
+          const projected = detail ? { libraryId:item.libraryId, label:"تفصيل غير متاح", value:"value" in previous.field ? previous.field.value : "", icon:"utensils" }
+            : { libraryId:item.libraryId, name:"مكوّن غير متاح", imageUrl:"" };
+          if (!sameSelection(item, projected)) this.invalid(path, "Missing library definition cannot be edited");
+          resolved.push(object(previous.stored));
+          continue;
+        }
         if (detail) {
-          const library = await tx.mealDetailLibraryItem.findFirst({ where: { id: item.libraryId } });
+          const library = detailById.get(item.libraryId);
           if (!library || (!library.isActive && !previous)) this.invalid(path, "Library item unavailable");
           if (!library.isActive && previous) {
             const snapshot = object(previous.stored);
@@ -234,20 +254,18 @@ export class ProductEditorService {
           const value = library.valueType === "PRESENCE" ? "" : item.value;
           if (library.valueType === "VALUE" && !value.trim()) this.invalid("product.mealDetails", "Detail value is required");
           const stored = object(previous?.stored);
-          const snapshot = { libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
-            label: library.displayName, value, valueType: library.valueType, icon: library.icon, iconUrl: library.iconUrl ?? "" };
+          const snapshot = detailFields(library, value);
           refreshDefinition ||= Object.entries(snapshot).some(([key, value]) => stored[key] !== value);
           resolved.push({ ...stored, ...snapshot });
         } else {
-          const library = await tx.ingredientLibraryItem.findFirst({ where: { id: item.libraryId } });
+          const library = ingredientById.get(item.libraryId);
           if (!library || (!library.isActive && !previous)) this.invalid(path, "Library item unavailable");
           if (!library.isActive && previous) {
             resolved.push(object(previous.stored));
             continue;
           }
           const stored = object(previous?.stored);
-          const snapshot = { libraryId: library.id, adminName: library.adminName, displayName: library.displayName,
-            name: library.displayName, imageUrl: library.imageUrl ?? "" };
+          const snapshot = ingredientFields(library);
           refreshDefinition ||= Object.entries(snapshot).some(([key, value]) => stored[key] !== value);
           resolved.push({ ...stored, ...snapshot });
         }

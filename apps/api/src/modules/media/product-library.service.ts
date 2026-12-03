@@ -1,3 +1,4 @@
+import { ingredientFields, detailFields } from "../products/linked-library-definition";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
@@ -31,10 +32,52 @@ export class ProductLibraryService {
     return value.trim().toLocaleLowerCase();
   }
 
-  async listIngredients(options: { includeInactive?: boolean } = {}) {
+  listMarkets() { return this.prisma.market.findMany({orderBy:{code:"asc"}}); }
+
+  async createMarket(code: unknown, name: unknown) {
+    if (typeof code !== "string" || !/^[A-Z0-9][A-Z0-9_-]{0,31}$/.test(code) ||
+        typeof name !== "string" || !name.trim() || name.trim().length > 100)
+      throw new BadRequestException("رمز السوق أو اسمه غير صالح.");
+    try { return await this.prisma.market.create({data:{code,name:name.trim()}}); }
+    catch (error) { this.handleUniqueError(error,"رمز السوق مستخدم."); throw error; }
+  }
+
+  async assignMarket(restaurantId: string, marketId: unknown, expected: unknown) {
+    if ((marketId !== null && (typeof marketId !== "string" || !marketId.trim())) ||
+        (expected !== null && typeof expected !== "string")) throw new BadRequestException("تعيين السوق غير صالح.");
+    try {
+      return await this.prisma.$transaction(async tx => {
+        const restaurant = await tx.restaurant.findFirst({where:{id:restaurantId,deletedAt:null},select:{marketId:true}});
+        if (!restaurant) throw new NotFoundException("المطعم غير موجود.");
+        if (restaurant.marketId !== expected) throw new ConflictException("تغيّر سوق المطعم. حدّث القائمة.");
+        if (restaurant.marketId === marketId) return restaurant;
+        if (marketId && !await tx.market.findUnique({where:{id:marketId}})) throw new NotFoundException("السوق غير موجود.");
+        const linked = await tx.$queryRaw<{present:boolean}[]>`SELECT EXISTS (SELECT 1 FROM "Product" WHERE "restaurantId" = ${restaurantId}
+          AND (ingredients @? 'strict $.**.libraryId' OR nutrition @? 'strict $.**.libraryId')) AS present`;
+        if (linked[0].present) throw new ConflictException("للمطعم ارتباطات مكتبة قائمة. راجعها قبل تغيير السوق.");
+        return tx.restaurant.update({where:{id:restaurantId,marketId:restaurant.marketId},data:{marketId},select:{marketId:true}});
+      },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && ["P2034","P2025"].includes(error.code))
+        throw new ConflictException("تغيّر المطعم أثناء تعيين السوق. حدّث القائمة.");
+      throw error;
+    }
+  }
+
+  private scope(marketId: string) {
+    if (typeof marketId !== "string" || !marketId.trim()) throw new BadRequestException("اختر السوق.");
+    return marketId;
+  }
+
+  async restaurantMarket(restaurantId: string) {
+    return (await this.prisma.restaurant.findUniqueOrThrow({where:{id:restaurantId},select:{marketId:true}})).marketId;
+  }
+
+  async listIngredients(marketId: string | null, options: { includeInactive?: boolean } = {}) {
+    if (!marketId) return {data:[]};
     try {
       const data = await this.prisma.ingredientLibraryItem.findMany({
-        where: options.includeInactive ? undefined : { isActive: true },
+        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})},
         orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
       });
       return { data };
@@ -44,7 +87,7 @@ export class ProductLibraryService {
     }
   }
 
-  async createIngredient(dto: UpsertIngredientLibraryItemDto) {
+  async createIngredient(marketId: string, dto: UpsertIngredientLibraryItemDto) {
     const adminName = this.adminName(dto.adminName);
     const displayName = this.requiredName(dto.displayName ?? dto.adminName, "Display name is required");
 
@@ -52,7 +95,7 @@ export class ProductLibraryService {
     try {
       return await this.prisma.ingredientLibraryItem.create({
         data: {
-          adminName,
+          marketId:this.scope(marketId), adminName,
           adminNameNormalized: this.normalizeAdminName(adminName),
           displayName,
           imageUrl: this.cleanOptional(dto.imageUrl),
@@ -66,16 +109,16 @@ export class ProductLibraryService {
     }
   }
 
-  async updateIngredient(id: string, dto: UpsertIngredientLibraryItemDto) {
+  async updateIngredient(marketId: string, id: string, dto: UpsertIngredientLibraryItemDto) {
     try {
-      const current = await this.findIngredient(id);
+      const current = await this.findIngredient(marketId, id);
       const version = this.updateVersion(current.updatedAt, dto.expectedUpdatedAt);
       const adminName = dto.adminName !== undefined && dto.adminName !== current.adminName ? this.adminName(dto.adminName) : undefined;
       const displayName = dto.displayName !== undefined ? this.requiredName(dto.displayName, "Display name is required") : undefined;
 
       if (dto.imageUrl !== undefined && dto.imageUrl !== current.imageUrl) await this.validateImage(dto.imageUrl);
       return await this.prisma.ingredientLibraryItem.update({
-        where: { id, updatedAt: current.updatedAt },
+        where: { id, marketId:this.scope(marketId), updatedAt: current.updatedAt },
         data: {
           updatedAt: version,
           ...(adminName ? { adminName, adminNameNormalized: this.normalizeAdminName(adminName) } : {}),
@@ -91,11 +134,11 @@ export class ProductLibraryService {
     }
   }
 
-  async deleteIngredient(id: string) {
+  async deleteIngredient(marketId: string, id: string) {
     try {
-      await this.findIngredient(id);
+      await this.findIngredient(marketId, id);
       await this.prisma.ingredientLibraryItem.update({
-        where: { id },
+        where: { id, marketId:this.scope(marketId) },
         data: { isActive: false }
       });
       return { deleted: true };
@@ -105,20 +148,21 @@ export class ProductLibraryService {
     }
   }
 
-  async listMealDetails(options: { includeInactive?: boolean } = {}) {
+  async listMealDetails(marketId: string | null, options: { includeInactive?: boolean } = {}) {
+    if (!marketId) return {data:[]};
     try {
       const data = await this.prisma.mealDetailLibraryItem.findMany({
-        where: options.includeInactive ? undefined : { isActive: true },
+        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})},
         orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
       });
-      return { data };
+      return { data: options.includeInactive ? data : data.map(item => ({...item,value:null})) };
     } catch (error) {
       this.handleDatabaseError(error);
       throw error;
     }
   }
 
-  async createMealDetail(dto: UpsertMealDetailLibraryItemDto) {
+  async createMealDetail(marketId: string, dto: UpsertMealDetailLibraryItemDto) {
     const adminName = this.adminName(dto.adminName);
     const displayName = this.requiredName(dto.displayName ?? dto.adminName, "Display name is required");
 
@@ -127,7 +171,7 @@ export class ProductLibraryService {
     try {
       return await this.prisma.mealDetailLibraryItem.create({
         data: {
-          adminName,
+          marketId:this.scope(marketId), adminName,
           adminNameNormalized: this.normalizeAdminName(adminName),
           displayName,
           value: null,
@@ -144,9 +188,9 @@ export class ProductLibraryService {
     }
   }
 
-  async updateMealDetail(id: string, dto: UpsertMealDetailLibraryItemDto) {
+  async updateMealDetail(marketId: string, id: string, dto: UpsertMealDetailLibraryItemDto) {
     try {
-      const current = await this.findMealDetail(id);
+      const current = await this.findMealDetail(marketId, id);
       const version = this.updateVersion(current.updatedAt, dto.expectedUpdatedAt);
       if (dto.valueType !== undefined && dto.valueType !== current.valueType)
         throw new BadRequestException("نوع التفصيل ثابت بعد الإنشاء. أنشئ تعريفاً جديداً لتغيير النوع.");
@@ -157,7 +201,7 @@ export class ProductLibraryService {
 
       if (dto.iconUrl !== undefined && dto.iconUrl !== current.iconUrl) await this.validateImage(dto.iconUrl);
       return await this.prisma.mealDetailLibraryItem.update({
-        where: { id, updatedAt: current.updatedAt },
+        where: { id, marketId:this.scope(marketId), updatedAt: current.updatedAt },
         data: {
           updatedAt: version,
           ...(adminName ? { adminName, adminNameNormalized: this.normalizeAdminName(adminName) } : {}),
@@ -174,11 +218,11 @@ export class ProductLibraryService {
     }
   }
 
-  async deleteMealDetail(id: string) {
+  async deleteMealDetail(marketId: string, id: string) {
     try {
-      await this.findMealDetail(id);
+      await this.findMealDetail(marketId, id);
       await this.prisma.mealDetailLibraryItem.update({
-        where: { id },
+        where: { id, marketId:this.scope(marketId) },
         data: { isActive: false }
       });
       return { deleted: true };
@@ -188,13 +232,13 @@ export class ProductLibraryService {
     }
   }
 
-  async resolveIngredientSnapshots(adminNames: string[]) {
+  async resolveIngredientSnapshots(marketId: string, adminNames: string[]) {
     const uniqueNames = this.uniqueNames(adminNames);
     if (!uniqueNames.length) return { snapshots: [] as IngredientSnapshot[], unknown: [] as string[] };
 
     const items = await this.prisma.ingredientLibraryItem.findMany({
       where: {
-        isActive: true,
+        marketId:this.scope(marketId), isActive: true,
         adminNameNormalized: { in: uniqueNames.map((name) => this.normalizeAdminName(name)) }
       }
     });
@@ -214,13 +258,13 @@ export class ProductLibraryService {
     return { snapshots, unknown };
   }
 
-  async resolveMealDetailSnapshots(adminNames: string[]) {
+  async resolveMealDetailSnapshots(marketId: string, adminNames: string[]) {
     const uniqueNames = this.uniqueNames(adminNames);
     if (!uniqueNames.length) return { snapshots: [] as MealDetailSnapshot[], unknown: [] as string[] };
 
     const items = await this.prisma.mealDetailLibraryItem.findMany({
       where: {
-        isActive: true,
+        marketId:this.scope(marketId), isActive: true,
         adminNameNormalized: { in: uniqueNames.map((name) => this.normalizeAdminName(name)) }
       }
     });
@@ -246,13 +290,7 @@ export class ProductLibraryService {
     displayName: string;
     imageUrl: string | null;
   }): IngredientSnapshot {
-    return {
-      libraryId: item.id,
-      adminName: item.adminName,
-      displayName: item.displayName,
-      name: item.displayName,
-      imageUrl: item.imageUrl ?? ""
-    };
+    return ingredientFields(item);
   }
 
   mealDetailSnapshot(item: {
@@ -264,27 +302,20 @@ export class ProductLibraryService {
     icon: string;
     iconUrl: string | null;
   }): MealDetailSnapshot {
-    return {
-      libraryId: item.id,
-      adminName: item.adminName,
-      displayName: item.displayName,
-      label: item.displayName,
-      // A definition cannot supply a product-specific value, including historical defaults.
-      value: "",
-      ...(item.valueType === "PRESENCE" || item.valueType === "VALUE" ? { valueType: item.valueType } : {}),
-      icon: item.icon || "utensils",
-      iconUrl: item.iconUrl ?? ""
-    };
+    const {valueType, ...fields} = detailFields({
+      ...item, valueType: item.valueType ?? "", icon: item.icon || "utensils"
+    }, "");
+    return { ...fields, ...(valueType === "VALUE" || valueType === "PRESENCE" ? {valueType} : {}) };
   }
 
-  private async findIngredient(id: string) {
-    const item = await this.prisma.ingredientLibraryItem.findUnique({ where: { id } });
+  private async findIngredient(marketId: string, id: string) {
+    const item = await this.prisma.ingredientLibraryItem.findUnique({ where: { id, marketId:this.scope(marketId) } });
     if (!item) throw new NotFoundException("Ingredient library item not found");
     return item;
   }
 
-  private async findMealDetail(id: string) {
-    const item = await this.prisma.mealDetailLibraryItem.findUnique({ where: { id } });
+  private async findMealDetail(marketId: string, id: string) {
+    const item = await this.prisma.mealDetailLibraryItem.findUnique({ where: { id, marketId:this.scope(marketId) } });
     if (!item) throw new NotFoundException("Meal detail library item not found");
     return item;
   }
@@ -346,6 +377,7 @@ export class ProductLibraryService {
 
   private handleDatabaseError(error: unknown) {
     const maybeError = error as { code?: string; name?: string; message?: string };
+    if (maybeError.code === "P2003") throw new NotFoundException("السوق غير موجود.");
     if (maybeError.code === "P2025") throw new ConflictException("تغيّر التعريف في جلسة أخرى. أعد فتحه قبل الحفظ.");
     if (
       maybeError.code === "P1001" ||
