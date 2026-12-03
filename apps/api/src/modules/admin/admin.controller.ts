@@ -1,4 +1,7 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Inject, Param, Patch, Post, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { FileInterceptor } from "@nestjs/platform-express";
+import { memoryStorage } from "multer";
+import { MediaStorageService } from "../media/media-storage.service";
 import { GlobalRoles } from "../../common/global-role.decorator";
 import { GlobalRoleGuard } from "../../common/guards/global-role.guard";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -14,8 +17,16 @@ import { UpsertMealDetailLibraryItemDto } from "../media/dto/upsert-meal-detail-
 export class AdminController {
   constructor(
     @Inject(AdminService) private readonly adminService: AdminService,
-    @Inject(ProductLibraryService) private readonly productLibrary: ProductLibraryService
+    @Inject(ProductLibraryService) private readonly productLibrary: ProductLibraryService,
+    @Inject(MediaStorageService) private readonly storage: MediaStorageService
   ) {}
+
+  @Post("collections/images")
+  @UseInterceptors(FileInterceptor("file", { storage: memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 } }))
+  async uploadCollectionImage(@UploadedFile() file: Express.Multer.File) {
+    if (!file) throw new BadRequestException("اختر صورة للرفع");
+    return this.storage.storeCollectionImage(file.buffer, file.originalname);
+  }
 
   @Get("collections")
   collections() { return this.adminService.collections(); }

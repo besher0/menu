@@ -1,23 +1,37 @@
+import { ChevronLeft, Store } from "lucide-react";
 import type { PublicCollection } from "@/lib/api";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
-import styles from "@/app/g/[slug]/collection.module.css";
+import styles from "./branch-selector.module.css";
 
 export function RestaurantCollection({ collection }: { collection: PublicCollection }) {
-  return <main className={styles.page} dir="rtl">
-    <header className={styles.hero}>
-      {collection.heroImageUrl && <img className={styles.cover} src={collection.heroImageUrl} alt="" />}
-      <div className={styles.heading}>
-        {collection.logoUrl && <img className={styles.logo} src={collection.logoUrl} alt="" />}
-        <h1>{collection.name}</h1><p>اختر المطعم واستعرض قائمة الطعام</p>
+  return (
+    <main className={styles.page} dir="rtl">
+      <div className={styles.container}>
+        <header className={styles.cover}>
+          {collection.heroImageUrl ? <img className={styles.coverImage} src={collection.heroImageUrl} alt="" /> : <div className={styles.coverFallback} />}
+        </header>
+        <div className={styles.identity}>
+          {collection.logoUrl ? <img className={styles.logo} src={collection.logoUrl} alt={collection.name} /> : <div className={styles.logoFallback}><Store size={42} aria-hidden="true" /></div>}
+          <h1>أهلاً وسهلاً في <bdi>{collection.name}</bdi></h1>
+          <p>اختر المطعم لتصفح قائمة الطعام</p>
+        </div>
+        <section className={styles.branches} aria-label="اختر المطعم">
+          {!collection.members.length ? <p className={styles.empty}>لا توجد مطاعم متاحة حالياً.</p> : collection.members.map(member => (
+            <a key={member.branchId} className={styles.card} style={{ textDecoration: "none" }} aria-label={"تصفح منيو " + member.restaurantName + " - " + member.branchName} href={preferredRestaurantUrl(member.restaurantSlug, "/?selectedBranch=" + encodeURIComponent(member.branchId))}>
+              <div className={styles.photo} style={member.imageUrl || member.logoUrl ? { backgroundImage: "url(" + JSON.stringify(member.imageUrl || member.logoUrl) + ")" } : undefined} aria-hidden="true">
+                {!member.imageUrl && !member.logoUrl && <div className={styles.photoFallback}><Store size={48} aria-hidden="true" /></div>}
+              </div>
+              <div className={styles.cardInfo}>
+                <h2>{member.restaurantName}</h2>
+                <div className={styles.cardBottom}>
+                  <span className={styles.address}>{[member.branchName, member.type].filter(Boolean).join("، ")}</span>
+                  <span className={styles.view}>تصفح المنيو<ChevronLeft size={22} strokeWidth={2.3} aria-hidden="true" /></span>
+                </div>
+              </div>
+            </a>
+          ))}
+        </section>
       </div>
-    </header>
-    <section className={styles.grid} aria-label="المطاعم المشاركة">
-      {collection.members.map(member => <a key={member.branchId} className={styles.card} href={preferredRestaurantUrl(member.restaurantSlug, "/?selectedBranch=" + encodeURIComponent(member.branchId))}>
-        {member.imageUrl ? <img className={styles.image} src={member.imageUrl} alt="" /> : <div className={styles.placeholder}>☰</div>}
-        <div className={styles.details}><h2>{member.restaurantName}</h2><p>{member.branchName}</p>{member.type && <p>{member.type}</p>}<span>عرض المنيو ←</span></div>
-      </a>)}
-      {!collection.members.length && <p>لا توجد مطاعم متاحة حالياً.</p>}
-    </section>
-    <footer className={styles.footer}>Powered by Ordersawa</footer>
-  </main>;
+    </main>
+  );
 }
