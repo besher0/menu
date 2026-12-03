@@ -1122,9 +1122,7 @@ export function PublicMenuClient({
       // Do not bypass server-side availability validation for branch orders.
       if (selectedBranch) return;
       const fallbackMessage = `${whatsappMessage}${checkoutDetailsMessage(checkoutDetails)}`;
-      const fallbackPhone = selectedBranch
-        ? selectedBranch.whatsappPhone ?? data.restaurant.whatsappPhone ?? ""
-        : data.restaurant.whatsappPhone ?? "";
+      const fallbackPhone = data.restaurant.whatsappPhone ?? "";
       window.open(`https://wa.me/${fallbackPhone}?text=${encodeURIComponent(fallbackMessage)}`, "_blank", "noreferrer");
     } finally {
       setOrderSubmitting(false);
