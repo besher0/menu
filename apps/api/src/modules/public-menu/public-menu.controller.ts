@@ -9,14 +9,14 @@ export class PublicMenuController {
 
   @Get("by-host/current")
   @Header("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300")
-  menuByHost(@Req() request: Request, @Query("track") track?: string) {
-    return this.publicMenuService.menuByHost(request.headers.host, request.headers["user-agent"], track === "1");
+  menuByHost(@Req() request: Request, @Query("track") track?: string, @Query("branchId") branchId?: string) {
+    return this.publicMenuService.menuByHost(request.headers.host, request.headers["user-agent"], track === "1", branchId);
   }
 
   @Get(":restaurantSlug")
   @Header("Cache-Control", "public, max-age=0, s-maxage=60, stale-while-revalidate=300")
-  menu(@Param("restaurantSlug") restaurantSlug: string, @Req() request: Request, @Query("track") track?: string) {
-    return this.publicMenuService.menu(restaurantSlug, request.headers["user-agent"], track === "1");
+  menu(@Param("restaurantSlug") restaurantSlug: string, @Req() request: Request, @Query("track") track?: string, @Query("branchId") branchId?: string) {
+    return this.publicMenuService.menu(restaurantSlug, request.headers["user-agent"], track === "1", branchId);
   }
 
   @Get(":restaurantSlug/branches")
@@ -27,8 +27,8 @@ export class PublicMenuController {
 
   @Get(":restaurantSlug/products")
   @Header("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate")
-  products(@Param("restaurantSlug") restaurantSlug: string) {
-    return this.publicMenuService.products(restaurantSlug);
+  products(@Param("restaurantSlug") restaurantSlug: string, @Query("branchId") branchId?: string) {
+    return this.publicMenuService.products(restaurantSlug, branchId);
   }
 
   @Get(":restaurantSlug/theme")
@@ -59,4 +59,12 @@ export class PublicMenuController {
   ) {
     return this.publicMenuService.createWhatsappOrder(restaurantSlug, dto);
   }
+}
+
+@Controller("public/collections")
+export class PublicCollectionsController {
+  constructor(@Inject(PublicMenuService) private readonly service: PublicMenuService) {}
+  @Get(":slug")
+  @Header("Cache-Control", "no-store")
+  collection(@Param("slug") slug: string) { return this.service.collection(slug); }
 }

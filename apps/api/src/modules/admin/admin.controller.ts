@@ -17,6 +17,21 @@ export class AdminController {
     @Inject(ProductLibraryService) private readonly productLibrary: ProductLibraryService
   ) {}
 
+  @Get("collections")
+  collections() { return this.adminService.collections(); }
+
+  @Get("collections/branches")
+  collectionBranches() { return this.adminService.collectionBranches(); }
+
+  @Post("collections")
+  createCollection(@Body() body: Parameters<AdminService["saveCollection"]>[0]) { return this.adminService.saveCollection(body); }
+
+  @Patch("collections/:id")
+  updateCollection(@Param("id") id: string, @Body() body: Parameters<AdminService["saveCollection"]>[0]) { return this.adminService.saveCollection(body, id); }
+
+  @Get("collections/:id/qr")
+  collectionQr(@Param("id") id: string) { return this.adminService.collectionQr(id); }
+
   @Get("overview")
   overview() {
     return this.adminService.overview();

@@ -11,6 +11,15 @@ type ProductImageInput = {
 };
 
 export class CreateProductDto {
+  @IsOptional()
+  @IsBoolean()
+  allBranches?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  branchIds?: string[];
+
   @IsString()
   name: string;
 

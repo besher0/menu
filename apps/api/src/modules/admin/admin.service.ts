@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, ServiceUnav
 import { ABO_MALEK_THEME, FEATURE_KEYS, PublicTemplateKey, VERTIGO_THEME } from "@menu/shared";
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { toString as qrSvg } from "qrcode";
 import { slugify } from "../../common/slugify";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateRestaurantDto } from "./dto/create-restaurant.dto";
@@ -32,6 +33,38 @@ type RestaurantDesignSource = Prisma.RestaurantGetPayload<{ include: typeof rest
 @Injectable()
 export class AdminService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  async collections() {
+    return this.prisma.restaurantCollection.findMany({ orderBy: { createdAt: "desc" }, include: { members: { orderBy: { sortOrder: "asc" }, include: { branch: { select: { id: true, name: true, restaurant: { select: { name: true, slug: true } } } } } } } });
+  }
+
+  async collectionBranches() {
+    return this.prisma.branch.findMany({ where: { isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } }, select: { id: true, name: true, restaurant: { select: { name: true, slug: true } } }, orderBy: [{ restaurant: { name: "asc" } }, { name: "asc" }] });
+  }
+
+  async saveCollection(body: { name?: string; slug?: string; logoUrl?: string; heroImageUrl?: string; isActive?: boolean; branchIds?: string[] }, id?: string) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 200 || !Array.isArray(body.branchIds) || body.branchIds.some(value => typeof value !== "string") || !body.branchIds.length) throw new BadRequestException("أدخل اسم التجمع وحدد الفروع");
+    if (body.isActive !== undefined && typeof body.isActive !== "boolean") throw new BadRequestException("Invalid status");
+    if ([body.logoUrl, body.heroImageUrl].some(value => value !== undefined && (typeof value !== "string" || (value.trim() && !/^https?:\/\//i.test(value.trim()))))) throw new BadRequestException("Invalid image URL");
+    const branchIds = [...new Set(body.branchIds)];
+    const count = await this.prisma.branch.count({ where: { id: { in: branchIds }, isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } } });
+    if (count !== branchIds.length) throw new BadRequestException("One or more branches are unavailable");
+    const data = { name: body.name.trim(), logoUrl: body.logoUrl?.trim() || null, heroImageUrl: body.heroImageUrl?.trim() || null, isActive: body.isActive ?? true };
+    const members = branchIds.map((branchId, sortOrder) => ({ branchId, sortOrder }));
+    if (id) return this.prisma.restaurantCollection.update({ where: { id }, data: { ...data, members: { deleteMany: {}, create: members } } });
+    const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?$/.test(slug)) throw new BadRequestException("الرابط يجب أن يتكون من أحرف إنجليزية وأرقام وشرطات");
+    if (await this.prisma.restaurantCollection.findUnique({ where: { slug } })) throw new ConflictException("Collection slug already exists");
+    return this.prisma.restaurantCollection.create({ data: { ...data, slug, members: { create: members } } });
+  }
+
+  async collectionQr(id: string) {
+    const collection = await this.prisma.restaurantCollection.findUnique({ where: { id }, select: { slug: true } });
+    if (!collection) throw new BadRequestException("Collection not found");
+    const domain = (process.env.ROOT_DOMAIN || process.env.NEXT_PUBLIC_ROOT_DOMAIN || "ordersawa.com").replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
+    const url = "https://" + domain + "/g/" + collection.slug;
+    return { url, svg: await qrSvg(url, { type: "svg", width: 320, margin: 2 }) };
+  }
 
   async overview() {
     const [restaurants, activeRestaurants, plans, orders, activeSubscriptions, expiringSoon] = await Promise.all([
