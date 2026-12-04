@@ -27,10 +27,8 @@ export class ProductsService {
     @Inject(ConfigService) private readonly config: ConfigService
   ) {}
 
-  async list(restaurantId: string, query: ListProductsQueryDto = {}) {
-    const page = this.clampPositiveInt(query.page, 1);
-    const limit = query.limit === undefined ? undefined : this.clampPositiveInt(query.limit, 20);
-    const where: Prisma.ProductWhereInput = {
+  private listWhere(restaurantId: string, query: ListProductsQueryDto): Prisma.ProductWhereInput {
+    return {
       restaurantId,
       deletedAt: null,
       ...productReviewWhere(query.review),
@@ -46,6 +44,46 @@ export class ProductsService {
           }
         : {})
     };
+  }
+
+  private boundedPage(query: ListProductsQueryDto) {
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 20;
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+        !Number.isSafeInteger(page) || page < 1 || (page - 1) * limit > 2_147_483_647) {
+      throw new BadRequestException("Invalid product page or limit");
+    }
+    return { page, limit };
+  }
+
+  async choices(restaurantId: string, query: ListProductsQueryDto) {
+    const { page, limit } = this.boundedPage(query);
+    const where = this.listWhere(restaurantId, query);
+    const rows = await this.prisma.product.findMany({
+      where,
+      orderBy: [...this.productOrderBy(query.sort), { id: "asc" }],
+      select: { id: true, slug: true, name: true, isAvailable: true, configurationVersion: true },
+      skip: (page - 1) * limit,
+      take: limit + 1
+    });
+    const hasMore = rows.length > limit;
+    // Only a multi-page selector needs a count to schedule the remaining batches.
+    const total = page === 1 ? (hasMore ? await this.prisma.product.count({ where }) : rows.length) : undefined;
+    return {
+      data: rows.slice(0, limit).map(({ id, slug, name, isAvailable, configurationVersion }) => ({
+        id, slug, name, isAvailable, configurationMode: configurationVersion > 0 ? "NETWORK" : "LEGACY"
+      })),
+      meta: { page, limit, hasMore, ...(total === undefined ? {} : { total }) }
+    };
+  }
+
+  async list(restaurantId: string, query: ListProductsQueryDto = {}) {
+    // Existing clients use the unqualified list for a complete catalog.
+    const { page, limit } = query.view === "page" ? this.boundedPage(query) : {
+      page: this.clampPositiveInt(query.page, 1),
+      limit: query.limit === undefined ? undefined : this.clampPositiveInt(query.limit, 20)
+    };
+    const where = this.listWhere(restaurantId, query);
     const orderBy = this.productOrderBy(query.sort);
     orderBy.push({ id: "asc" });
     const [total, products] = await Promise.all([

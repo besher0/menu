@@ -44,6 +44,7 @@ export class ProductsController {
 
   @Get()
   list(@Req() request: AppRequest, @Query() query: ListProductsQueryDto) {
+    if (query.view === "choices") return this.productsService.choices(request.restaurant!.id, query);
     return this.productsService.list(request.restaurant!.id, query);
   }
 

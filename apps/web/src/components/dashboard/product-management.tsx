@@ -39,7 +39,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  const groups=useMemo(()=>{const map=new Map<string,{id:string;name:string;products:Product[]}>();for(const p of products){const id=p.category?.id??'uncategorized';if(!map.has(id))map.set(id,{id,name:p.category?.name??'بدون قسم',products:[]});map.get(id)!.products.push(p)}return [...map.values()]},[products]);
  const load=useCallback(async(page:number,replace=false)=>{
   if(requestBusy.current||dragActive.current||orderBusy.current)return;requestBusy.current=true;const epoch=generation.current;const abort=new AbortController();controller.current=abort;setLoading(true);setError('');
-  try{const params=new URLSearchParams({page:String(page),limit:'10',sort:'sortOrder',...(review?{review}:{}),...(query?{search:query}:{})});const result=await apiFetch<Page>('/dashboard/products?'+params,{signal:abort.signal});
+  try{const params=new URLSearchParams({view:'page',page:String(page),limit:'10',sort:'sortOrder',...(review?{review}:{}),...(query?{search:query}:{})});const result=await apiFetch<Page>('/dashboard/products?'+params,{signal:abort.signal});
    if(epoch!==generation.current||abort.signal.aborted)return;
    setProducts(old=>replace?appendProductPage([],result.data):appendProductPage(old,result.data));setMeta(result.meta);
   }catch(e){if(epoch===generation.current&&!abort.signal.aborted)setError('تعذر تحميل الأصناف. تحقق من الاتصال وأعد المحاولة.');}
@@ -75,7 +75,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
    let all:Product[]=[],expectedTotal:number|undefined;
    for(let page=1;;page++){
     if(resolveStoredRestaurant()?.id!==tenant)throw new Error('Restaurant changed');
-    const params=new URLSearchParams({sort:'sortOrder',page:String(page),limit:'100',...(category?{categoryId:category}:{})});
+    const params=new URLSearchParams({view:'page',sort:'sortOrder',page:String(page),limit:'100',...(category?{categoryId:category}:{})});
     const result=await apiFetch<Page>('/dashboard/products?'+params);
     if(result.meta.page!==page||expectedTotal!==undefined&&result.meta.total!==expectedTotal)throw new Error('Catalog changed');
     expectedTotal=result.meta.total;const merged=appendProductPage(all,result.data);

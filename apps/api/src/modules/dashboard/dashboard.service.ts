@@ -1095,8 +1095,8 @@ export class DashboardService {
 
   private categoryOrderBy(sort?: ListCategoriesQueryDto["sort"]): Prisma.CategoryOrderByWithRelationInput[] {
     if (sort === "newest") return [{ id: "desc" }];
-    if (sort === "name") return [{ name: "asc" }];
-    return [{ sortOrder: "asc" }];
+    if (sort === "name") return [{ name: "asc" }, { id: "asc" }];
+    return [{ sortOrder: "asc" }, { id: "asc" }];
   }
 
   private clampPositiveInt(value: unknown, fallback: number) {

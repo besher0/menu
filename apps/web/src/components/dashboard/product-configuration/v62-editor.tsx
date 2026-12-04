@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { validateConfigurationV2, validateConfigurationCurrencyV2, validateGroupLevelsV2, type ProductConfigurationV2 as Config,
   type ProductEditorAggregate, type ConfigurationIssue } from "@menu/shared";
 import { ConfigurationTree } from "./v62-tree";
-import { Inspector, type Candidate } from "./v62-inspector";
+import { loadProductChoices, type ProductChoice } from "../product-choices";
+import { Inspector } from "./v62-inspector";
 import { copy, createOption, createSize, deleteNode, emptyConfiguration, insertGroup, issueNode, keyOf, locate,
   moveNode, pricingContext, updateNode, attachLinked, walk, type Ref, type SourceMap, type Destination } from "./v62-model";
 import { configurationEditorIssues } from "./configuration-editor-errors";
@@ -22,7 +23,7 @@ export type V62EditorProps = {
 };
 export function ProductConfigurationEditor(props: V62EditorProps) {
   const [selected, setSelected] = useState<Ref | null>(null), [sources, setSources] = useState<Map<string, ProductEditorAggregate>>(new Map());
-  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [candidates, setCandidates] = useState<ProductChoice[]>([]);
   const [loading, setLoading] = useState(0), [message, setMessage] = useState("");
   const [deletion, setDeletion] = useState<Ref | null>(null);
   const root = useRef<HTMLElement>(null), dialog = useRef<HTMLDialogElement>(null), previousFocus = useRef<HTMLElement | null>(null);
@@ -75,18 +76,19 @@ export function ProductConfigurationEditor(props: V62EditorProps) {
     setSources(new Map()); setLoading(0); setSelected(null);
     return () => { epoch.current++; };
   }, [props.restaurantId, props.productId]);
+  const needsCatalog = Boolean(props.configuration);
   useEffect(() => {
-    let cancelled = false;
-    const timer = setTimeout(async () => {
-      try {
-        // The native reference selector contains the full tenant-scoped catalog.
-        const p = new URLSearchParams({ sort: "sortOrder" });
-        const data = await unwrap(await latest.current.request("/dashboard/products?" + p));
-        if (!cancelled) setCandidates((Array.isArray(data) ? data : data.data ?? []).filter((x: Candidate) => x.id !== latest.current.productId));
-      } catch (error) { if (!cancelled) setMessage((error as Error).message); }
+    setCandidates([]);
+    if (!needsCatalog) return;
+    const controller = new AbortController();
+    const { productId, request } = latest.current;
+    const timer = setTimeout(() => {
+      void loadProductChoices(request, controller.signal).then(rows => {
+        if (!controller.signal.aborted) setCandidates(rows.filter(row => row.id !== productId));
+      }).catch(error => { if (!controller.signal.aborted) setMessage((error as Error).message); });
     }, 180);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [props.restaurantId]);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [props.restaurantId, props.productId, needsCatalog]);
   useEffect(() => {
     if (!props.configuration) return;
     const ids = new Set<string>();
@@ -124,8 +126,8 @@ export function ProductConfigurationEditor(props: V62EditorProps) {
   const displayedIssues = configurationEditorIssues(config,[...issues,...(props.serverIssues??[])]);
   const previewSources = useMemo(() => [...sources.values()].map(source => ({productId:source.id,slug:source.id,name:source.product.name,currency:source.currency,
     configurationRevision:source.configurationVersion,mode:source.configuration?"NETWORK" as const:"LEGACY" as const,
-    available:(candidates.find(x=>x.id===source.id) as Candidate & {isAvailable?:boolean})?.isAvailable!==false,
-    orderable:(candidates.find(x=>x.id===source.id) as Candidate & {isAvailable?:boolean})?.isAvailable!==false,
+    available:candidates.find(x=>x.id===source.id)?.isAvailable!==false,
+    orderable:candidates.find(x=>x.id===source.id)?.isAvailable!==false,
     configuration:source.configuration??emptyConfiguration(source.id,source.product.basePrice)})),[sources,candidates]);
   const close = () => { setSelected(null); previousFocus.current?.focus(); };
   const deleteTarget = config && deletion ? locate(config, deletion) : null;
