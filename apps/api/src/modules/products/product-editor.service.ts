@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { libraryForProducts, projectLibrary } from "./market-library";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -65,7 +66,8 @@ export class ProductEditorService {
 
   async save(restaurantId: string, id: string, input: SaveProductEditor, allowAdvancedMedia = false) {
     this.validateInput(id, input);
-    for (let attempt = 0; attempt < 3; attempt++) {
+    const maxAttempts = input.create ? 6 : 3;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
         return await this.prisma.$transaction(async tx => {
           const restaurant = await tx.restaurant.findFirst({ where: { id: restaurantId, deletedAt: null } });
@@ -194,7 +196,11 @@ export class ProductEditorService {
           return this.readInTransaction(tx, restaurantId, id);
         }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, timeout: 15_000 });
       } catch (e) {
-        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034" && attempt < 2) continue;
+        if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2034" && attempt + 1 < maxAttempts) {
+          // A conflicting category append may still be committing when PostgreSQL aborts this writer.
+          await delay(60 * (2 ** attempt) + Math.floor(Math.random() * 30));
+          continue;
+        }
         if (e instanceof ProductConfigurationValidationError) throw new BadRequestException({ error: e.kind, issues: e.issues });
         if (e instanceof ProductConfigurationConflictError) throw new ConflictException({ error: e.code, message: e.message });
         if (e instanceof ProductConfigurationCapabilityError) throw new ForbiddenException("Product Configuration capability is not assigned");

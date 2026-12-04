@@ -65,3 +65,11 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 - A8 media/library paging awaits agreement on search and retrieval of selected items outside the current page.
 - A1 retiring the unlimited legacy product-list contract requires a consumer inventory and a separate compatibility decision.
 - A1 server-side on-demand picker search awaits evidence that the lightweight paged picker is insufficient at actual catalog sizes.
+
+
+## I1 integration decisions
+
+- Advanced snapshot invalidation and splitting the public payload are deferred. ETag is computed over the rendered representation.
+- Same-origin production configuration is pending deployment verification. Only the local build uses the same-origin proxy in I1.
+- Library A5 category icons, allergens, calories and advanced translation remain deferred.
+- Comprehensive Security Audit remains P0 deferred. Real library cleanup requires a separately approved operational plan.

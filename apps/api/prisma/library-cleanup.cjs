@@ -60,7 +60,7 @@ async function identity(tx) {
 async function definitions(tx,filter) {
   const result = {};
   for (const [key,model] of Object.entries(columns)) {
-    result[key]=await tx[model].findMany({where:filter ? {id:{in:filter[key]}} : {},orderBy:{id:"asc"}});
+    result[key]=await tx[model].findMany({where:filter ? {id:{in:filter[key]}} : {marketId:null},orderBy:{id:"asc"}});
   }
   return JSON.parse(JSON.stringify(result));
 }
@@ -92,7 +92,7 @@ async function run(client,action,file,digest) {
   if(action==="plan") {
     const manifest=await client.$transaction(async tx=>{
       const defs=await definitions(tx);
-      return {format:1,database:await identity(tx),definitions:defs,...await inventory(tx,defs)};
+      return {format:2,scope:"legacy-unassigned",database:await identity(tx),definitions:defs,...await inventory(tx,defs)};
     },{isolationLevel:"RepeatableRead",timeout:120000});
     const bytes=JSON.stringify(manifest,null,2)+"\n";
     fs.writeFileSync(file,bytes,{flag:"wx",mode:0o600});
@@ -101,7 +101,11 @@ async function run(client,action,file,digest) {
   const bytes=fs.readFileSync(file);
   assert.equal(hash(bytes),digest,"Manifest digest mismatch");
   const plan=JSON.parse(bytes);
-  assert.equal(plan.format,1);
+  assert.equal(plan.format,2,"Generate a new plan for the market-aware schema");
+  assert.equal(plan.scope,"legacy-unassigned");
+  for (const key of Object.keys(columns)) {
+    assert.ok(plan.definitions[key].every(def => def.marketId === null),"Market definitions cannot be cleanup targets");
+  }
   assert.equal(plan.blockers.length,0,"Unclassified references need review");
   const keys=Object.keys(columns);
   const filter=Object.fromEntries(keys.map(k=>[k,plan.definitions[k].map(d=>d.id)]));
@@ -109,6 +113,7 @@ async function run(client,action,file,digest) {
     await tx.$executeRaw`LOCK TABLE "Product","IngredientLibraryItem","MealDetailLibraryItem" IN SHARE ROW EXCLUSIVE MODE`;
     assert.deepEqual(await identity(tx),plan.database,"Different database");
     const defs=await definitions(tx,filter);
+    for (const key of keys) assert.ok(defs[key].every(def=>def.marketId === null),"A target has since been assigned to a market");
     const current=await inventory(tx,plan.definitions);
     assert.equal(current.blockers.length,0,"Unexpected reference");
     const absent=keys.every(k=>defs[k].length===0) && !current.affected.length;
@@ -144,7 +149,7 @@ async function run(client,action,file,digest) {
       await tx.product.update({where:{id:p.id,restaurantId:p.restaurantId,editVersion:p.editVersion+(action==="restore"?1:0)},data});
     }
     if(action==="apply") {
-      for(const k of keys) await tx[columns[k]].deleteMany({where:{id:{in:filter[k]}}});
+      for(const k of keys) await tx[columns[k]].deleteMany({where:{marketId:null,id:{in:filter[k]}}});
       const final=await inventory(tx,plan.definitions);
       assert.ok(!final.affected.length && !final.blockers.length);
       await checkAfter();

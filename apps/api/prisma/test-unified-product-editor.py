@@ -22,7 +22,9 @@ b.mkdir(parents=True)
 env={k:v for k,v in os.environ.items() if k.upper() in {
  'PATH','COMSPEC','SYSTEMROOT','WINDIR','PATHEXT','USERPROFILE','LOCALAPPDATA','APPDATA',
  'TEMP','TMP','HOME','PRISMA_SCHEMA_ENGINE_BINARY','PRISMA_QUERY_ENGINE_LIBRARY',
- 'LIBRARY_A4_FULL_BENCHMARK','UNIFIED_V62_BROWSER_SCRIPT','UNIFIED_V62_BROWSER_OUTPUT','PLAYWRIGHT_MODULE','UNIFIED_EDITOR_DEMO_SECONDS','V62_BROWSER_EXECUTABLE','V62_REFERENCE_HTML'}}
+ 'LIBRARY_A4_FULL_BENCHMARK','I1_OPERATIONS_BENCHMARK','UNIFIED_V62_BROWSER_SCRIPT','UNIFIED_V62_BROWSER_OUTPUT','PLAYWRIGHT_MODULE','UNIFIED_EDITOR_DEMO_SECONDS','V62_BROWSER_EXECUTABLE','V62_REFERENCE_HTML'}}
+if Path(env.get('UNIFIED_V62_BROWSER_SCRIPT','')).name == 'test-i1-integration.cjs':
+ env.update(ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT='1',PUBLIC_WHATSAPP_CHECKOUT_HMAC_KEY=secrets.token_hex(32))
 demo_seconds=int(env.get('UNIFIED_EDITOR_DEMO_SECONDS','0'))
 if not 0<=demo_seconds<=900:raise ValueError('DEMO wait must be 0..900 seconds')
 uploads=b/'uploads';uploads.mkdir()
@@ -34,7 +36,7 @@ def call(name,args,cwd=s):
  logpath=b/(name+'.log')
  with logpath.open('wb') as output:
   result=subprocess.run(list(map(str,args)),cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=output,stderr=output,
-    timeout=(960 if env.get("V62_REFERENCE_HTML") else 540)+demo_seconds if name=='unified-postgres-tests' and env.get('UNIFIED_V62_BROWSER_SCRIPT') else (330 if name in ('initdb','pg-stop') else 120))
+    timeout=(960 if env.get("V62_REFERENCE_HTML") else 540)+demo_seconds if name=='unified-postgres-tests' and (env.get('UNIFIED_V62_BROWSER_SCRIPT') or env.get('I1_OPERATIONS_BENCHMARK')) else (330 if name in ('initdb','pg-stop') else 120))
  # Only ephemeral test credentials exist in this process; still redact them from evidence.
  log=logpath.read_bytes()
  if 'pw' in globals():log=log.replace(pw.encode(),b'[REDACTED]')
@@ -53,7 +55,7 @@ started=False
 try:
  if call('initdb',[pgexe('initdb'),'-D',data,'-U','qa_owner','-A','scram-sha-256','--pwfile',pwfile,'--encoding=UTF8','--locale=C']):sys.exit(1)
  pwfile.unlink()
- if call('pg-start',[pgexe('pg_ctl'),'-D',data,'-l',data/'server.log','-w','start','-o',f'-h 127.0.0.1 -p {port} -c unix_socket_directories=']):sys.exit(1)
+ if call('pg-start',[pgexe('pg_ctl'),'-D',data,'-l',data/'server.log','-w','start','-o',f'-h 127.0.0.1 -p {port} -c unix_socket_directories='+(' -c shared_preload_libraries=pg_stat_statements' if '1' in (env.get('LIBRARY_A4_FULL_BENCHMARK'),env.get('I1_OPERATIONS_BENCHMARK')) else '')]):sys.exit(1)
  started=True
  base=[pgexe('psql'),'-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p',port,'-U','qa_owner']
  if call('create-db',base+['-d','postgres','-c','CREATE DATABASE '+dbname]):sys.exit(1)
@@ -95,6 +97,9 @@ INSERT INTO "MealDetailLibraryItem" ("id","adminName","adminNameNormalized","dis
  guard_columns=subprocess.check_output(list(map(str,base+['-d',guarddb,'-At','-c',"""SELECT count(*) FROM information_schema.columns WHERE table_name='Product' AND column_name='editVersion'"""])),env=env).decode().strip()
  assert guard_columns=='0','Failed migration must not add columns'
  shutil.copytree(migrations/'20261114000000_unified_product_editor',target/'20261114000000_unified_product_editor',dirs_exist_ok=True)
+ if call('migrate-through-a1',prisma+['migrate','deploy','--schema',schema/'schema.prisma']):sys.exit(1)
+ from i1_market_upgrade import rehearse
+ rehearse(base,pgexe,env,dbname,b,migrations/'20261203000000_market_library/migration.sql')
  shutil.copytree(migrations/'20261203000000_market_library',target/'20261203000000_market_library')
  if call('migrate-after',prisma+['migrate','deploy','--schema',schema/'schema.prisma']):sys.exit(1)
  after={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text)) FROM "{table}" t;''') for table in before}

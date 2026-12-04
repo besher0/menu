@@ -3,27 +3,11 @@ const assert = require("node:assert/strict");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
-const Module = require("node:module");
-const { execFileSync } = require("node:child_process");
-const ts = require("typescript");
+const { historicalService } = require("./i1-historical-service.cjs");
 const { PrismaClient } = require("@prisma/client");
 const { FeatureFlagsService } = require("../dist/modules/feature-flags/feature-flags.service");
 const { PublicMenuService } = require("../dist/modules/public-menu/public-menu.service");
-const baseline = "f79e09e233db9bf67bf9ebf431bd92081f00c658";
-
-function baselineService() {
-  const root = path.resolve(__dirname,"../../..");
-  const source = execFileSync("git",["-c","safe.directory="+root.replaceAll("\\","/"),"-C",root,"show",
-    baseline+":apps/api/src/modules/public-menu/public-menu.service.ts"],{encoding:"utf8"});
-  const js = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
-    experimentalDecorators:true,emitDecoratorMetadata:true}}).outputText;
-  const filename = require.resolve("../dist/modules/public-menu/public-menu.service");
-  const prior = new Module(filename,module);
-  prior.filename=filename;
-  prior.paths=Module._nodeModulePaths(path.dirname(filename));
-  prior._compile(js,filename);
-  return prior.exports.PublicMenuService;
-}
+const revisions = {baseline:"350459718b69b9aa12dd445c4394c860be0be31f", A4:"5e2133dc708a5bf8afd44e84d3f02524f25a1e32", B4:"b652bc6ea5257dbcb1275d161a214b7548b36ada"};
 
 async function main() {
   const url = new URL(process.env.UNIFIED_SAVE_TEST_DATABASE_URL);
@@ -34,7 +18,11 @@ async function main() {
   let queries=0,sqlMs=0;
   db.$on("query",e=>{queries++;sqlMs+=e.duration;});
   const args=[db,new FeatureFlagsService(db),{get:()=>undefined}];
-  const services={before:new (baselineService())(...args),after:new PublicMenuService(...args)};
+  const services = Object.fromEntries(Object.entries(revisions).map(([name,sha])=>[name,new (historicalService(sha,"public-menu/public-menu.service","PublicMenuService"))(...args)]));
+  services.I1=new PublicMenuService(...args);
+  const metrics = new PrismaClient({datasourceUrl:url.href});
+  await metrics.$executeRawUnsafe("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
+  const stats = () => metrics.$queryRawUnsafe("SELECT coalesce(sum(rows),0)::float8 AS rows,coalesce(sum(total_exec_time),0)::float8 AS ms FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database()) AND query NOT LIKE '%pg_stat_statements%'");
   const tenant="bench-alfa";
   const server=http.createServer(async(req,res)=>{
     try {const service=services[req.url.slice(1)];
@@ -51,33 +39,36 @@ async function main() {
     for(const n of [20,100,500]){
       await db.product.updateMany({where:{restaurantId:tenant,slug:{gte:String(n).padStart(3,"0")}},data:{isActive:false}});
       await db.product.updateMany({where:{restaurantId:tenant,slug:{lt:String(n).padStart(3,"0")}},data:{isActive:true}});
-      const samples={before:[],after:[]};
+      const modes=Object.keys(services);
+      const samples=Object.fromEntries(modes.map(mode=>[mode,[]]));
       for(let i=0;i<21;i++){
-        for(const mode of (i%2?["after","before"]:["before","after"])){
+        for(const mode of [...modes.slice(i%4),...modes.slice(0,i%4)]){
+          const [before]=await stats();
           sqlMs=queries=0;
           const cpu=process.cpuUsage(),start=performance.now();
           const response=await fetch(base+"/"+mode);
           const raw=await response.text();
           const elapsed=performance.now()-start,used=process.cpuUsage(cpu);
+          const [after]=await stats();
           assert.equal(response.status,200,raw.slice(0,200));
           const rows=JSON.parse(raw);
           assert.equal(rows.length,n);
-          assert.equal(rows.find(p=>p.slug==="000").ingredients[0].name,mode==="before"?"Old":"Updated");
-          if(i) samples[mode].push({queries,sqlMs,elapsed,bytes:Buffer.byteLength(raw),cpuMs:(used.user+used.system)/1000});
+          assert.equal(rows.find(p=>p.slug==="000").ingredients[0].name,["baseline","B4"].includes(mode)?"Old":"Updated");
+          if(i) samples[mode].push({queries,sqlMs,elapsed,postgresMs:after.ms-before.ms,dbRows:after.rows-before.rows,rss:process.memoryUsage().rss,bytes:Buffer.byteLength(raw),cpuMs:(used.user+used.system)/1000});
         }
       }
       for(const [mode,rows] of Object.entries(samples)){
-        const counts=[...new Set(rows.map(r=>r.queries))];assert.equal(counts.length,1);
+        const counts=rows.map(r=>r.queries).sort((a,b)=>a-b);
         const elapsed=rows.map(r=>r.elapsed).sort((a,b)=>a-b);
         const mean=k=>rows.reduce((v,r)=>v+r[k],0)/rows.length;
-        result.push({products:n,mode,samples:rows.length,queries:counts[0],meanSqlMs:mean("sqlMs"),httpP50Ms:elapsed[9],
+        result.push({products:n,mode,samples:rows.length,queries:counts[Math.floor(counts.length/2)],queryRange:[counts[0],counts.at(-1)],meanPrismaMs:mean("sqlMs"),meanPostgresMs:mean("postgresMs"),meanDatabaseRows:mean("dbRows"),meanProcessRssBytes:mean("rss"),httpP50Ms:elapsed[9],
           httpP95Ms:elapsed[18],bytes:rows[0].bytes,meanProcessCpuMs:mean("cpuMs")});
       }
     }
-    const deltas=[20,100,500].map(n=>{const [before,after]=result.filter(r=>r.products===n);return after.queries-before.queries;});
+    const deltas=[20,100,500].map(n=>{const arm=name=>result.find(r=>r.products===n && r.mode===name);return arm("I1").queries-arm("B4").queries;});
     assert.deepEqual(deltas,[2,2,2]);
     fs.writeFileSync(path.join(path.dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY),"full-library-performance.json"),JSON.stringify({
-      baseline,scope:"Same local HTTP handler calls full PublicMenuService.products; A3.1 service loaded from Git and A4 service from build, shared local dependencies, schema, data and client. Warm, alternating, sequential requests. Process CPU includes HTTP client. Both restaurant rows include the new marketId column.",result},null,2));
-  } finally {server.closeAllConnections();if(server.listening) await new Promise(r=>server.close(r));await db.$disconnect();}
+      revisions,scope:"Same local HTTP handler calls full PublicMenuService.products; three historical public menu services loaded from Git, I1 service from build, shared local dependencies, schema, data and client. Warm, rotating, sequential requests. Process CPU includes HTTP client. Both restaurant rows include the new marketId column.",result},null,2));
+  } finally {server.closeAllConnections();if(server.listening) await new Promise(r=>server.close(r));await metrics.$disconnect();await db.$disconnect();}
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});
