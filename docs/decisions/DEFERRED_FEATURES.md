@@ -58,3 +58,10 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 - Excel compatibility and preview: P0 OPEN until the owner accepts the full experience.
 - Product Configuration Excel import/export: DEFERRED awaiting Product Owner design decision. Preserve existing configuration on ordinary Excel edits.
 - Cloudinary to Cloudflare R2 and Comprehensive Security Audit: independent deferred P0 items.
+
+## Track B scalability deferrals — 2026-11-23
+
+- Excel query batching is deferred pending workload measurements. Legacy library backfill was cancelled by the Product Owner.
+- A8 media/library paging awaits agreement on search and retrieval of selected items outside the current page.
+- A1 retiring the unlimited legacy product-list contract requires a consumer inventory and a separate compatibility decision.
+- A1 server-side on-demand picker search awaits evidence that the lightweight paged picker is insufficient at actual catalog sizes.

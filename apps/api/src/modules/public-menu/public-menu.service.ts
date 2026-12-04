@@ -254,7 +254,12 @@ export class PublicMenuService {
   }
 
   async theme(restaurantSlug: string) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug);
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+      select: { id: true, themeSettings: { select: { settings: true } } }
+    });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    await this.ensureAllCategory(restaurant.id);
     const features = await this.featureFlags.listFeatures(restaurant.id);
     return this.serializePublicThemeSettings(restaurant.themeSettings?.settings, features);
   }
