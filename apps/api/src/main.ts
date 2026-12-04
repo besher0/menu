@@ -12,6 +12,8 @@ import { readPositiveInt, readStringList } from "./common/security/env";
 import { rateLimitMiddleware } from "./common/security/rate-limit.middleware";
 import { securityHeadersMiddleware } from "./common/security/security-headers.middleware";
 
+import { metrics, startHttpMetrics } from "./common/performance-window";
+
 function normalizeOrigin(value?: string | null) {
   if (!value || value === "*") {
     return value ?? null;
@@ -93,6 +95,7 @@ async function bootstrap() {
     app.getHttpAdapter().getInstance().set("trust proxy", trustProxy === "true" ? 1 : trustProxy);
   }
 
+  if (metrics) app.use(startHttpMetrics(metrics));
   app.enableShutdownHooks();
   app.enableCors({
     origin(origin: string | undefined, callback: (error: Error | null, allow?: boolean) => void) {

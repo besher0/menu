@@ -10,6 +10,8 @@ import { RestaurantShellContext } from "./restaurant-shell-context";
 import { findSnapshotProduct, restaurantRoute, RestaurantConfigurationCache, snapshotScope, validSnapshot } from "./restaurant-shell-model";
 import { rememberPublicNavigation } from "./public-history";
 
+import { beginSnapshot } from "./snapshot-performance";
+
 const freshnessMs = 60_000;
 
 export function RestaurantShell({ initialData, shortRoutes, testEnabled, children }: {
@@ -65,14 +67,18 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
       busy = true; lastAttempt = Date.now();
       const controller = new AbortController(); activeRequest = controller;
       const timeout = window.setTimeout(() => controller.abort(), 10_000);
+      const observation = beginSnapshot?.();
       try {
-        const value = await getPublicMenu(tenant, controller.signal);
+        const value = await getPublicMenu(tenant, controller.signal, observation?.received);
         if (cancelled) return;
         if (!validSnapshot(value, tenant)) throw new Error("Public snapshot scope mismatch");
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
         // configuration caches are invalidated even when summaries are identical.
-        if (JSON.stringify(value) === JSON.stringify(snapshotRef.current)) {
+        const compareStart = observation ? performance.now() : 0;
+        const unchanged = JSON.stringify(value) === JSON.stringify(snapshotRef.current);
+        observation?.finish(unchanged ? "unchanged" : "changed", performance.now() - compareStart);
+        if (unchanged) {
           deferred.current = null; configurations.clear(); setStatus("ready"); return;
         }
         if (held.current) { deferred.current = value; configurations.clear(); setStatus("pending"); }
@@ -84,7 +90,9 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
             : current === "unavailable" || current === "scope-changed" ? current : "stale");
           configurations.clear();
         }
-      } finally { busy = false; activeRequest = null; window.clearTimeout(timeout); }
+      } finally {
+        observation?.finish(cancelled ? "cancelled" : "failed");
+        busy = false; activeRequest = null; window.clearTimeout(timeout); }
     }
     const offline = () => setStatus(current => current === "unavailable" || current === "scope-changed" ? current : "stale");
     const timer = window.setInterval(() => void refresh(), freshnessMs);

@@ -1,8 +1,18 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 
+import { metrics, sqlEnabled } from "../../common/performance-window";
+
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends PrismaClient<{}, "query" | "error"> implements OnModuleInit, OnModuleDestroy {
+  constructor() {
+    super(sqlEnabled ? { log: [{ level: "query", emit: "event" }, { level: "error", emit: "event" }] } : {});
+    if (sqlEnabled) {
+      this.$on("query", ({ duration }) => metrics?.query(duration));
+      this.$on("error", () => metrics?.databaseError());
+    }
+  }
+
   async onModuleInit() {
     try {
       await this.$connect();
