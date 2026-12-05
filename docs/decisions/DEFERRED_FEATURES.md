@@ -47,29 +47,40 @@ This registry does not reopen Demo-only infrastructure decisions or supersede ot
 - Anonymous Dashboard feedback: three successful submissions per visitor and restaurant in a rolling 12-hour window; 20 attempts per IP/restaurant in ten minutes. Shared PostgreSQL enforcement, no raw identifiers stored. Clearing browser storage can create a new visitor; the separate IP safety limit remains.
 - WhatsApp link opening is not a sent-message receipt. Financial confirmations in acceptance tests are synthetic and isolated.
 
+## Library, scalability and release decisions
 
-## Library Track A — 2026-11-24
+Updated 2026-12-05 for the integrated candidate. The owner has assigned a priority only where shown. Earlier release decisions D-001–D-011 and rejected decisions above retain their identifiers.
 
-- P0 active, pending founder review: product Excel data integrity (A3). XLSX v2 enables imports and exports for the authenticated owner of the selected restaurant and Super Admin. This supersedes the admin-only Excel access described above. Other roles retain their restrictions.
-- P0 deferred: Cloudinary → Cloudflare R2 migration. Independent of Excel acceptance; reopening requires separate approval. Preserve existing delivery and uploads.
+| Item and status | Implemented | Remaining work, dependency and reopening condition |
+|---|---|---|
+| Excel Import/Export · P0 OPEN | A3/A3.1 support owner-scoped and Super Admin imports, legacy A–J, preview and supported round trips. | Close after the founder accepts the workflow on Staging. This supersedes historical admin-only import permissions. |
+| Cloudinary → Cloudflare R2 · P0 DEFERRED | Existing delivery and uploads operate. | Migration, content validation and rollback require an approved storage project. |
+| Comprehensive Security Audit · P0 DEFERRED | Regression tests cover existing roles and isolation. | Schedule the dedicated review before approving the future release for production. |
+| Product Configuration Excel · DEFERRED | Ordinary imports preserve the existing network. | Await owner design for an explicit representation of the configuration tree. |
+| Media/library pagination and remote picker search · DEFERRED | The product picker pages lightweight choices and retrieves selections beyond the first page. | Inventory selection retention and measure actual catalog sizes before changing each picker or paging the library. |
+| Excel query batching · DEFERRED | Supported imports run transactionally. | Reopen on measured database pressure from representative imports. Data integrity and founder acceptance have separate criteria. |
+| Legacy product API retirement · DEFERRED | Legacy callers retain the unlimited contract. Dashboard uses bounded pages. | Inventory all consumers and obtain a compatibility decision before retiring the legacy contract. |
+| Market-scoped legacy cleanup | A2 cleanup plan is scoped and guarded in I1. Automatic backfill from restaurant data was cancelled. | Cleaning real data needs an approved target manifest, backup and restoration plan. |
+| Library A5 category icons · DEFERRED | The implemented Library covers ingredient and meal-detail definitions. | Await approved category icon design. Allergens, calories and advanced translation retain D-007, D-006 and D-002 respectively. |
+| Same-Origin deployment verification · DEFERRED | Local production build uses /api with browser ETag checks. | Verify proxy, conditional headers, compression and caching on the authorized deployment. |
+| Branch system and C1-01 · DEFERRED by founder | Existing Legacy assignment behavior is preserved. Current restaurants do not use branches according to the founder. | Design branch identity, numbers and retry behavior when opening the real branch project. |
+| Missing theme C1-04 · DEFERRED by founder | C2 verified theme creation in the restaurant transaction and retention through tested normal workflows. I1 demonstrated an SSR failure for a historical missing row. | Reopen if a supported workflow loses a theme, or a historical-data resilience task is approved. |
+| C1-02 and C1-03 · IMPLEMENTED in B4/I1 | Conditional configuration capability query and narrower theme read. | Keep the existing tests. No additional transfer from C2. |
 
-## Library Track A3.1 - 2026-11-25
+## Future performance work
 
-- Excel compatibility and preview: P0 OPEN until the owner accepts the full experience.
-- Product Configuration Excel import/export: DEFERRED awaiting Product Owner design decision. Preserve existing configuration on ordinary Excel edits.
-- Cloudinary to Cloudflare R2 and Comprehensive Security Audit: independent deferred P0 items.
+Each row retains its existing priority, if any. Reopen after the stated dependency and measurement. The dashboard window consistency check in I2 is scoped to product administration.
 
-## Track B scalability deferrals — 2026-11-23
+| البند | ما يعمل حاليًا | العمل المؤجل وسبب التأجيل وشروط إعادة الفتح |
+|---|---|---|
+| Hybrid Navigation Architecture وNavigation State Restoration | يتولى RestaurantShell مسارات المطعم المعروفة، ويحتفظ باللقطة ويستعيد عنوان المنيو وموضعه. | تتبّع المسارات التي تضيع فيها حالة فعلية بعد الدمج. تُعالج الحالات القابلة لإعادة الاختبار داخل بند التنقل نفسه. |
+| Advanced Snapshot Invalidation | إبطال تكوينات التفاصيل عند التحديث موجود. في B4 توجد إعادة تحقق مشروطة لنفس اللقطة. | يضم هذا البند Catalog Revision System وSelective Cache Invalidation. تُحدّد تبعيات السعر والتوفر والعملة والمنتجات المرتبطة وأحداث النشر قبل اختيار مفتاح الإصدار. |
+| Advanced Product Configuration Cache | LRU محلي مع TTL وحد للحجم والتزامن، وTrusted Quote مستقل. | توسعة كاش التفاصيل مشروطة بقياس تفويت متكرر وبقدرة النظام على إبطال التبعيات. أي إبطال مشترك يُحال إلى البند السابق. |
+| Smart Prefetch وWeak Network Resilience | تحميل عند مؤشر الفأرة أو التركيز، واحترام Save-Data و2G. مسار إعادة التحقق يتحقق من الرؤية والاتصال. | اختبر نسبة الموارد التي استُخدمت فعلًا على اتصال ضعيف وفشل الاستعادة بعد الانقطاع. يدخل التنبؤ بالقرب من البطاقة ضمن D-010/D-011 للصور. |
+| First Load Optimization وProgressive Loading for Large Catalogs | SSR وتجميع قراءات التصيير موجودان. نفّذ B3 التمرير اللانهائي في داشبورد إدارة المنتجات. يظل التحميل التدريجي للمنيو العامة بندًا مستقلًا ومؤجلًا؛ يُقاس على واجهة الزائر وعلى كتالوج كبير. | ميّز تكلفة جلب الكتالوج من قاعدة البيانات عن حجم HTML وRSC وكلفة إنشاء بطاقات DOM. يُفتح العمل عند تجاوز ميزانية تُتفق عليها لكتالوج واقعي. |
+| Advanced Prisma Query Optimization | يتضمن B تحسينات على استعلامات المنيو والثيم. | أعد قياس SQL للنسخة الموحدة على منيو عادي وآخر يحوي خيارات مرتبطة. تحسين استيراد Excel له بند مستقل. |
+| React Rendering Optimization وMemory and CPU Optimization | توجد مكوّنات بطاقات تحفظ نتيجة التصيير وفهارس منتجات وكميات وحد لكاش التفاصيل. | اجمع React Profiler وheap profile لمسار متكرر. يُعالج المكوّن أو المرجع المحتفظ به عند إثبات مساهمته. |
+| Responsive Image Optimization | موجودات محلية معلومة الأبعاد، أحجام متجاوبة وسياسة Next Image، أولوية للصور الأولى وlazy للبقية. | يُدمج في D-009 لتوليد المشتقات وD-010 لجدولة البطاقات وD-011 لتهيئة الصور الكبيرة. تبقى هجرة التخزين قرارًا مستقلًا. |
+| Cache Stampede Protection وMulti-Process Cache Consistency | يوجد تجميع لطلبات تكوين متزامنة داخل العميل. كاش React يخص تصييرًا واحدًا. | إذا اعتُمد كاش مشترك أو توسع عدد العمليات، قِس الطلبات المتزامنة لنفس المطعم وحدّد المصدر المسؤول عن الإبطال. اختبر السعر بعد التعديل من عملية أخرى. |
 
-- Excel query batching is deferred pending workload measurements. Legacy library backfill was cancelled by the Product Owner.
-- A8 media/library paging awaits agreement on search and retrieval of selected items outside the current page.
-- A1 retiring the unlimited legacy product-list contract requires a consumer inventory and a separate compatibility decision.
-- A1 server-side on-demand picker search awaits evidence that the lightweight paged picker is insufficient at actual catalog sizes.
-
-
-## I1 integration decisions
-
-- Advanced snapshot invalidation and splitting the public payload are deferred. ETag is computed over the rendered representation.
-- Same-origin production configuration is pending deployment verification. Only the local build uses the same-origin proxy in I1.
-- Library A5 category icons, allergens, calories and advanced translation remain deferred.
-- Comprehensive Security Audit remains P0 deferred. Real library cleanup requires a separately approved operational plan.
+Splitting the public snapshot payload remains deferred together with advanced invalidation. Define dependency and public loading contracts before implementation.
