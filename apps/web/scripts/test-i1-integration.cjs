@@ -114,19 +114,22 @@ async function catalogs(browser,host){
   }
   const rows=page.locator("[data-product-row]"),ids=await rows.evaluateAll(rr=>rr.map(r=>r.dataset.productRow));
   assert.equal(new Set(ids).size,n);assert.equal(ids.length,n);
+  const stored=await db.product.findMany({where:{restaurantId:tenant,deletedAt:null},select:{id:true},orderBy:[{category:{sortOrder:"asc"}},{sortOrder:"asc"},{createdAt:"desc"},{id:"asc"}]});
+  assert.deepEqual(ids,stored.map(row=>row.id));
   const row=rows.nth(n-8),id=await row.getAttribute("data-product-row");
   await row.evaluate(el=>el.scrollIntoView({block:"center"}));const y=await page.evaluate(()=>scrollY);
   await page.screenshot({path:path.join(out,"deep-list-"+n+".png")});
   await row.getByRole("link",{name:"تعديل",exact:true}).click();await page.getByLabel("اسم المنتج",{exact:true}).waitFor();
   await page.getByRole("button",{name:"اختيار المكونات من المكتبة",exact:true}).click();
   await page.locator(".library-choice").first().click();await page.screenshot({path:path.join(out,"deep-editor-"+n+".png")});
+  const restoreStart=performance.now();
   const written=page.waitForResponse(r=>r.request().method()==="PUT"&&r.url().endsWith("/editor"));
   await page.getByRole("button",{name:"حفظ المنتج",exact:true}).click();assert.equal((await written).status(),200);
   const dialog=page.getByRole("dialog").first();await dialog.getByRole("button",{name:/إغلاق|إلغاء/}).first().click();await dialog.waitFor({state:"hidden"});
   await count(n);const after=await page.evaluate(()=>scrollY);
   assert(Math.abs(after-y)<110,"deep return scroll "+y+" -> "+after);
   const persisted=await db.product.findUniqueOrThrow({where:{id}});assert(persisted.ingredients.some(x=>x.libraryId));
-  checks.push({name:"deep edit and library save",n,width,unique:ids.length,scrollBefore:y,scrollAfter:after});save();
+  checks.push({name:"deep edit and library save",n,width,unique:ids.length,scrollBefore:y,scrollAfter:after,saveToListMs:performance.now()-restoreStart});save();
   const search=page.getByRole("textbox",{name:"ابحث عن صنف",exact:true});await search.fill("DEMO Meal "+(n-1));await count(1);assert.equal(await rows.first().getAttribute("data-product-row"),tenant+"-"+(n-1));
   if(n===507){
    const seen=[];page.on("request",r=>{const url=new URL(r.url());if(url.searchParams.get("view")==="choices")seen.push(url.searchParams.get("page"));});
@@ -154,13 +157,13 @@ async function catalogs(browser,host){
   await context.close();
  }
 }
-async function main(){
+async function main({webDirectory=path.join(root,"apps/web"),journey}={}){
  fs.mkdirSync(out,{recursive:true});await seed();
  const secret=randomBytes(32).toString("hex");
  const reservation=http.createServer();reservation.listen(0,"127.0.0.1");await once(reservation,"listening");
  const port=reservation.address().port;await new Promise(r=>reservation.close(r));
  const web="http://127.0.0.1:"+port;
- const next=spawn(process.execPath,[path.join(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p",String(port)],{cwd:path.join(root,"apps/web"),env:{...process.env,NEXT_TELEMETRY_DISABLED:"1",ORDERSAWA_PREVIEW_INTERNAL_API_URL:api,INTERNAL_RESTAURANT_REWRITE_SECRET:secret},windowsHide:true,stdio:"ignore"});
+ const next=spawn(process.execPath,[path.join(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p",String(port)],{cwd:webDirectory,env:{...process.env,NEXT_TELEMETRY_DISABLED:"1",ORDERSAWA_PREVIEW_INTERNAL_API_URL:api,INTERNAL_RESTAURANT_REWRITE_SECRET:secret},windowsHide:true,stdio:"ignore"});
  const proxy=http.createServer((req,res)=>{
   const isApi=req.url.startsWith("/api/"),url=new URL(isApi?api:web), match=req.url.match(/^\/m\/(i1-\d+)(?:[/?]|$)/);
   const upstream=http.request({hostname:url.hostname,port:url.port,path:isApi?req.url.slice(4):req.url,method:req.method,headers:{...req.headers,host:url.host,...(match?{"x-ordersawa-internal-restaurant-rewrite":secret,"x-ordersawa-internal-restaurant-slug":match[1]}:{})}},reply=>{
@@ -185,9 +188,13 @@ async function main(){
   for(let i=0;i<100;i++){if(await fetch(web+"/offline").then(r=>r.ok).catch(()=>false))break;await pause(200);}
   browser=await chromium.launch({executablePath:process.env.V62_BROWSER_EXECUTABLE,args:["--no-proxy-server","--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"]});
   // Keep the catalog stable while asserting an unchanged public representation.
-  await publicJourney(browser,host);
-  await catalogs(browser,host);
+  if(journey) await journey({browser,host,db,api,out,headers,publicJourney,catalogs});
+  else {
+   await publicJourney(browser,host);
+   await catalogs(browser,host);
+  }
   console.log("V62_BROWSER_PASS");
  }finally{if(browser)await browser.close();next.kill();proxy.closeAllConnections();proxy.close();await db.$disconnect();}
 }
-main().catch(e=>{checks.push({error:String(e)});save();console.error(e);process.exitCode=1;});
+module.exports = {runMenuBrowser:main};
+if(require.main===module) main().catch(e=>{checks.push({error:String(e)});save();console.error(e);process.exitCode=1;});

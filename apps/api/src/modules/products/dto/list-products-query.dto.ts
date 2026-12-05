@@ -7,6 +7,10 @@ export class ListProductsQueryDto {
   view?: "page" | "choices" | "order";
 
   @IsOptional()
+  @IsIn(["window"])
+  consistency?: "window";
+
+  @IsOptional()
   @IsIn(["missingImage", "unavailable"])
   review?: "missingImage" | "unavailable";
 

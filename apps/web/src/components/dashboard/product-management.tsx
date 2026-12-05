@@ -14,7 +14,7 @@ import { productTableSave, moveProductBeforeOrAfter, productRowBefore } from "./
 import styles from "./product-management.module.css";
 
 type Product={id:string;editVersion:number;name:string;basePrice:number|null;currency:string;configurationMode?:string;basePriceEditable?:boolean;configurationPrice?:{minimumPrice:string|null;priceDisplay:"EXACT"|"STARTING_AT"|"UNAVAILABLE"};sortOrder:number;isNew:boolean;isPopular:boolean;moodKeys:string[];views?:number;category?:{id:string;name:string}|null;images?:{url:string}[]};
-type Page={data:Product[];meta:{page:number;pages:number;limit:number;total:number}};
+type Page={data:Product[];meta:{page:number;pages:number;limit:number;total:number;windowSignature?:string}};
 const pageSize = 20;
 const emptyMeta = { page: 0, pages: 1, limit: pageSize, total: 0 };
 type OrderRow=Pick<Product,"id"|"sortOrder"|"editVersion">;
@@ -57,25 +57,34 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
   const current = () => generation.current===epoch && !abort.signal.aborted && resolveStoredRestaurant()?.id===restaurant?.id && getBrowserSession()?.user.id===session?.user.id;
   const read = async (number:number) => {
     if(!current()) throw new Error('Catalog context changed');
-    const params=new URLSearchParams({view:'page',page:String(number),limit:String(pageSize),sort:'sortOrder'});
+    const params=new URLSearchParams({view:'page',consistency:'window',page:String(number),limit:String(pageSize),sort:'sortOrder'});
     if(review) params.set('review',review);
     if(query) params.set('search',query);
     const result=await apiFetch<Page>('/dashboard/products?'+params,{signal:abort.signal});
-    if(result.meta.page!==number || result.meta.limit!==pageSize) throw new Error('Unexpected catalog page');
+    if(result.meta.page!==number || result.meta.limit!==pageSize || !result.meta.windowSignature) throw new Error('Unexpected catalog page');
     return result;
   };
   // Replace the visible window atomically after an edit, or when a live catalog shifted.
   async function readWindow() {
-    let result=await read(1);
-    const total=result.meta.total, rows=[...result.data];
-    for(let n=2;n<=Math.min(depth,result.meta.pages);n++){
-      result=await read(n);
-      if(result.meta.total!==total) throw new Error('Catalog changed during refresh');
-      rows.push(...result.data);
+    for(let attempt=0;current();attempt++){
+      const first=await read(1);
+      const rows=[...first.data];
+      const lastPage=Math.min(depth,first.meta.pages);
+      let result=first;
+      for(let n=2;n<=lastPage;n++){
+        result=await read(n);
+        if(result.meta.windowSignature!==first.meta.windowSignature) break;
+        rows.push(...result.data);
+      }
+      if(result.meta.windowSignature===first.meta.windowSignature){
+        if(rows.length!==Math.min(lastPage*pageSize,first.meta.total) || new Set(rows.map(row=>row.id)).size!==rows.length)
+          throw new Error('Incomplete catalog window');
+        return {data:rows,meta:result.meta};
+      }
+      // Keep the previous rows on screen while a writer is changing this window.
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,100*(attempt+1))));
     }
-    if(rows.length!==Math.min(result.meta.page*pageSize,total) || new Set(rows.map(row=>row.id)).size!==rows.length)
-      throw new Error('Incomplete catalog window');
-    return {data:rows,meta:result.meta};
+    throw new Error('Catalog context changed');
   }
   try {
     let result, replace=page===1;
@@ -83,7 +92,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
     else {
       result=await read(page);
       const merged=appendProductPage(previous.products,result.data);
-      if(result.meta.total!==previous.meta.total || merged.length!==Math.min(page*pageSize,result.meta.total)
+      if(result.meta.windowSignature!==previous.meta.windowSignature || result.meta.total!==previous.meta.total || merged.length!==Math.min(page*pageSize,result.meta.total)
         || merged.length!==previous.products.length+result.data.length) {
         result=await readWindow(); replace=true;
       }

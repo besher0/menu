@@ -892,6 +892,30 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect((await page(1)).data.map(r=>r.id)).toContain(tenant+20);
   });
 
+  it("detects catalog membership and order changes even at equal counts and scopes the window to the restaurant",async()=>{
+    const restaurantId="i2-window";
+    const categoryId="i2-category";
+    await prisma.restaurant.create({data:{id:restaurantId,slug:restaurantId,name:"Window DEMO",categories:{create:{id:categoryId,slug:"c",name:"C"}}}});
+    await prisma.product.createMany({data:["a","b","c"].map((id,i)=>({restaurantId,categoryId,id:"i2-"+id,slug:id,name:id,basePrice:100,sortOrder:i}))});
+    const page=(i:number,review?:"missingImage")=>products.list(restaurantId,{view:"page",consistency:"window",limit:1,page:i,review});
+    const first=await page(1);
+    expect(first.meta.windowSignature).toMatch(/^[a-f0-9]{32}$/);
+    expect((await page(2)).meta.windowSignature).toBe(first.meta.windowSignature);
+    await prisma.product.update({where:{id:"editor-ordinary"},data:{updatedAt:new Date()}});
+    expect((await page(2)).meta.windowSignature).toBe(first.meta.windowSignature);
+    await prisma.$transaction([prisma.product.update({where:{id:"i2-a"},data:{deletedAt:new Date()}}),
+      prisma.product.create({data:{restaurantId,categoryId,id:"i2-d",slug:"d",name:"d",basePrice:100,sortOrder:9}})]);
+    const next=await page(2);
+    expect(next.meta.total).toBe(first.meta.total);
+    expect(next.meta.windowSignature).not.toBe(first.meta.windowSignature);
+    await prisma.category.update({where:{id:categoryId},data:{sortOrder:8}});
+    expect((await page(1)).meta.windowSignature).not.toBe(next.meta.windowSignature);
+    const missing=await page(1,"missingImage");
+    await prisma.productImage.create({data:{productId:"i2-b",url:"/demo.png"}});
+    expect((await page(1,"missingImage")).meta.windowSignature).not.toBe(missing.meta.windowSignature);
+    expect((await products.list(restaurantId,{view:"page",limit:1})).meta).not.toHaveProperty("windowSignature");
+  });
+
   it("appends new Legacy and V2 products after the destination tail, excluding deleted/foreign rows",async()=>{
     await prisma.category.createMany({data:[{id:"order-destination",restaurantId:"editor-r1",name:"QA Tail",slug:"order-destination",sortOrder:95},{id:"order-empty",restaurantId:"editor-r1",name:"QA Empty",slug:"order-empty",sortOrder:96}]});
     await prisma.product.createMany({data:[{id:"tail-a",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-a",name:"QA Tail A",basePrice:10,currency:"SYP",sortOrder:4},{id:"tail-b",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-b",name:"QA Tail B",basePrice:10,currency:"SYP",sortOrder:8},{id:"tail-deleted",restaurantId:"editor-r1",categoryId:"order-destination",slug:"tail-deleted",name:"Deleted",basePrice:10,currency:"SYP",sortOrder:999,deletedAt:new Date()}]});
@@ -1014,7 +1038,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     }
   }, 90_000);
 
-  it.skipIf(process.env.I1_OPERATIONS_BENCHMARK!=="1")("compares HTTP reads, reorders and a nested trusted quote across four service revisions",async()=>{
+  it.skipIf(process.env.I1_OPERATIONS_BENCHMARK!=="1")("compares historical HTTP reads, reorders and a nested trusted quote",async()=>{
     await promisify(execFile)(process.execPath,[resolve(__dirname,"../../../prisma/i1-operations-benchmark.cjs")],{timeout:360_000,windowsHide:true});
   },370_000);
 

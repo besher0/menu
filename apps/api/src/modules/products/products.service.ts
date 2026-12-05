@@ -103,10 +103,9 @@ export class ProductsService {
     const where = this.listWhere(restaurantId, query);
     const orderBy = this.productOrderBy(query.sort);
     orderBy.push({ id: "asc" });
-    const [total, products] = await Promise.all([
-      this.prisma.product.count({ where }),
-      this.prisma.product.findMany({
-        where,
+    const count = this.prisma.product.count({ where });
+    const rows = this.prisma.product.findMany({
+      where,
       include: {
         category: true,
         images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
@@ -114,15 +113,18 @@ export class ProductsService {
         vrMedia: true,
         options: {
           orderBy: { sortOrder: "asc" },
-          include: {
-            options: { orderBy: { sortOrder: "asc" } }
-          }
+          include: { options: { orderBy: { sortOrder: "asc" } } }
         }
-        },
-        orderBy,
-        ...(limit === undefined ? {} : { skip: (page - 1) * limit, take: limit })
-      })
-    ]);
+      },
+      orderBy,
+      ...(limit === undefined ? {} : { skip: (page - 1) * limit, take: limit })
+    });
+    const trackWindow = query.view === "page" && query.consistency === "window";
+    const [total, products, signature] = trackWindow
+      ? await this.prisma.$transaction([
+          count, rows, this.windowSignature(restaurantId, query.review)
+        ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead })
+      : await Promise.all([count, rows, undefined]);
     const views = await this.productViewCounts(
       restaurantId,
       products.map((product) => ({ id: product.id, slug: product.slug }))
@@ -157,11 +159,29 @@ export class ProductsService {
         ...(configurationPrices.has(product.id)?{configurationPrice:configurationPrices.get(product.id)}:{})})),
       meta: {
         page,
+        ...(signature && { windowSignature: signature[0].digest }),
         limit: limit ?? total,
         total,
         pages: limit === undefined ? 1 : Math.max(1, Math.ceil(total / limit))
       }
     };
+  }
+
+  // Compared only across pages of an open dashboard list. A digest over row identities
+  // and their MVCC versions detects replacement at equal counts and concurrent edits.
+  // Category order and image-filter membership can change without rewriting Product.
+  private windowSignature(restaurantId: string, review?: ListProductsQueryDto["review"]) {
+    const imageMembership = review === "missingImage"
+      ? Prisma.sql`, EXISTS (SELECT 1 FROM "ProductImage" i WHERE i."productId" = p.id AND i."isActive")`
+      : Prisma.empty;
+    return this.prisma.$queryRaw<{ digest: string }[]>`
+      SELECT md5(coalesce(string_agg(
+        json_build_array(p.id, p.xmin::text, c."sortOrder" ${imageMembership})::text,
+        ',' ORDER BY p.id), '')) AS digest
+      FROM "Product" p
+      LEFT JOIN "Category" c ON c.id = p."categoryId"
+      WHERE p."restaurantId" = ${restaurantId} AND p."deletedAt" IS NULL
+    `;
   }
 
   async create(restaurantId: string, dto: CreateProductDto, allowAdvancedMedia = false) {

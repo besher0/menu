@@ -8,7 +8,9 @@ const {ProductLibraryService}=require("../dist/modules/media/product-library.ser
 const {ProductsService}=require("../dist/modules/products/products.service");
 const {PublicMenuService}=require("../dist/modules/public-menu/public-menu.service");
 const output=path.dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY);
-const versions={baseline:"350459718b69b9aa12dd445c4394c860be0be31f",A4:"5e2133dc708a5bf8afd44e84d3f02524f25a1e32",B4:"b652bc6ea5257dbcb1275d161a214b7548b36ada",I1:null};
+const scrollBenchmark=process.env.I2_SCROLL_BENCHMARK==="1";
+const previousI1="cdb3f04be6d77bd189428c4031b935366358a5f5";
+const versions=scrollBenchmark ? {I1:previousI1,I2:null} : {baseline:"350459718b69b9aa12dd445c4394c860be0be31f",A4:"5e2133dc708a5bf8afd44e84d3f02524f25a1e32",B4:"b652bc6ea5257dbcb1275d161a214b7548b36ada",I1:previousI1};
 async function main(){
  const uri=process.env.UNIFIED_SAVE_TEST_DATABASE_URL;
  assert.match(uri,/@127\.0\.0\.1:\d+\/unified_save_[a-f0-9]+$/);
@@ -39,14 +41,17 @@ async function main(){
     const group={type:"SIZE",id:"sizes",label:"Sizes",sizes:[{id:"s",label:"Small",price:"100"}],children:[{type:"OPTIONS",id:"extras",label:"Extras",min:0,max:1,includedQuantity:0,options:[{id:"a",label:"Extra",price:"20",maxQuantity:1}]}]};
     await db.product.update({where:{id},data:{basePrice:null,configurationVersion:1,configurationTree:{schemaVersion:2,productId:id,basePrice:null,revision:1,groups:[group]}}});
     const selection={schemaVersion:2,productId:id,configurationRevision:1,groups:[{type:"SIZE",groupId:"sizes",sizeChoiceId:"s",children:[{type:"OPTIONS",groupId:"extras",instances:[{optionId:"a",instanceId:"1"}]}]}]};
-    for(const action of (n===10?["reorder"]:["firstPage","snapshot200","snapshot304","reorder","quote"])){
+    for(const action of (n===10?["reorder"]:["firstPage",...(scrollBenchmark&&n>=100?["nextPage","visibleWindow"]:[]),"snapshot200","snapshot304","reorder","quote"])){
      const rows={};
      for(let iteration=0;iteration<7;iteration++){
-      const modes=Object.keys(arms);const ordered=modes.slice(iteration%4).concat(modes.slice(0,iteration%4));
+      const modes=Object.keys(arms);const ordered=modes.slice(iteration%modes.length).concat(modes.slice(0,iteration%modes.length));
       for(const name of ordered){
-       const {products,menu}=arms[name],compact=["B4","I1"].includes(name);
+       const {products,menu}=arms[name],compact=["B4","I1","I2"].includes(name);
        let validator;
-       if(action==="firstPage")operation=()=>products.list(tenant,compact?{view:"page",limit:20,page:1,sort:"sortOrder"}:{sort:"sortOrder"});
+       const page=i=>products.list(tenant,{view:"page",limit:20,page:i,sort:"sortOrder",...(name==="I2"?{consistency:"window"}:{})});
+       if(action==="firstPage")operation=()=>compact?page(1):products.list(tenant,{sort:"sortOrder"});
+       if(action==="nextPage")operation=()=>page(2);
+       if(action==="visibleWindow")operation=async()=>{const window=[];for(let i=1;i<=3;i++)window.push(await page(i));return window;};
        if(action.startsWith("snapshot"))operation=()=>menu.menu(tenant,undefined,false);
        if(action==="snapshot304"){const prior=await fetch(host);assert.equal(prior.status,200);await prior.arrayBuffer();validator=prior.headers.get("etag");assert(validator);}
        if(action==="quote")operation=()=>menu.productQuote(tenant,id,{selection});
