@@ -3,6 +3,7 @@ import {useMemo,useRef,useState} from "react";
 import {FileSpreadsheet,Loader2,Save,Upload} from "lucide-react";
 import {API_URL} from "@/lib/client-api";
 import {authHeaders,dashboardFetch} from "@/lib/session";
+import styles from "./workbook-import-modal.module.css";
 
 type ImportCellIssue = { sheet: string; row: number; column: string; cell: string; value: string; message: string; fix: string; productRow?: number };
 
@@ -23,6 +24,20 @@ type ImportPreview = {
   rows: ImportPreviewRow[];
 };
 
+const ingredientFilters = [
+  { value: "all", label: "عرض الكل" },
+  { value: "new", label: "جديد", empty: "لا توجد مكونات جديدة" },
+  { value: "skipped", label: "تجاوز", empty: "لا توجد مكونات سيتم تجاوزها" },
+  { value: "invalid", label: "غير صالح", empty: "لا توجد مكونات غير صالحة" }
+] as const;
+type IngredientFilter = typeof ingredientFilters[number]["value"];
+
+function ingredientRowFilter(action: string): Exclude<IngredientFilter, "all"> {
+  if (action === "CREATE") return "new";
+  if (action === "INVALID") return "invalid";
+  return "skipped";
+}
+
 export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: { ingredientMarket?: string; onClose: () => void; onImported: (count: number) => void }) {
   const ingredients = ingredientMarket !== undefined;
   const endpoint = ingredients ? "/admin/library/ingredients/import" : "/dashboard/products/import";
@@ -30,6 +45,7 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
   const selectedFile = useRef<File | null>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [filter, setFilter] = useState<IngredientFilter>("all");
   const [status, setStatus] = useState<"idle" | "previewing" | "importing" | "error">("idle");
   const [message, setMessage] = useState("");
 
@@ -131,6 +147,7 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
     selectedFile.current = nextFile;
     setFile(nextFile);
     setPreview(null);
+    setFilter("all");
     setMessage("");
     if (nextFile) void previewFile(nextFile);
   }
@@ -172,20 +189,22 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
         {message ? <p className="form-message">{message}</p> : null}
         {preview ? (
           <div className="import-preview">
-            <div className="restaurant-panel-meta">
-              <span>عرض {preview.summary.totalRows} صف</span>
-              {ingredients ? <><span>جديد: {preview.summary.wouldImport}</span><span>تجاوز: {preview.summary.skipped}</span></> : <span>صالح: {preview.summary.validRows}</span>}
-              <span>غير صالح: {preview.summary.invalidRows}</span>
-              <span>الصور: {preview.summary.imagesCount}</span>
-              <span dir="auto">{preview.sheet}</span>
-            </div>
+            {ingredients ? <IngredientPreviewFilters summary={preview.summary} filter={filter} onFilter={setFilter} /> : (
+              <div className="restaurant-panel-meta">
+                <span>عرض {preview.summary.totalRows} صف</span>
+                <span>صالح: {preview.summary.validRows}</span>
+                <span>غير صالح: {preview.summary.invalidRows}</span>
+                <span>الصور: {preview.summary.imagesCount}</span>
+                <span dir="auto">{preview.sheet}</span>
+              </div>
+            )}
             {importBlockReason ? <p className="form-message import-block-message">{importBlockReason}</p> : null}
             {workbookErrors.length ? (
               <ul className="import-error-list">
                 {workbookErrors.map((error) => <li key={error}>{error}</li>)}
               </ul>
             ) : null}
-            <WorkbookPreviewGrid key={file?.name} preview={preview} />
+            <WorkbookPreviewGrid key={ingredients ? filter : file?.name} preview={preview} ingredientFilter={ingredients ? filter : undefined} />
           </div>
         ) : null}
 
@@ -197,6 +216,26 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
           </button>
         </div>
       </section>
+    </div>
+  );
+}
+
+function IngredientPreviewFilters({ summary, filter, onFilter }: {
+  summary: ImportPreview["summary"];
+  filter: IngredientFilter;
+  onFilter: (filter: IngredientFilter) => void;
+}) {
+  const counts = { all: summary.totalRows, new: summary.wouldImport, skipped: summary.skipped ?? 0, invalid: summary.invalidRows };
+  return (
+    <div className={styles.toolbar} dir="rtl">
+      <div className={styles.filters} role="group" aria-label="تصفية معاينة المكونات">
+        {ingredientFilters.map(({ value, label }) => (
+          <button key={value} type="button" aria-pressed={filter === value} onClick={() => onFilter(value)}>
+            {label} <bdi>{counts[value]}</bdi>
+          </button>
+        ))}
+      </div>
+      <span className={styles.images}>الصور <bdi>{summary.imagesCount}</bdi></span>
     </div>
   );
 }
@@ -218,10 +257,14 @@ function getImportBlockReason(file: File | null, preview: ImportPreview | null, 
 
 const rowActions: Record<string,string> = { UPDATE:"تحديث", CREATE:"إضافة", EXISTS:"موجود مسبقًا — سيتم تجاوزه", DIFFERENT:"موجود — البيانات مختلفة أو تعذّر مطابقة الصورة؛ سيُتجاوز", ARCHIVED:"مؤرشف — سيتم تجاوزه", DUPLICATE:"مكرر داخل الملف — سيتم تجاوزه", INVALID:"خطأ يحتاج تصحيحًا" };
 
-function WorkbookPreviewGrid({ preview }: { preview: ImportPreview }) {
+function WorkbookPreviewGrid({ preview, ingredientFilter }: { preview: ImportPreview; ingredientFilter?: IngredientFilter }) {
   const [position, setPosition] = useState(0);
   const grid = useRef<HTMLDivElement>(null);
-  const { sheet, columns, rows, issues } = preview;
+  const { sheet, columns } = preview;
+  const issues = ingredientFilter === "new" || ingredientFilter === "skipped" ? [] : preview.issues;
+  const rows = preview.rows.map((row, index) => ({ row, number: ingredientFilter ? index + 1 : row.rowNumber }))
+    .filter(({ row }) => !ingredientFilter || ingredientFilter === "all" || ingredientRowFilter(row.action) === ingredientFilter);
+  const emptyFilter = ingredientFilters.find(option => option.value === ingredientFilter && "empty" in option);
   const index = Math.min(position, Math.max(0, issues.length - 1));
   const current = issues[index];
   const cells = useMemo(() => {
@@ -257,15 +300,18 @@ function WorkbookPreviewGrid({ preview }: { preview: ImportPreview }) {
         {current.sheet !== sheet && current.productRow && <> · صف الصنف {current.productRow}</>}</div>
       <div>{current.message} {current.fix}</div>
     </div>}
+    {rows.length === 0 && emptyFilter && "empty" in emptyFilter && (
+      <p className={styles.empty} role="status">{emptyFilter.empty}</p>
+    )}
     <div className="excel-preview-scroll" ref={grid} role="region" aria-label="معاينة خلايا Excel" tabIndex={0}>
       <table className="excel-preview-grid">
-        <thead><tr><th scope="col">الصف</th>{columns.map((label,i) => {
+        <thead><tr><th scope="col">{ingredientFilter ? "الرقم" : "الصف"}</th>{columns.map((label,i) => {
           const column = String.fromCharCode(65+i);
           return <th key={column} scope="col" data-excel-cell={column+"1"} data-invalid={cells.has(column+"1") || undefined}>
             <bdi>{column}</bdi> · {label}</th>;
         })}<th scope="col">العملية</th></tr></thead>
-        <tbody>{rows.map(row => <tr key={row.rowNumber}>
-          <th scope="row">{row.rowNumber}</th>
+        <tbody>{rows.map(({ row, number }) => <tr key={row.rowNumber}>
+          <th scope="row" className={ingredientFilter ? styles.number : undefined}>{number}</th>
           {row.cells.map((value,i) => {
             const cell = String.fromCharCode(65+i) + row.rowNumber;
             const problems = cells.get(cell);
