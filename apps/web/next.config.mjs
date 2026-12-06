@@ -7,7 +7,11 @@ const publicImagePolicy = JSON.parse(readFileSync(new URL("./public-image-policy
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: publicImagePolicy,
-  experimental: { imgOptConcurrency: 2, imgOptMaxInputPixels: 40000000, imgOptTimeoutInSeconds: 7 },
+  experimental: {
+    // Keep dashboard editor styles out of the public menu's initial stylesheet.
+    cssChunking: false,
+    imgOptConcurrency: 2, imgOptMaxInputPixels: 40000000, imgOptTimeoutInSeconds: 7
+  },
   // Build-scoped Demo switch, never enabled by an incoming request/header.
   env: {
     ORDERSAWA_DEMO_PREVIEW: /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/.test(process.env.ORDERSAWA_RELEASE_ID ?? "") ? "1" : "0"

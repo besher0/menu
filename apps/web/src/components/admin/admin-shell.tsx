@@ -1,5 +1,7 @@
 "use client";
 
+import "./product-editing.css";
+
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
