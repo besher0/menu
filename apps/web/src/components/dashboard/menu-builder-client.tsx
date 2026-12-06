@@ -1,8 +1,10 @@
 "use client";
 
+import { LibraryIconPicker } from "./library-icon-picker";
+import { clientUuid } from "@/lib/client-uuid";
 import { loadProductChoices } from "./product-choices";
 
-import { ChangeEvent, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
   ArrowDown,
@@ -109,6 +111,7 @@ export function MenuBuilderClient() {
   const [restaurants, setRestaurants] = useState<RestaurantOption[]>([]);
   const [selectedRestaurantId, setSelectedRestaurantId] = useState("");
   const [products, setProducts] = useState<ProductOption[]>([]);
+  const savedMoodLinks = useRef<Record<string,string[]>>({});
   const [settingsPatches, setSettingsPatches] = useState<Record<string, Partial<BuilderSectionSettings>>>({});
   const [dirtyStateIds, setDirtyStateIds] = useState<Set<string>>(() => new Set());
   const [orderDirty, setOrderDirty] = useState(false);
@@ -124,6 +127,9 @@ export function MenuBuilderClient() {
     focusedSectionType && status !== "loading" && !orderedSections.some((section) => section.type === focusedSectionType)
   );
 
+  function moodLinks(section:BuilderSection) {
+    return (section.settings.moodItems ?? []).filter(card=>card.libraryIconId).map(card=>card.libraryCardKey+"="+card.libraryIconId!);
+  }
   function selectedRestaurantHeaders() {
     const selectedRestaurant = restaurants.find((restaurant) => restaurant.id === selectedRestaurantId);
     return {
@@ -203,6 +209,7 @@ export function MenuBuilderClient() {
             ? normalizedSections.find((section) => section.type === targetType)
             : null;
           setPageId(homePage?.id ?? "");
+          savedMoodLinks.current = Object.fromEntries(normalizedSections.map(s=>[s.id,moodLinks(s)]));
           setSections(normalizedSections);
           setSelectedId(targetType ? targetSection?.id ?? "" : normalizedSections[0]?.id ?? "");
           setSettingsPatches({});
@@ -419,7 +426,7 @@ export function MenuBuilderClient() {
   ) {
     if (!selected) return;
     const moodItems = [...(selected.settings.moodItems ?? [])];
-    moodItems[index] = { ...moodItems[index], [key]: value };
+    moodItems[index] = { ...moodItems[index], [key]: value, ...(key === "iconUrl" && {libraryIconId:null,libraryImageUrl:undefined}) };
     updateSelected({
       settings: {
         ...selected.settings,
@@ -657,6 +664,7 @@ export function MenuBuilderClient() {
               ...selectedRestaurantHeaders()
             },
             body: JSON.stringify({
+              ...(settingsPatches[section.id]?.moodItems && {expectedMoodIconLinks:savedMoodLinks.current[section.id] ?? []}),
               ...(settingsPatches[section.id] ? { settingsPatch: settingsPatches[section.id] } : {}),
               ...(dirtyStateIds.has(section.id) ? { isActive: section.isActive } : {})
             })
@@ -665,6 +673,7 @@ export function MenuBuilderClient() {
               const payload = await response.json().catch(() => null);
               throw new Error(payload?.message ?? "Could not save section.");
             }
+            if (settingsPatches[section.id]?.moodItems) savedMoodLinks.current[section.id]=moodLinks(section);
           })
         )
       );
@@ -997,7 +1006,7 @@ export function MenuBuilderClient() {
                             "--icon-height": `${item.iconHeight ?? 34}px`
                           } as React.CSSProperties}
                         >
-                          {item.iconUrl ? <img src={item.iconUrl} alt="" /> : null}
+                          {(item.libraryImageUrl || item.iconUrl) ? <img src={item.libraryImageUrl || item.iconUrl} alt="" /> : null}
                           <span>{item.label || "مزاج جديد"}</span>
                         </div>
                         <label>
@@ -1008,6 +1017,11 @@ export function MenuBuilderClient() {
                           <span>الرابط</span>
                           <input value={item.targetUrl ?? ""} onChange={(event) => updateMoodItem(index, "targetUrl", event.target.value)} />
                         </label>
+                        <LibraryIconPicker kind="icons/mood" selected={item.libraryIconId} headers={selectedRestaurantHeaders} onSelect={icon=>{
+                          const moodItems = [...(selected.settings.moodItems ?? [])];
+                          moodItems[index] = {...item,libraryCardKey:item.libraryCardKey ?? clientUuid(),libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl};
+                          updateSelected({settings:{...selected.settings,moodItems}},{moodItems});
+                        }}/>
                         <label>
                           <span>رابط الأيقونة</span>
                           <input accept="image/*" disabled={uploadingImage} onChange={(event) => uploadMoodIcon(index, event)} type="file" />

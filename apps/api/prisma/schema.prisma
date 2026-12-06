@@ -27,9 +27,11 @@ model Market {
   restaurants Restaurant[]
   ingredients IngredientLibraryItem[]
   mealDetails MealDetailLibraryItem[]
+  icons       LibraryIcon[]
 }
 
 model Restaurant {
+  iconUsages LibraryIconUsage[]
   marketId String?
   market   Market? @relation(fields: [marketId], references: [id], onDelete: Restrict)
   id                     String                   @id @default(cuid())
@@ -70,6 +72,7 @@ model Restaurant {
 
   @@index([slug])
   @@index([marketId])
+  @@unique([id, marketId])
 }
 
 model Branch {
@@ -162,6 +165,7 @@ model MenuPage {
 }
 
 model MenuSection {
+  moodIconUsages LibraryIconUsage[]
   id        String   @id @default(cuid())
   pageId    String
   type      String
@@ -190,6 +194,7 @@ model MenuVersion {
 }
 
 model Category {
+  iconUsages LibraryIconUsage[]
   id                  String                 @id @default(cuid())
   restaurantId        String
   name                String
@@ -212,6 +217,7 @@ model Category {
   products            Product[]
 
   @@unique([restaurantId, slug])
+  @@unique([id, restaurantId])
   @@index([restaurantId])
 }
 
@@ -333,6 +339,48 @@ model ProductVrMedia {
   type        String
   isActive    Boolean @default(true)
   product     Product @relation(fields: [productId], references: [id])
+}
+
+enum LibraryIconKind {
+  CATEGORY
+  MOOD
+}
+
+model LibraryIcon {
+  id             String          @id @default(cuid())
+  marketId       String
+  kind           LibraryIconKind
+  name           String
+  normalizedName String
+  imageUrl       String
+  isActive       Boolean         @default(true)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  market         Market          @relation(fields: [marketId], references: [id], onDelete: Restrict)
+  usages         LibraryIconUsage[]
+
+  @@unique([marketId, kind, normalizedName])
+  @@unique([id, marketId, kind])
+}
+
+model LibraryIconUsage {
+  id           String          @id @default(cuid())
+  iconId       String
+  marketId     String
+  kind         LibraryIconKind
+  restaurantId String
+  categoryId   String?
+  sectionId    String?
+  moodItemKey  String?
+  icon         LibraryIcon     @relation(fields: [iconId, marketId, kind], references: [id, marketId, kind], onDelete: Restrict, onUpdate: Restrict)
+  restaurant   Restaurant      @relation(fields: [restaurantId, marketId], references: [id, marketId], onDelete: Cascade, onUpdate: Restrict)
+  category     Category?       @relation(fields: [categoryId, restaurantId], references: [id, restaurantId], onDelete: Cascade, onUpdate: Restrict)
+  section      MenuSection?    @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId])
+  @@unique([sectionId, moodItemKey])
+  @@index([iconId])
+  @@index([restaurantId])
 }
 
 model IngredientLibraryItem {

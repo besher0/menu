@@ -15,11 +15,8 @@ import {
   UseGuards,
   UseInterceptors
 } from "@nestjs/common";
-import { FileInterceptor } from "@nestjs/platform-express";
-import { randomUUID } from "crypto";
-import { diskStorage } from "multer";
+import { mediaUploadInterceptor } from "./media-upload-interceptor";
 import { AppRequest } from "../../common/app-request";
-import { getUploadsDirectory } from "../../common/uploads-directory";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { RestaurantContextGuard } from "../../common/guards/restaurant-context.guard";
 import {
@@ -33,11 +30,7 @@ import { extname } from "node:path";
 import { MediaWriteGuard } from "./media-write.guard";
 import { MediaService } from "./media.service";
 import { ProductLibraryService } from "./product-library.service";
-import {
-  MediaStorageService,
-  uploadMaxBytes,
-  validateUploadFile
-} from "./media-storage.service";
+import { MediaStorageService } from "./media-storage.service";
 
 @Controller("dashboard/media")
 @UseGuards(JwtAuthGuard, RestaurantContextGuard, MediaWriteGuard)
@@ -61,6 +54,11 @@ export class MediaController {
   @Post("rules")
   upsertRule(@Req() request: AppRequest, @Body() dto: UpsertImageRuleDto) {
     return this.mediaService.upsertRule(request.restaurant!.id, dto);
+  }
+
+  @Get("icons/:kind")
+  async icons(@Req() request: AppRequest,@Param("kind") kind:string) {
+    return this.productLibrary.listIcons(await this.productLibrary.restaurantMarket(request.restaurant!.id),kind);
   }
 
   @Get("ingredients")
@@ -109,25 +107,7 @@ export class MediaController {
   }
 
   @Post("upload")
-  @UseInterceptors(
-    FileInterceptor("file", {
-      storage: diskStorage({
-        destination: getUploadsDirectory(),
-        filename: (_request, file, callback) => {
-          callback(null, `.pending-${randomUUID()}`);
-        }
-      }),
-      fileFilter: (_request, file, callback) => {
-        try {
-          validateUploadFile(file);
-          callback(null, true);
-        } catch (error) {
-          callback(error instanceof BadRequestException ? error : new BadRequestException("Unsupported upload type"), false);
-        }
-      },
-      limits: { fileSize: uploadMaxBytes, files: 1 }
-    })
-  )
+  @UseInterceptors(mediaUploadInterceptor())
   async upload(
     @Req() request: AppRequest,
     @UploadedFile() file: Express.Multer.File,

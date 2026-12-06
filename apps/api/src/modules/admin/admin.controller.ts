@@ -5,6 +5,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { CreateRestaurantDto } from "./dto/create-restaurant.dto";
 import { AdminService } from "./admin.service";
 import { ProductLibraryService } from "../media/product-library.service";
+import { LibraryIconDto } from "../media/dto/library-icon.dto";
 import { UpsertIngredientLibraryItemDto } from "../media/dto/upsert-ingredient-library-item.dto";
 import { UpsertMealDetailLibraryItemDto } from "../media/dto/upsert-meal-detail-library-item.dto";
 
@@ -84,6 +85,32 @@ export class AdminController {
   @Patch("restaurants/:id/market")
   assignMarket(@Param("id") id: string, @Body() body: {marketId:string|null;expectedMarketId:string|null}) {
     return this.productLibrary.assignMarket(id,body.marketId,body.expectedMarketId);
+  }
+
+  @Get("library/icons/:kind")
+  listIcons(@Query("marketId") market: string, @Param("kind") kind: string) {
+    return this.productLibrary.listIcons(market,kind,true);
+  }
+
+  @Post("library/icons/:kind")
+  addIcon(@Query("marketId") market:string,@Param("kind") kind:string,@Body() dto:LibraryIconDto) {
+    return this.productLibrary.saveIcon(market,kind,dto);
+  }
+
+  @Patch("library/icons/:kind/:id")
+  editIcon(@Query("marketId") market:string,@Param("kind") kind:string,@Param("id") id:string,@Body() dto:LibraryIconDto) {
+    return this.productLibrary.saveIcon(market,kind,dto,id);
+  }
+
+  @Get("library/icons/:kind/:id/permanent")
+  @Header("Cache-Control", "no-store")
+  inspectIcon(@Query("marketId") market:string,@Param("kind") kind:string,@Param("id") id:string) {
+    return this.productLibrary.iconDeletion(market,kind,id);
+  }
+
+  @Delete("library/icons/:kind/:id/permanent")
+  deleteIcon(@Query("marketId") market:string,@Param("kind") kind:string,@Param("id") id:string,@Body("token") token:unknown) {
+    return this.productLibrary.iconDeletion(market,kind,id,{token});
   }
 
   @Get("library/ingredients")

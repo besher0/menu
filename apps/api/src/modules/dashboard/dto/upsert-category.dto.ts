@@ -18,6 +18,10 @@ export class UpsertCategoryDto {
 
   @IsOptional()
   @IsString()
+  libraryIconId?: string | null;
+
+  @IsOptional()
+  @IsString()
   imagePosition?: string;
 
   @IsOptional()

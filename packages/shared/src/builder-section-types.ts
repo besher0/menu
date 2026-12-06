@@ -41,6 +41,9 @@ export type BuilderSectionSettings = {
     badge?: string;
   }>;
   moodItems?: Array<{
+    libraryCardKey?: string;
+    libraryIconId?: string | null;
+    libraryImageUrl?: string;
     label: string;
     targetUrl?: string;
     iconUrl?: string;

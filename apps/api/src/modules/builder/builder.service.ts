@@ -1,6 +1,7 @@
 import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { defaultSectionSettings } from "@menu/shared";
 import { Prisma } from "@prisma/client";
+import { iconUsageSelect, moodSettings, syncMoodIcons } from "../media/library-icon-links";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { AddSectionDto } from "./dto/add-section.dto";
@@ -44,7 +45,7 @@ export class BuilderService {
       await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${restaurantId} FOR UPDATE`;
       const section = await tx.menuSection.findFirst({
         where: { id, page: { menu: { restaurantId } } },
-        select: { id: true, settings: true }
+        select: { id: true, type: true, settings: true }
       });
 
       if (!section) {
@@ -53,12 +54,15 @@ export class BuilderService {
 
       const existingSettings = this.asJsonObject(section.settings);
       const settingsPatch = dto.settingsPatch ? this.asJsonObject(dto.settingsPatch as Prisma.JsonValue) : null;
-      const nextSettings = settingsPatch
+      let nextSettings = settingsPatch
         ? this.mergeJsonObjects(existingSettings, settingsPatch)
         : dto.settings
           ? this.mergeJsonObjects(existingSettings, this.asJsonObject(dto.settings as Prisma.JsonValue))
           : null;
 
+      if (section.type === "MOOD_STRIP" && nextSettings && (settingsPatch ?? dto.settings)?.moodItems !== undefined) {
+        nextSettings = await syncMoodIcons(tx, restaurantId, id, nextSettings, dto.expectedMoodIconLinks);
+      }
       return tx.menuSection.update({
         where: { id },
         data: {
@@ -138,7 +142,7 @@ export class BuilderService {
         pages: {
           orderBy: { sortOrder: "asc" },
           include: {
-            sections: { orderBy: { sortOrder: "asc" } }
+            sections: { orderBy: { sortOrder: "asc" }, include: { moodIconUsages:{select:iconUsageSelect} } }
           }
         }
       },
@@ -188,7 +192,7 @@ export class BuilderService {
         pages: {
           orderBy: { sortOrder: "asc" },
           include: {
-            sections: { orderBy: { sortOrder: "asc" } }
+            sections: { orderBy: { sortOrder: "asc" }, include: { moodIconUsages:{select:iconUsageSelect} } }
           }
         }
       }
@@ -215,7 +219,7 @@ export class BuilderService {
           type: section.type,
           sortOrder: section.sortOrder,
           isActive: section.isActive,
-          settings: section.settings
+          settings: section.type === "MOOD_STRIP" ? moodSettings(section.settings,section.moodIconUsages,true) : section.settings
         }))
       }))
     };

@@ -17,6 +17,7 @@ import { UpdateDashboardSettingsDto } from "./dto/update-dashboard-settings.dto"
 import { UpdateThemeDto } from "./dto/update-theme.dto";
 import { UpsertBranchDto } from "./dto/upsert-branch.dto";
 import { UpsertDashboardBannerDto } from "./dto/upsert-dashboard-banner.dto";
+import { assignCategoryIcon, iconUsageSelect } from "../media/library-icon-links";
 import { UpsertCategoryDto } from "./dto/upsert-category.dto";
 
 type DashboardBanner = {
@@ -283,7 +284,7 @@ export class DashboardService {
       throw new BadRequestException("قسم الكل موجود تلقائياً ولا يمكن إنشاء نسخة ثانية منه.");
     }
 
-    return this.prisma.category.create({
+    const save = (db: Prisma.TransactionClient) => db.category.create({
       data: {
         restaurantId,
         name: dto.name,
@@ -308,12 +309,19 @@ export class DashboardService {
         }
       }
     });
+    if (!dto.libraryIconId) return save(this.prisma);
+    return this.prisma.$transaction(async tx => {
+      const created = await save(tx);
+      await assignCategoryIcon(tx,restaurantId,created.id,dto.libraryIconId);
+      return created;
+    });
   }
 
   async category(restaurantId: string, id: string) {
     const category = await this.prisma.category.findFirst({
       where: { id, restaurantId, deletedAt: null },
       include: {
+        iconUsages:{select:iconUsageSelect},
         _count: {
           select: { products: true }
         }
@@ -324,7 +332,8 @@ export class DashboardService {
       throw new NotFoundException("Category not found");
     }
 
-    return category;
+    const {iconUsages,...own} = category;
+    return {...own,libraryIconId:iconUsages?.[0]?.iconId,libraryImageUrl:iconUsages?.[0]?.icon.imageUrl};
   }
 
   async updateCategory(restaurantId: string, id: string, dto: UpsertCategoryDto) {
@@ -341,7 +350,7 @@ export class DashboardService {
       throw new BadRequestException("اسم قسم الكل محجوز.");
     }
 
-    return this.prisma.category.update({
+    const save = (db: Prisma.TransactionClient) => db.category.update({
       where: { id },
       data: {
         name: isAllCategory ? "الكل" : dto.name,
@@ -365,6 +374,12 @@ export class DashboardService {
           select: { products: true }
         }
       }
+    });
+    if (dto.libraryIconId === undefined) return save(this.prisma);
+    return this.prisma.$transaction(async tx => {
+      const updated = await save(tx);
+      await assignCategoryIcon(tx,restaurantId,id,dto.libraryIconId);
+      return updated;
     });
   }
 

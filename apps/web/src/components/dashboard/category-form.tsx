@@ -1,4 +1,5 @@
 "use client";
+import { LibraryIconPicker } from "./library-icon-picker";
 
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
@@ -12,6 +13,8 @@ import type * as React from "react";
 type BackgroundType = "COLOR" | "IMAGE" | "TEXTURE" | "PATTERN" | "GRADIENT";
 
 type FormState = {
+  libraryIconId?: string|null;
+  libraryImageUrl?: string;
   name: string;
   slug: string;
   description: string;
@@ -103,6 +106,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
           slug: category.slug ?? "",
           description: category.description ?? "",
           imageUrl: category.imageUrl ?? "",
+          libraryIconId: category.libraryIconId, libraryImageUrl: category.libraryImageUrl,
           imageX: imagePosition.x,
           imageY: imagePosition.y,
           imageWidth: category.imageWidth ?? 34,
@@ -127,7 +131,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
   }, [categoryId, restaurantReady]);
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
-    setForm((current) => ({ ...current, [key]: value }));
+    setForm((current) => ({ ...current, [key]: value, ...(key === "imageUrl" && {libraryIconId:null,libraryImageUrl:undefined}) }));
   }
 
   async function uploadImage(event: ChangeEvent<HTMLInputElement>, target: "imageUrl" | "backgroundValue") {
@@ -187,6 +191,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
         },
         body: JSON.stringify({
           ...form,
+          libraryImageUrl:undefined,
           slug: form.slug || undefined,
           imagePosition: `${form.imageX},${form.imageY}`,
           color: form.backgroundColorA,
@@ -287,7 +292,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
               "--category-preview-icon-height": `${form.imageHeight}px`
             } as CategoryPreviewStyle}
           >
-            {form.imageUrl ? <img src={assetUrl(form.imageUrl)} alt="" /> : <ImagePlus size={42} />}
+            {(form.libraryImageUrl || form.imageUrl) ? <img src={assetUrl(form.libraryImageUrl || form.imageUrl)} alt="" /> : <ImagePlus size={42} />}
           </div>
           <div className="form-grid two">
             <label className="field full">
@@ -295,6 +300,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
               <input accept="image/*" disabled={uploadStatus === "uploading" || !restaurantReady} type="file" onChange={(event) => void uploadImage(event, "imageUrl")} />
               <input value={form.imageUrl} onChange={(event) => update("imageUrl", event.target.value)} placeholder="سيظهر الرابط بعد الرفع" />
             </label>
+            <LibraryIconPicker kind="icons/category" selected={form.libraryIconId} headers={authHeaders} onSelect={icon=>setForm(current=>({...current,libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl}))}/>
             <label className="field">
               <span>نوع الخلفية</span>
               <select value={form.backgroundType} onChange={(event) => update("backgroundType", event.target.value as BackgroundType)}>

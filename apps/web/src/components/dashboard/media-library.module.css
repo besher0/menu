@@ -1,3 +1,13 @@
+.iconVisual { width:min(154px,100%);height:118px;flex:none;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;margin-bottom:12px;--mood-chip-label-font-size:16px;--mood-chip-label-color:white }
+.iconVisual :global(.menu-category-chip) { min-height:56px;height:56px;flex:0 0 56px }
+.iconVisual :global(.menu-category-chip)::after { display:none }
+.iconVisual :global(.mood-chip) { flex:0 0 58px }
+.usageList { overflow-y:auto;max-height:min(42vh,340px);overscroll-behavior:contain }
+.usageList h3 { margin:.6em 0 .2em }
+.usageList ul { padding-inline-start:1.2em;margin:.2em 0 }
+.pickerHead {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.pickerGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;overflow:auto;max-height:55vh;margin-top:12px}
+.pickerGrid button {min-width:0;background:white;display:grid;justify-items:center}
 .library, .dialog { font: 15px/1.55 "Noto Sans Arabic UI", "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
 .library { color: #2e353a; max-width: 1500px; }
 .library header, .toolbar, .group, .grid footer, .dialog footer, .upload { display: flex; align-items: center; flex-wrap: wrap; }

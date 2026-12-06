@@ -5,6 +5,7 @@ import { publicUploadUrl } from "../../common/public-upload-url";
 import { checkoutSigningKey } from "../../common/security/production-config";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { iconUsageSelect, moodSettings } from "../media/library-icon-links";
 import { Prisma } from "@prisma/client";
 import { currencyDisplayReconciliation, currencyDisplayScale, formatCurrencyAmount, formatDecimalForDisplay, indexPublicCatalog, DEFAULT_ENGINE_LIMITS, compareMoney, validateMoneyString, multiplyMoney, sumMoney, validateCurrencyAmount } from "@menu/shared";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
@@ -87,6 +88,7 @@ export class PublicMenuService {
             orderBy: { sortOrder: "asc" },
             include: {
               sections: {
+                include: { moodIconUsages: {select:iconUsageSelect} },
                 orderBy: { sortOrder: "asc" }
               }
             }
@@ -112,7 +114,7 @@ export class PublicMenuService {
         slug: category.slug,
         name: category.name,
         description: category.description,
-        imageUrl: this.publicAssetUrl(category.imageUrl),
+        imageUrl: this.publicAssetUrl(category.iconUsages?.[0]?.icon.imageUrl ?? category.imageUrl),
         imagePosition: category.imagePosition,
         imageWidth: category.imageWidth,
         imageHeight: category.imageHeight,
@@ -603,7 +605,7 @@ export class PublicMenuService {
         },
         categories: {
           where: { isActive: true, deletedAt: null },
-          include: { _count: { select: { products: { where: { restaurant: { slug: restaurantSlug } } } } } },
+          include: { iconUsages:{select:iconUsageSelect}, _count: { select: { products: { where: { restaurant: { slug: restaurantSlug } } } } } },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
         },
         products: {
@@ -859,9 +861,9 @@ export class PublicMenuService {
       ...menu,
       pages: menu.pages?.map((page: any) => ({
         ...page,
-        sections: page.sections?.map((section: any) => ({
+        sections: page.sections?.map(({ moodIconUsages, ...section }: any) => ({
           ...section,
-          settings: this.serializeSectionSettings(section.settings)
+          settings: this.serializeSectionSettings(section.type === "MOOD_STRIP" ? moodSettings(section.settings,moodIconUsages) : section.settings)
         }))
       }))
     }));

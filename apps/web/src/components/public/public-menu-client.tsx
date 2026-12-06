@@ -6,6 +6,7 @@ import { publicAboutInfo } from "./public-feedback-model";
 import Link from "./restaurant-link";
 import { sidebarSocialLinks } from "./sidebar-social-links";
 import { PublicBackButton, PublicHeaderLogo } from "./public-header-controls";
+import { categoryCardStyle, moodCardStyle } from "./menu-card-style";
 import { PublicImage } from "./public-image";
 import { useRestaurantShell } from "./restaurant-shell-context";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -234,37 +235,6 @@ type MoodItem = {
   visualScrollEnabled?: boolean;
 };
 
-function parseIconPosition(value?: string | null) {
-  if (!value || ["start", "end", "top", "bottom"].includes(value)) {
-    return { mode: (value ?? "end") as MoodItem["iconPosition"], x: 78, y: 50 };
-  }
-
-  const [rawX = "78", rawY = "50"] = value.split(",");
-  return {
-    mode: "manual" as const,
-    x: Math.min(100, Math.max(0, Number(rawX) || 78)),
-    y: Math.min(100, Math.max(0, Number(rawY) || 50))
-  };
-}
-
-type CategoryChipStyle = React.CSSProperties & {
-  "--category-image-x": string;
-  "--category-image-y": string;
-  "--category-icon-width": string;
-  "--category-icon-height": string;
-};
-
-function categoryChipStyle(category: PublicCategory): CategoryChipStyle {
-  const position = parseIconPosition(category.imagePosition);
-  return {
-    ...visualBackgroundStyle(category),
-    "--category-image-x": `${position.x}%`,
-    "--category-image-y": `${position.y}%`,
-    "--category-icon-width": `${category.imageWidth ?? 66}px`,
-    "--category-icon-height": `${category.imageHeight ?? 56}px`
-  } as CategoryChipStyle;
-}
-
 function productPrice(product: PublicProduct) {
   return product.price ?? product.basePrice;
 }
@@ -377,24 +347,6 @@ function menuSectionScrollOffset(strip: HTMLElement | null, showNestedCategorySt
   }
 
   return (strip?.getBoundingClientRect().height ?? 79) + MENU_SECTION_SCROLL_GAP;
-}
-
-function visualBackgroundStyle(input: Pick<PublicCategory, "backgroundType" | "backgroundValue" | "backgroundCss" | "color">): React.CSSProperties {
-  const value = input.backgroundValue ?? input.color ?? "#e51f2a";
-
-  if (input.backgroundCss) {
-    return { background: input.backgroundCss };
-  }
-
-  if (input.backgroundType === "IMAGE" || input.backgroundType === "TEXTURE") {
-    return { backgroundImage: `url(${value})`, backgroundSize: "cover", backgroundPosition: "center" };
-  }
-
-  if (input.backgroundType === "GRADIENT" || input.backgroundType === "PATTERN") {
-    return { background: value };
-  }
-
-  return { backgroundColor: value };
 }
 
 function formatOpeningHours(hours?: Array<Record<string, unknown>> | Record<string, unknown> | null, language: PublicLanguage = "ar") {
@@ -1506,13 +1458,7 @@ function HomeView({
                 scroll
                 onClick={() => window.scrollTo(0, 0)}
                 className={`mood-chip ${item.visualScrollEnabled ? "visual-scroll" : ""}`}
-                style={{
-                  ...visualBackgroundStyle(item),
-                  "--icon-x": `${item.iconX ?? 78}%`,
-                  "--icon-y": `${item.iconY ?? 50}%`,
-                  "--icon-width": `${item.iconWidth ?? 34}px`,
-                  "--icon-height": `${item.iconHeight ?? 34}px`
-                } as React.CSSProperties}
+                style={moodCardStyle(item)}
               >
                 {item.iconUrl ? <PublicImage src={item.iconUrl} alt="" decorative sizes="32px" /> : null}
                 <span>{item.label}</span>
@@ -2316,7 +2262,6 @@ function MenuView({
     return (
       <section className="category-banner-list category-landing-list" id="menu-categories">
         {orderedCategories.map((category, index) => {
-          const position = parseIconPosition(category.imagePosition);
           const productsCount = category.slug === "all"
             ? visibleProducts.length
             : productIndex.byCategory.get(category.slug)?.length ?? 0;
@@ -2326,14 +2271,7 @@ function MenuView({
               key={category.slug}
               className={category.visualScrollEnabled ? "visual-scroll" : ""}
               onClick={() => selectCategory(category.slug)}
-              style={{
-                ...visualBackgroundStyle(category),
-                "--category-overlay": category.backgroundOverlay ?? undefined,
-                "--category-image-x": `${position.x}%`,
-                "--category-image-y": `${position.y}%`,
-                "--category-icon-width": `${category.imageWidth ?? 144}px`,
-                "--category-icon-height": `${category.imageHeight ?? 144}px`
-              } as React.CSSProperties}
+              style={categoryCardStyle(category, "banner")}
             >
               {category.imageUrl ? (
                 <span className="category-banner-visual" aria-hidden="true">
@@ -2434,7 +2372,7 @@ function MenuView({
                   data-category-slug={category.slug}
                   onClick={() => selectCategory(category.slug)}
                 >
-                  {categoryNavVariant !== "text-tabs" ? <span className="menu-category-icon" style={categoryChipStyle(category)}>
+                  {categoryNavVariant !== "text-tabs" ? <span className="menu-category-icon" style={categoryCardStyle(category, "strip")}>
                     {category.imageUrl ? <PublicImage src={category.imageUrl} alt="" decorative sizes="64px" /> : <LayoutGrid size={24} />}
                   </span> : null}
                   <span>{category.name}</span>

@@ -1,3 +1,6 @@
+import { LibraryIconKind } from "@prisma/client";
+import { LibraryIconDto } from "./dto/library-icon.dto";
+import { inspectOrDeleteIcon } from "./library-icon-deletion";
 import { ingredientFields, detailFields } from "../products/linked-library-definition";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
@@ -54,7 +57,7 @@ export class ProductLibraryService {
         if (restaurant.marketId === marketId) return restaurant;
         if (marketId && !await tx.market.findUnique({where:{id:marketId}})) throw new NotFoundException("السوق غير موجود.");
         const linked = await tx.$queryRaw<{present:boolean}[]>`SELECT EXISTS (SELECT 1 FROM "Product" WHERE "restaurantId" = ${restaurantId}
-          AND (ingredients @? 'strict $.**.libraryId' OR nutrition @? 'strict $.**.libraryId')) AS present`;
+          AND (ingredients @? 'strict $.**.libraryId' OR nutrition @? 'strict $.**.libraryId')) OR EXISTS (SELECT 1 FROM "LibraryIconUsage" WHERE "restaurantId" = ${restaurantId}) AS present`;
         if (linked[0].present) throw new ConflictException("للمطعم ارتباطات مكتبة قائمة. راجعها قبل تغيير السوق.");
         return tx.restaurant.update({where:{id:restaurantId,marketId:restaurant.marketId},data:{marketId},select:{marketId:true}});
       },{isolationLevel:Prisma.TransactionIsolationLevel.Serializable});
@@ -63,6 +66,53 @@ export class ProductLibraryService {
         throw new ConflictException("تغيّر المطعم أثناء تعيين السوق. حدّث القائمة.");
       throw error;
     }
+  }
+
+  private iconScope(expected: string) {
+    const configured = process.env.ORDERSAWA_LIBRARY_MARKET_ID?.trim();
+    if (!configured) throw new ServiceUnavailableException("المكتبة غير مهيأة.");
+    if (expected !== configured) throw new ConflictException("سوق المكتبة غير مطابق.");
+    return configured;
+  }
+
+  private iconKind(kind: string): LibraryIconKind {
+    if (kind === "category") return "CATEGORY";
+    if (kind === "mood") return "MOOD";
+    throw new BadRequestException("نوع الأيقونة غير صالح.");
+  }
+
+  listIcons(marketId: string | null, kind: string, admin = false) {
+    const scope = admin ? this.iconScope(marketId ?? "") : marketId;
+    if (!scope) return [];
+    return this.prisma.libraryIcon.findMany({where:{marketId:scope,kind:this.iconKind(kind),...(!admin && {isActive:true})},
+      select:{id:true,name:true,imageUrl:true,isActive:true,updatedAt:true},orderBy:[{name:"asc"},{id:"asc"}]});
+  }
+
+  async saveIcon(expectedMarket: string, type: string, dto: LibraryIconDto, id?: string, uploadedUrl?:string) {
+    const marketId = this.iconScope(expectedMarket), kind = this.iconKind(type);
+    const name = dto.name === undefined ? undefined : this.requiredName(dto.name,"اسم الأيقونة مطلوب.");
+    const normalizedName = name && this.normalizeAdminName(name.normalize("NFKC"));
+    const imageUrl = uploadedUrl ?? (dto.imageUrl === undefined ? undefined : this.requiredName(dto.imageUrl,"صورة الأيقونة مطلوبة."));
+    try {
+      if (!id) {
+        if (!name || !normalizedName || !imageUrl) throw new BadRequestException("الاسم والصورة مطلوبان.");
+        if (!uploadedUrl) await this.validateImage(imageUrl,marketId);
+        return await this.prisma.libraryIcon.create({data:{marketId,kind,name,normalizedName,imageUrl}});
+      }
+      const item = await this.prisma.libraryIcon.findFirst({where:{id,marketId,kind}});
+      if (!item) throw new NotFoundException("الأيقونة غير موجودة.");
+      if (imageUrl && !uploadedUrl && imageUrl !== item.imageUrl) await this.validateImage(imageUrl,marketId);
+      return await this.prisma.libraryIcon.update({where:{id,marketId,kind,updatedAt:item.updatedAt},
+        data:{name,normalizedName,imageUrl,isActive:dto.isActive,updatedAt:this.updateVersion(item.updatedAt,dto.expectedUpdatedAt)}});
+    } catch (error) {
+      this.handleUniqueError(error,"اسم الأيقونة مستخدم في هذه المكتبة.");
+      this.handleDatabaseError(error);
+      throw error;
+    }
+  }
+
+  iconDeletion(market: string, kind: string, id: string, confirmation?: {token:unknown}) {
+    return inspectOrDeleteIcon(this.prisma,this.iconScope(market),this.iconKind(kind),id,confirmation);
   }
 
   private scope(marketId: string) {
@@ -342,13 +392,13 @@ export class ProductLibraryService {
     return new Date(Math.max(Date.now(), current.getTime() + 1));
   }
 
-  private async validateImage(raw?: string | null) {
+  private async validateImage(raw?: string | null, marketId?: string) {
     const url = raw?.trim();
     if (!url) return;
     if (/^\/assets\/(?:public|brand)\/(?:[\w-]+\/)*[\w-]+\.(png|jpe?g|webp|gif)$/i.test(url)) return;
     if (!/^\/uploads\/[\w.-]+$/.test(url) && !/^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\/uploads\/[\w.-]+$/i.test(url) && !/^https:\/\//i.test(url))
       throw new BadRequestException("رابط الصورة غير صالح.");
-    const asset = await this.prisma.mediaAsset.findFirst({ where: { url, type: { in: ["IMAGE", "PNG_ICON"] },
+    const asset = await this.prisma.mediaAsset.findFirst({ where: { url, ...(marketId && {restaurant:{marketId}}), type: { in: ["IMAGE", "PNG_ICON"] },
       size: { gt: 0 }, mimeType: { in: ["image/png", "image/jpeg", "image/webp", "image/gif"] } }, select: { id: true } });
     if (!asset) throw new BadRequestException("اختر صورة مرفوعة إلى المكتبة.");
   }
