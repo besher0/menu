@@ -96,3 +96,40 @@ describe("Unified product editor draft and one-save controller", () => {
     expect(editorIsDirty(state)).toBe(false);
   });
 });
+
+
+describe("Branch assignment save verification", () => {
+  it("accepts the same saved branches in a different order", () => {
+    const data = input();
+    data.product.allBranches = false;
+    data.product.branchIds = ["b2", "b1"];
+
+    const saved = structuredClone(result(data));
+    saved.product.branchIds = ["b1", "b2"];
+
+    expect(matchesSavedEditor(saved, data)).toBe(true);
+  });
+
+  it("rejects recovery when the saved branch assignment differs", () => {
+    const data = input();
+    data.product.allBranches = false;
+    data.product.branchIds = ["b1"];
+
+    const saved = structuredClone(result(data));
+    saved.product.branchIds = ["b2"];
+
+    expect(matchesSavedEditor(saved, data)).toBe(false);
+  });
+
+  it("rejects a change from selected branches to all branches", () => {
+    const data = input();
+    data.product.allBranches = false;
+    data.product.branchIds = ["b1"];
+
+    const saved = structuredClone(result(data));
+    saved.product.allBranches = true;
+    saved.product.branchIds = [];
+
+    expect(matchesSavedEditor(saved, data)).toBe(false);
+  });
+});

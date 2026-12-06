@@ -13040,3 +13040,80 @@ body {
 .public-drawer .drawer-about-map svg,.public-drawer .drawer-about-pin svg {box-sizing:content-box;width:20px;height:20px;padding:9px;border:1px solid #e6e8ec;border-radius:50%;background:#f8f9fa;}
 .public-drawer .drawer-about-map:active {opacity:.75;}
 .public-drawer .drawer-about-map:focus-visible {border-radius:50%;}
+
+.os-qr-new-tools { display: flex; align-items: center; justify-content: space-between; gap: 20px; flex-wrap: wrap; background: #fff; border: 1px solid #e5e8e6; border-radius: 18px; padding: 21px; margin: 18px 0 24px; }
+.os-qr-new-tools-copy { flex: 1 1 250px; }
+.os-qr-new-tools-copy h2 { margin: 0 0 7px; font-size: 19px; }
+.os-qr-new-tools-copy p { margin: 0; color: #737b75; font-size: 13px; line-height: 1.7; }
+.os-qr-new-tools-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.os-qr-new-tools-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 14px; border-radius: 10px; cursor: pointer; }
+.os-qr-new-branch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.os-qr-new-branch select { max-width: 220px; min-height: 43px; border-radius: 10px; border: 1px solid #d7ddd8; background: #fff; padding: 8px 12px; color: #263329; }
+@media (max-width: 600px) {
+  .os-qr-new-tools-actions, .os-qr-new-branch {
+    width: 100%;
+  }
+  .os-qr-new-tools-actions > button,
+  .os-qr-new-branch select {
+    flex: 1 1 170px;
+  }
+}
+
+.os-change-branch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  margin: 10px 0;
+  border: 1px solid var(--color-border, #ddd);
+  border-radius: 12px;
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
+}
+
+
+.os-product-branch-fields {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  margin: 16px 0;
+  border: 1px solid var(--color-border, #e1e5e3);
+  border-radius: 14px;
+  min-width: 0;
+}
+
+.os-product-branch-fields legend {
+  padding: 0 8px;
+  font-weight: 700;
+}
+
+.os-product-branch-fields label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+}
+
+.os-product-branch-fields input {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.os-product-branch-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.os-product-branch-options label {
+  padding: 10px;
+  border: 1px solid var(--color-border, #e1e5e3);
+  border-radius: 10px;
+}
+
+.os-product-branch-fields p {
+  margin: 0;
+  font-size: 13px;
+}

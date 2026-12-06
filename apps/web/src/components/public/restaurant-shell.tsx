@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
+import { restaurantPath } from "@/lib/public-routes";
 import Link from "next/link";
 import { getPublicMenu, getPublicProductConfiguration, isPublicMenuNotFoundError, type PublicMenuData } from "@/lib/api";
 import { publicMenuMetadata } from "@/lib/public-menu-metadata";
@@ -12,9 +13,112 @@ import { rememberPublicNavigation } from "./public-history";
 
 const freshnessMs = 60_000;
 
-export function RestaurantShell({ initialData, shortRoutes, testEnabled, children }: {
-  initialData: PublicMenuData; shortRoutes: boolean; testEnabled: boolean; children: ReactNode;
-}) {
+type ShellProps = {
+  initialData: PublicMenuData;
+  shortRoutes: boolean;
+  testEnabled: boolean;
+  children: ReactNode;
+};
+
+export function RestaurantShell(props: ShellProps) {
+  const { initialData, shortRoutes, children } = props;
+  const pathname = usePathname();
+  const search = useSearchParams();
+  const tenant = initialData.restaurant.slug;
+  const route = restaurantRoute(pathname, tenant, shortRoutes);
+  const isMenuRoute = Boolean(route);
+  const branches = initialData.restaurant.branches ?? [];
+  const selected = search.get("selectedBranch");
+  const legacy = search.get("branch");
+
+  const resolved = selected !== null
+    ? branches.find(branch => branch.id === selected)
+    : legacy !== null
+      ? branches.find(branch => branch.slug === legacy)
+      : branches.length === 1 ? branches[0] : undefined;
+
+  const branchId = resolved?.id;
+  const selectorHref = restaurantPath(tenant, "/branches", shortRoutes);
+  let redirectHref: string | null = null;
+
+  if (isMenuRoute) {
+    if (resolved && (selected !== resolved.id || legacy !== null)) {
+      const query = new URLSearchParams(search.toString());
+      query.delete("branch");
+      query.set("selectedBranch", resolved.id);
+      redirectHref = pathname + "?" + query.toString();
+    } else if (!resolved && (branches.length > 0 ||
+        selected !== null || legacy !== null)) {
+      redirectHref = selectorHref;
+    }
+  }
+
+  const [loaded, setLoaded] = useState<{
+    branchId: string; data: PublicMenuData
+  } | null>(null);
+
+  const [failed, setFailed] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (redirectHref) window.location.replace(redirectHref);
+  }, [redirectHref]);
+
+  useEffect(() => {
+    if (!isMenuRoute || !branchId || redirectHref) return;
+
+    const controller = new AbortController();
+    setFailed(null);
+
+    getPublicMenu(tenant, controller.signal, branchId)
+      .then(data => {
+        if (controller.signal.aborted) return;
+        if (!validSnapshot(data, tenant) ||
+            data.selectedBranchId !== branchId ||
+            !data.restaurant.branches?.some(
+              branch => branch.id === branchId && branch.slug
+            )) {
+          throw new Error("Branch snapshot mismatch");
+        }
+        setLoaded({ branchId, data });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailed(branchId);
+      });
+
+    return () => controller.abort();
+  }, [tenant, branchId, isMenuRoute, redirectHref]);
+
+  if (!route) return children;
+
+  if (redirectHref) {
+    return <main role="status">جاري فتح الفرع...</main>;
+  }
+
+  if (branchId && failed === branchId) {
+    return <main role="alert">
+      <p>تعذر تحميل قائمة الفرع.</p>
+      <a href={selectorHref}>اختيار الفرع</a>
+      <button onClick={() => window.location.reload()}>
+        إعادة المحاولة
+      </button>
+    </main>;
+  }
+
+  if (branchId && loaded?.branchId !== branchId) {
+    return <main role="status">جاري تحميل المنيو...</main>;
+  }
+
+  return <ScopedRestaurantShell
+    key={tenant + ":" + (branchId ?? "shared")}
+    {...props}
+    initialData={branchId && loaded ? loaded.data : initialData}
+    branchId={branchId}
+  />;
+}
+
+function ScopedRestaurantShell({
+  initialData, shortRoutes, testEnabled, children, branchId
+}: ShellProps & { branchId?: string }) {
   const pathname = usePathname();
   const tenant = initialData.restaurant.slug;
   const route = restaurantRoute(pathname, tenant, shortRoutes);
@@ -24,7 +128,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
   const [configurations] = useState(() => new RestaurantConfigurationCache(tenant, async (slug, id) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
-    try { return await getPublicProductConfiguration(slug, id, controller.signal); }
+    try { return await getPublicProductConfiguration(slug, id, controller.signal, branchId); }
     finally { clearTimeout(timer); }
   }));
   const held = useRef(0);
@@ -66,9 +170,12 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
       const controller = new AbortController(); activeRequest = controller;
       const timeout = window.setTimeout(() => controller.abort(), 10_000);
       try {
-        const value = await getPublicMenu(tenant, controller.signal);
+        const value = await getPublicMenu(tenant, controller.signal, branchId);
         if (cancelled) return;
-        if (!validSnapshot(value, tenant)) throw new Error("Public snapshot scope mismatch");
+        if (!validSnapshot(value, tenant) ||
+            (value.selectedBranchId ?? undefined) !== branchId) {
+          throw new Error("Public snapshot scope mismatch");
+        }
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
         // configuration caches are invalidated even when summaries are identical.
@@ -95,7 +202,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
       window.removeEventListener("focus", refresh); window.removeEventListener("online", refresh);
       window.removeEventListener("offline", offline); document.removeEventListener("visibilitychange", refresh);
     };
-  }, [tenant, configurations, applySnapshot]);
+  }, [tenant, configurations, applySnapshot, branchId]);
 
   const navigate = useCallback((href: string, replace = false) => {
     if (!href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f]/.test(href)) return false;
@@ -106,9 +213,18 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
     // Unknown products keep the server route's not-available behavior and read.
     if (target.view === "product" && !findSnapshotProduct(snapshotRef.current, target.productSlug)) return false;
     if (current.view === "menu") lastMenu.current = { href: location.pathname + location.search, scroll: scrollY };
+    const explicitBranch = url.searchParams.get("selectedBranch");
+
+    if (explicitBranch !== null && explicitBranch !== branchId) return false;
+    if (url.searchParams.has("branch")) return false;
+
+    const originallyHadQuery = Boolean(url.search);
+
+    if (branchId) url.searchParams.set("selectedBranch", branchId);
+
     let targetHref = url.pathname + url.search;
     let restoreScroll: number | undefined;
-    if (target.view === "menu" && !url.search && current.view !== "menu" && lastMenu.current) {
+    if (target.view === "menu" && !originallyHadQuery && current.view !== "menu" && lastMenu.current) {
       targetHref = lastMenu.current.href; restoreScroll = lastMenu.current.scroll;
     }
     if (targetHref === location.pathname + location.search) return true;
@@ -118,8 +234,11 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
     if (replace) window.history.replaceState(null, "", targetHref);
     else window.history.pushState(null, "", targetHref);
     return true;
-  }, [tenant, shortRoutes]);
-  const context = useMemo(() => ({ navigate, configurations, holdSnapshot }), [navigate, configurations, holdSnapshot]);
+  }, [tenant, shortRoutes, branchId]);
+  const context = useMemo(
+    () => ({ navigate, configurations, holdSnapshot, branchId }),
+    [navigate, configurations, holdSnapshot, branchId]
+  );
 
   useLayoutEffect(() => {
     if (previousPath.current === pathname) return;

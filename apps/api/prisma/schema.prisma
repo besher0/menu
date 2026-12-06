@@ -80,6 +80,9 @@ model Branch {
   menus         Menu[]
   orders        Order[]
   qrCodes       QrCode[]
+  imageUrl String?
+  branchProducts BranchProduct[]
+  collectionMembers CollectionMember[]
 
   @@unique([restaurantId, slug])
   @@index([restaurantId])
@@ -236,6 +239,8 @@ model Product {
   vrMedia                   ProductVrMedia?
   configurationDependencies ProductConfigurationDependency[] @relation("ConfigurationOwner")
   configurationDependents   ProductConfigurationDependency[] @relation("ConfigurationSource")
+  allBranches Boolean @default(true)
+  branchProducts BranchProduct[]
 
   @@unique([restaurantId, id], map: "Product_restaurantId_id_key")
   @@unique([restaurantId, id, configurationVersion], map: "Product_restaurantId_id_configurationVersion_key")
@@ -550,9 +555,12 @@ model AnalyticsEvent {
   country      String?
   createdAt    DateTime   @default(now())
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  dedupeKey String?
+  dedupeBucket DateTime?
 
   @@index([restaurantId, type])
   @@index([createdAt])
+  @@unique([restaurantId, type, dedupeKey, dedupeBucket])
 }
 
 model CustomDomain {
@@ -762,4 +770,35 @@ model FeedbackQuotaEvent {
   expiresAt DateTime
   @@index([key, expiresAt])
   @@index([expiresAt])
+}
+
+model BranchProduct {
+  branchId String
+  productId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@id([branchId, productId])
+  @@index([productId])
+}
+
+model RestaurantCollection {
+  id String @id @default(cuid())
+  slug String @unique
+  name String
+  logoUrl String?
+  heroImageUrl String?
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members CollectionMember[]
+}
+
+model CollectionMember {
+  collectionId String
+  branchId String
+  sortOrder Int @default(0)
+  collection RestaurantCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  @@id([collectionId, branchId])
+  @@index([branchId])
 }

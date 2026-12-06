@@ -1,3 +1,4 @@
+import { resolveBranchAssignment } from "./product-branch-assignment";
 import { productReviewWhere } from "./product-review-filter";
 import { publicUploadUrl } from "../../common/public-upload-url";
 import { nextProductSortOrder, productOrderTransaction } from "./product-sort-order";
@@ -53,6 +54,7 @@ export class ProductsService {
         where,
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
         media3d: true,
         vrMedia: true,
@@ -145,8 +147,17 @@ export class ProductsService {
     const setupProductId = networkSetup ? randomUUID() : undefined;
     const setupConfiguration = setupProductId ? initialNetworkSetupConfiguration(setupProductId) : undefined;
 
-    const product = await productOrderTransaction(this.prisma,async tx=>tx.product.create({
+    const product = await productOrderTransaction(this.prisma, async tx => {
+      const assignment = await resolveBranchAssignment(tx, restaurantId, dto);
+
+      return tx.product.create({
       data: {
+        ...(assignment ? {
+          allBranches: assignment.allBranches,
+          branchProducts: {
+            create: assignment.branchIds.map(branchId => ({ branchId }))
+          }
+        } : {}),
         ...(setupProductId ? { id: setupProductId } : {}),
         restaurantId,
         sortOrder:await nextProductSortOrder(tx,restaurantId,dto.categoryId??null),
@@ -197,12 +208,14 @@ export class ProductsService {
       },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
         options: { include: { options: true } }
       }
-    }));
+    });
+    });
 
     return this.serializeProduct(product);
   }
@@ -212,6 +225,7 @@ export class ProductsService {
       where: { id, restaurantId, deletedAt: null },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
         media3d: true,
         vrMedia: true,
@@ -409,6 +423,8 @@ export class ProductsService {
       expectedConfigurationVersion: current.configurationVersion,
       product: {
         ...current.product, name: dto.name,
+        allBranches: dto.allBranches,
+        branchIds: dto.branchIds,
         ...(dto.categoryId !== undefined ? { categoryId: dto.categoryId || null } : {}),
         ...(dto.description !== undefined ? { description: dto.description } : {}),
         ...(dto.basePrice !== undefined ? { basePrice: String(dto.basePrice) } : {}),
@@ -467,6 +483,7 @@ export class ProductsService {
       data: { sortOrder },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
@@ -624,6 +641,10 @@ export class ProductsService {
         product.configurationTree !== null && product.configurationVersion > 0 ? "NETWORK" : "LEGACY",
       configurationVersion: product.configurationVersion ?? 0,
       editVersion: product.editVersion,
+      allBranches: product.allBranches,
+      branchIds: (product.branchProducts ?? []).map(
+        (item: { branchId: string }) => item.branchId
+      ),
       currency: product.currency,
       isActive: product.isActive,
       isAvailable: product.isAvailable,

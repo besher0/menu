@@ -36,6 +36,8 @@ import { appendImage, validatedModelUpload, MAX_PRODUCT_IMAGES } from "./product
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
 export type FormState = {
+  allBranches?: boolean;
+  branchIds?: string[];
   configuration: ProductConfigurationV2 | null;
   configurationMode: "LEGACY" | "NETWORK";
   name: string;
@@ -122,6 +124,8 @@ const DETAIL_ICON_OPTIONS: Array<{ key: string; label: string; icon: LucideIcon 
 
 function emptyProductForm(): FormState {
   return {
+    allBranches: true,
+    branchIds: [],
     configuration: null,
     configurationMode: "LEGACY",
     name: "",
@@ -171,6 +175,15 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [selectedRestaurantId, setSelectedRestaurantId] = useState("");
   const [selectedRestaurantName, setSelectedRestaurantName] = useState("");
   const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [branches, setBranches] = useState<Array<{
+    id: string;
+    name: string;
+    isActive: boolean;
+  }>>([]);
+  const [branchStatus, setBranchStatus] = useState<
+    "loading" | "ready" | "error"
+  >("loading");
+  const [branchRestaurantId, setBranchRestaurantId] = useState("");
   const [previewStyle,setPreviewStyle]=useState<React.CSSProperties>();
   const [moodOptions, setMoodOptions] = useState<MoodOption[]>([]);
   const [ingredientSuggestions, setIngredientSuggestions] = useState<IngredientSuggestion[]>([]);
@@ -324,6 +337,56 @@ export function ProductForm({ productId }: { productId?: string }) {
 
     void loadRestaurants();
   }, []);
+
+  useEffect(() => {
+    setBranches([]);
+    setBranchStatus("loading");
+    setBranchRestaurantId("");
+
+    if (!selectedRestaurantId) return;
+
+    const controller = new AbortController();
+    const restaurantId = selectedRestaurantId;
+
+    async function loadBranches() {
+      try {
+        const response = await fetch(
+          API_URL + "/dashboard/branches",
+          {
+            headers: selectedRestaurantHeaders(),
+            cache: "no-store",
+            signal: controller.signal
+          }
+        );
+
+        if (!response.ok) throw new Error("Branch loading failed");
+
+        const payload = await response.json();
+        const items = payload.data ?? payload;
+
+        if (!Array.isArray(items)) {
+          throw new Error("Invalid branch response");
+        }
+
+        if (controller.signal.aborted) return;
+
+        setBranches(items.filter(item =>
+          typeof item.id === "string" &&
+          typeof item.name === "string"
+        ));
+        setBranchRestaurantId(restaurantId);
+        setBranchStatus("ready");
+      } catch {
+        if (!controller.signal.aborted) {
+          setBranchStatus("error");
+        }
+      }
+    }
+
+    void loadBranches();
+
+    return () => controller.abort();
+  }, [selectedRestaurantId]);
 
   useEffect(() => {
     if (!selectedRestaurantId) {
@@ -556,6 +619,21 @@ export function ProductForm({ productId }: { productId?: string }) {
     if (!form.name.trim() || !form.categoryId || !categories.some(x => x.id === form.categoryId)) {
       setStatus("error"); setMessage("أدخل اسمًا صالحًا واختر قسمًا متاحًا قبل الحفظ."); return;
     }
+    if (branchStatus !== "ready" ||
+        branchRestaurantId !== selectedRestaurantId) {
+      setStatus("error");
+      setMessage("تعذر التحقق من فروع المطعم. أعد تحميل الصفحة.");
+      return;
+    }
+
+    if (form.allBranches === false &&
+        (!(form.branchIds?.length) ||
+         form.branchIds.some(id => !branches.some(b => b.id === id)))) {
+      setStatus("error");
+      setMessage("اختر فرعاً صالحاً واحداً على الأقل.");
+      return;
+    }
+
     if (form.configuration && canManageConfiguration) {
       setValidationAttempt(n => n + 1);
       const issues = [...validateConfigurationV2(form.configuration), ...validateConfigurationCurrencyV2(form.configuration, form.currency),
@@ -576,6 +654,10 @@ export function ProductForm({ productId }: { productId?: string }) {
         create: versions.current.create, expectedProductVersion: versions.current.product,
         expectedConfigurationVersion: versions.current.configuration,
         product: {
+          allBranches: submitted.allBranches !== false,
+          branchIds: submitted.allBranches === false
+            ? [...new Set(submitted.branchIds ?? [])].sort()
+            : [],
           name: submitted.name, description: submitted.description, categoryId: submitted.categoryId || null,
           basePrice: submitted.basePrice.trim() || null,
           isNew: submitted.isNew, isFeatured: submitted.isFeatured, isPopular: submitted.isPopular, moodKeys: submitted.moodKeys,
@@ -707,6 +789,73 @@ export function ProductForm({ productId }: { productId?: string }) {
         disabled={!hydrated || status === "saving"} sizesControlBase={sizesControlBase} baseReadOnly={!!form.configuration && !canManageConfiguration}
         uploading={uploadStatus === "uploading"} uploadError={uploadStatus === "error"}
         onUpload={handleGalleryImagesUpload} onDismissUploadError={() => { setUploadStatus("idle"); setMessage(""); }} />
+      <fieldset className="os-product-branch-fields"
+        disabled={!hydrated || status === "saving" ||
+          branchStatus !== "ready" ||
+          branchRestaurantId !== selectedRestaurantId}>
+        <legend>توفر المنتج حسب الفروع</legend>
+
+        {branchStatus === "loading" &&
+          <p role="status">جاري تحميل الفروع...</p>}
+
+        {branchStatus === "error" &&
+          <p role="alert">تعذر تحميل الفروع. أعد تحميل الصفحة.</p>}
+
+        <label>
+          <input type="radio" name="branch-assignment"
+            checked={form.allBranches !== false}
+            onChange={() => patchFields({
+              allBranches: true,
+              branchIds: []
+            })} />
+          جميع الفروع
+        </label>
+
+        <label>
+          <input type="radio" name="branch-assignment"
+            checked={form.allBranches === false}
+            disabled={!branches.length}
+            onChange={() => patchFields({
+              allBranches: false,
+              branchIds: form.branchIds ?? []
+            })} />
+          فروع محددة
+        </label>
+
+        {form.allBranches === false && (
+          <div className="os-product-branch-options">
+            {branches.map(branch => (
+              <label key={branch.id}>
+                <input type="checkbox"
+                  checked={(form.branchIds ?? []).includes(branch.id)}
+                  onChange={event => {
+                    const ids = form.branchIds ?? [];
+                    patchFields({
+                      branchIds: event.target.checked
+                        ? [...new Set([...ids, branch.id])]
+                        : ids.filter(id => id !== branch.id)
+                    });
+                  }} />
+                {branch.name}
+                {!branch.isActive ? " — غير مفعل" : ""}
+              </label>
+            ))}
+            {!form.branchIds?.length &&
+              <p>اختر فرعاً واحداً على الأقل.</p>}
+            {form.branchIds?.some(id =>
+              !branches.some(branch => branch.id === id)
+            ) && <p role="alert">
+              توجد فروع محفوظة لم تعد متاحة. راجع التخصيص قبل الحفظ.
+              <button type="button" onClick={() => patchFields({
+                branchIds: (form.branchIds ?? []).filter(id =>
+                  branches.some(branch => branch.id === id)
+                )
+              })}>إزالة الفروع غير المتاحة</button>
+            </p>}
+          </div>
+        )}
+      </fieldset>
+
       {isSuperAdmin && <section className={popup.modelSection} aria-label="إدارة 3D الحالية">
         <div className={popup.modelHead}><h3>صورة 3D</h3></div>
         <div className={popup.modelActions}>

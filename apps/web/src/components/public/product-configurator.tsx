@@ -532,7 +532,7 @@ export function ProductConfigurator({ restaurantSlug, productId, currency, cartH
     setContinueMessage(null);
     setQuoteAdded(false);
     try {
-      const quote = await getPublicProductQuote(restaurantSlug, productId, selection);
+      const quote = await getPublicProductQuote(restaurantSlug, productId, selection, undefined, shell?.branchId);
       if (!quoteGate.current.isCurrent(requestId)) return;
       if (!onNetworkQuote(quote, editingLineId, draftQuantity)) {
         setContinueMessage(say(locale, "استجابة السعر غير متوافقة أو تجاوزت السلة الحد؛ لم تُعدَّل السلة.", "The quote is incompatible or the cart limit was exceeded. The cart was not changed."));

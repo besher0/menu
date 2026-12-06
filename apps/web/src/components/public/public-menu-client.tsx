@@ -4,6 +4,7 @@ import { PublicInfoContent } from "./public-info-dialog";
 import { publicAboutInfo } from "./public-feedback-model";
 
 import Link from "./restaurant-link";
+import { withSelectedBranch } from "./branch-aware-link";
 import { sidebarSocialLinks } from "./sidebar-social-links";
 import { PublicBackButton, PublicHeaderLogo } from "./public-header-controls";
 import { PublicImage } from "./public-image";
@@ -655,7 +656,8 @@ export function PublicMenuClient({
   useEffect(() => { if (view === "home") setHomeVisited(true); }, [view]);
   const [menuVisited, setMenuVisited] = useState(view === "menu");
   const [useSubdomainRoutes, setUseSubdomainRoutes] = useState(initialUseSubdomainRoutes);
-  const storageKey = `cart:${data.restaurant.slug}:main`;
+  const branchId = data.selectedBranchId ?? undefined;
+  const storageKey = `cart:${data.restaurant.slug}:${branchId ?? "main"}`;
   const languageStorageKey = `language:${data.restaurant.slug}`;
   const products = data.products;
   const activeProduct = productSlug
@@ -665,15 +667,21 @@ export function PublicMenuClient({
   const showPrices = data.restaurant.showPrices ?? true;
   const publicUi = data.theme?.publicUi as PublicThemeUiSettings | undefined;
   const whatsappOrderingEnabled = publicUi?.whatsappOrderingEnabled !== false;
-  const firstBranch = data.restaurant.branches?.[0];
-  const publicPath = (pathname = "") => restaurantPath(data.restaurant.slug, pathname, useSubdomainRoutes);
+  const firstBranch = branchId
+    ? data.restaurant.branches?.find(branch => branch.id === branchId)
+    : data.restaurant.branches?.[0];
+  const publicPath = (pathname = "") => withSelectedBranch(
+    restaurantPath(data.restaurant.slug, pathname, useSubdomainRoutes),
+    branchId
+  );
 
   const navigateTo = useCallback((href: string) => {
+    href = withSelectedBranch(href, branchId);
     if (shell?.navigate(href)) return;
     rememberPublicNavigation(href, data.restaurant.slug);
     window.dispatchEvent(new Event("app:navigation-start"));
     router.push(href);
-  }, [shell, data.restaurant.slug, router]);
+  }, [shell, data.restaurant.slug, router, branchId]);
   useLayoutEffect(() => {
     const scroll = commitPublicNavigation(data.restaurant.slug);
     if (view === "menu") {
@@ -814,7 +822,7 @@ export function PublicMenuClient({
     setCart((current) => current.map((item) => item.mode === "NETWORK" ? { ...item, status: "CHECKING" } : item));
     for (const line of lines) {
       const requestId = nextLineQuoteRequest(line.lineId);
-      void getPublicProductQuote(line.restaurantSlug, line.productId, line.selection)
+      void getPublicProductQuote(line.restaurantSlug, line.productId, line.selection, undefined, branchId)
         .then((quote) => {
           if (cartRecheckGeneration.current !== generation || lineQuoteRequests.current.get(line.lineId) !== requestId) return;
           setCart((current) => current.map((item) => item.mode === "NETWORK" && item.lineId === line.lineId && item.identity === line.identity
@@ -983,7 +991,7 @@ export function PublicMenuClient({
     if (!item || item.status !== "CHANGED") return null;
     const requestId = nextLineQuoteRequest(lineId);
     try {
-      const quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.proposedSelection ?? item.selection);
+      const quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.proposedSelection ?? item.selection, undefined, branchId);
       if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
       const accepted = acceptNetworkRecheck(item, quote);
       setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId && candidate.identity === item.identity
@@ -1011,16 +1019,16 @@ export function PublicMenuClient({
       let quote: PublicProductQuoteResponse;
       let rebased = null;
       try {
-        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.selection);
+        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.selection, undefined, branchId);
       } catch (error) {
         if (!(error instanceof PublicProductQuoteError)
           || !["CONFIGURATION_REVISION_CHANGED", "LINKED_CONFIGURATION_REVISION_CHANGED"].includes(error.code)) throw error;
-        const current = await getPublicProductConfiguration(item.restaurantSlug, item.productId);
+        const current = await getPublicProductConfiguration(item.restaurantSlug, item.productId, undefined, branchId);
         if (!current.orderable) throw error;
         rebased = rebaseSelectionRevisions(item.selection, current.configuration,
           new Map(current.linkedProducts.map((source) => [source.productId, source])));
         if (!rebased) throw error;
-        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, rebased);
+        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, rebased, undefined, branchId);
       }
       if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
       const refreshed = rebased ? applyRebasedNetworkRecheck(item, quote, rebased) : applyNetworkRecheck(item, quote);
@@ -1101,6 +1109,8 @@ export function PublicMenuClient({
     setOrderMessage(null);
     const checkoutDetails = normalizeCheckoutDetails(details);
     const request = {
+      ...(branchId && firstBranch?.slug
+        ? { branchSlug: firstBranch.slug } : {}),
       fulfillmentType: checkoutDetails?.fulfillmentType,
       deliveryArea: checkoutDetails?.deliveryArea,
       deliveryNear: checkoutDetails?.deliveryNear,
@@ -1316,6 +1326,13 @@ export function PublicMenuClient({
             <span className="public-drawer-logo" />
           )}
           <DrawerSocialLinks links={socialLinks} onNavigate={closeDrawer} />
+          {(data.restaurant.branches?.length ?? 0) > 1 ? (
+            <a className="os-change-branch"
+              href={restaurantPath(data.restaurant.slug, "/branches", useSubdomainRoutes)}>
+              {language === "ar" ? "تغيير الفرع" : "Change branch"}
+            </a>
+          ) : null}
+
           <div className="drawer-language"><span>{t.language}</span><div role="group" aria-label={t.language} className="drawer-language-control" dir="ltr">
             {(["ar","en"] as const).map(value=><button type="button" key={value} aria-pressed={language===value} onClick={()=>setLanguage(value)}>{value.toUpperCase()}</button>)}
           </div></div>
@@ -2885,7 +2902,7 @@ function CartView({
     setOrderNote("");
     setPickupTime("");
     try {
-      const saved = window.sessionStorage.getItem(`ordersawa:checkout-draft:${data.restaurant.slug}`);
+      const saved = window.sessionStorage.getItem(`ordersawa:checkout-draft:${data.restaurant.slug}:${data.selectedBranchId ?? "main"}`);
       const draft = saved ? JSON.parse(saved) as Record<string, unknown> : null;
       if (draft?.version === 1) {
         if (draft.fulfillment === "pickup" || draft.fulfillment === "delivery") setFulfillment(draft.fulfillment);
@@ -2904,7 +2921,7 @@ function CartView({
   useEffect(() => {
     if (checkoutDraftSlug !== data.restaurant.slug) return;
     try {
-      window.sessionStorage.setItem(`ordersawa:checkout-draft:${data.restaurant.slug}`, JSON.stringify({
+      window.sessionStorage.setItem(`ordersawa:checkout-draft:${data.restaurant.slug}:${data.selectedBranchId ?? "main"}`, JSON.stringify({
         version: 1, fulfillment, customerName, customerPhone, deliveryArea, deliveryNear, orderNote, pickupTime
       }));
     } catch { /* Storage may be disabled; in-memory draft still works. */ }
@@ -3113,7 +3130,13 @@ function CartView({
       : networkItems.some((item) => item.status === "CHECKING" || item.status === "INVALID" || item.status === "OFFLINE")
         ? language === "ar" ? "راجع خيارات الأصناف المتغيرة قبل إتمام الطلب." : "Review changed configurations before checkout."
         : undefined;
-  const trusted = useTrustedWhatsappCheckout({ cart, restaurantSlug: data.restaurant.slug, locale: language,
+  const trusted = useTrustedWhatsappCheckout({
+    cart,
+    restaurantSlug: data.restaurant.slug,
+    branchSlug: data.restaurant.branches?.find(
+      branch => branch.id === data.selectedBranchId
+    )?.slug,
+    locale: language,
     details: { customerName, customerPhone, fulfillmentType: fulfillment, deliveryArea, deliveryNear,
       pickupTime, orderNote }, disabledReason: trustedDisabledReason, displayedFee: deliveryFee });
   useEffect(() => {

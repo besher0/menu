@@ -1,3 +1,4 @@
+import { publicBranchProductFilter } from "./public-branch-scope";
 import { checkoutSigningKey } from "../../common/security/production-config";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
@@ -250,7 +251,14 @@ export class PublicWhatsappCheckoutService {
       // The Network resolver needs the full same-restaurant catalog. Lock all rows to
       // prevent linked source updates between revalidation and draft construction.
       await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Product" WHERE "restaurantId" = ${restaurant.id} ORDER BY "id" FOR SHARE`;
-      const catalog = await tx.product.findMany({ where: { restaurantId: restaurant.id }, select: {
+      const catalog = await tx.product.findMany({
+        where: {
+          restaurantId: restaurant.id,
+          ...publicBranchProductFilter(
+            request.branchSlug ? branch?.id : undefined
+          )
+        },
+        select: {
         id: true, restaurantId: true, slug: true, name: true, currency: true, basePrice: true, configurationTree: true,
         configurationVersion: true, isActive: true, isAvailable: true, deletedAt: true
       } });

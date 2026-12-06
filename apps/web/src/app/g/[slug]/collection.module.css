@@ -1,0 +1,7 @@
+.page{min-height:100vh;background:#f7f7f5;color:#181818;font-family:inherit;padding-bottom:24px}
+.hero{position:relative;overflow:hidden;background:#222;color:white;min-height:180px;display:grid;place-items:center;text-align:center;padding:24px}
+.cover{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.38}
+.heading{position:relative;z-index:1}.heading h1{font-size:clamp(24px,5vw,36px);margin:8px 0}.heading p{margin:0}.logo{width:72px;height:72px;border-radius:16px;object-fit:cover;background:white}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:14px;max-width:900px;margin:0 auto;padding:20px 14px}
+.card{display:block;text-decoration:none;color:inherit;background:white;border-radius:16px;overflow:hidden;border:1px solid #e8e8e8;box-shadow:0 4px 12px #0000000a}.image,.placeholder{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}.placeholder{display:grid;place-items:center;background:#eee;font-size:30px}
+.details{padding:12px}.details h2{font-size:17px;margin:0 0 5px}.details p{font-size:13px;color:#666;margin:0 0 4px}.details span{display:block;font-size:13px;font-weight:bold;margin-top:8px}.footer{text-align:center;font-size:12px;color:#777}

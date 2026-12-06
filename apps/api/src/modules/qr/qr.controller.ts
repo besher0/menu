@@ -18,6 +18,28 @@ export class QrController {
     return this.qrService.list(request.restaurant!.id, request.restaurant!.slug);
   }
 
+  @Post("branch-selector")
+  createBranchSelector(@Req() request: AppRequest) {
+    requireRestaurantPermission(request, "menu.publish");
+    return this.qrService.createBranchSelector(
+      request.restaurant!.id,
+      request.restaurant!.slug
+    );
+  }
+
+  @Post("branch-entry/:branchId")
+  createBranchEntry(
+    @Req() request: AppRequest,
+    @Param("branchId") branchId: string
+  ) {
+    requireRestaurantPermission(request, "menu.publish");
+    return this.qrService.createBranchEntry(
+      request.restaurant!.id,
+      request.restaurant!.slug,
+      branchId
+    );
+  }
+
   @Post()
   create(@Req() request: AppRequest, @Body() dto: CreateQrCodeDto) {
     requireRestaurantPermission(request, "menu.publish");

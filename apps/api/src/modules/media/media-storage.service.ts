@@ -142,6 +142,16 @@ export class MediaStorageService {
     };
   }
 
+  async storeCollectionImage(buffer: Buffer, originalFilename: string) {
+    const detected = await this.detectFileType(buffer);
+    if (!detected || !["image/jpeg", "image/png", "image/webp", "image/avif"].includes(detected.mime)) {
+      throw new BadRequestException("اختر صورة JPG أو PNG أو WEBP أو AVIF");
+    }
+    const result = await this.uploadToCloudinaryIfConfigured(buffer, originalFilename, detected.mime, "IMAGE");
+    if (!result) throw new BadRequestException("Cloudinary is required for collection images");
+    return { url: result.secureUrl, provider: "CLOUDINARY" as const };
+  }
+
   async storeBuffer(input: {
     buffer: Buffer;
     originalFilename: string;

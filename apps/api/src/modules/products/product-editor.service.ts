@@ -1,3 +1,4 @@
+import { resolveBranchAssignment } from "./product-branch-assignment";
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { Prisma } from "@prisma/client";
 import { productEditorFingerprint, validateCurrencyAmount, currencyDisplayScale, validateConfigurationV2,
@@ -10,6 +11,10 @@ import { persistProductConfigurationInTransaction, ProductConfigurationValidatio
   ProductConfigurationConflictError, ProductConfigurationCapabilityError } from "./product-configuration.persistence";
 
 const include = {
+  branchProducts: {
+    select: { branchId: true },
+    orderBy: { branchId: "asc" as const }
+  },
   images: { where: { isActive: true }, orderBy: { sortOrder: "asc" as const } },
   media3d: true, vrMedia: true,
   configurationDependencies: { orderBy: { path: "asc" as const } }
@@ -59,7 +64,10 @@ export class ProductEditorService {
       ["breadType", "نوع الخبز", "wheat"], ["spice", "مستوى الحدة", "flame"]
     ].filter(([key]) => typeof nutrition[key] === "string" && nutrition[key])
       .map(([key, label, icon]) => ({ label, value: nutrition[key], icon }));
-    return { name: row.name, description: row.description ?? "", categoryId: row.categoryId,
+    return {
+      allBranches: row.allBranches,
+      branchIds: row.branchProducts.map(item => item.branchId),
+      name: row.name, description: row.description ?? "", categoryId: row.categoryId,
       basePrice: row.basePrice?.toString() ?? null, isNew: row.isNew, isFeatured: row.isFeatured, isPopular: row.isPopular,
       moodKeys, images: row.images.map(x => ({ id: x.id, url: x.url, altText: x.altText ?? "" })),
       ingredients: ingredients as ProductEditorFields["ingredients"],
@@ -83,6 +91,9 @@ export class ProductEditorService {
           if (existing && (existing.editVersion !== input.expectedProductVersion ||
             existing.configurationVersion !== input.expectedConfigurationVersion)) this.conflict();
           const p = input.product;
+          const branchAssignment = await resolveBranchAssignment(
+            tx, restaurantId, p
+          );
           // New galleries are limited to five. Existing larger galleries may be retained,
           // reordered or reduced, but cannot receive new references above that limit.
           if (p.images.length > 5 && (!existing || p.images.some(image => !existing.images.some(old => old.url === image.url))))
@@ -115,6 +126,9 @@ export class ProductEditorService {
           const details = await this.resolveLibrary(tx, restaurantId, p.mealDetails, true);
           const nutrition = { ...object(existing?.nutrition), details };
           const data = {
+            ...(branchAssignment ? {
+              allBranches: branchAssignment.allBranches
+            } : {}),
             name: p.name, description: p.description, categoryId: p.categoryId,
             ...(input.create||existing?.categoryId!==p.categoryId?{sortOrder:await nextProductSortOrder(tx,restaurantId,p.categoryId)}:{}),
             ...(!hasConfiguration ? { basePrice: p.basePrice === null ? null : new Prisma.Decimal(p.basePrice) } : {}),
@@ -141,6 +155,21 @@ export class ProductEditorService {
             });
             if (updated.count !== 1) this.conflict();
           }
+          if (branchAssignment) {
+            await tx.branchProduct.deleteMany({
+              where: { productId: id }
+            });
+
+            if (branchAssignment.branchIds.length) {
+              await tx.branchProduct.createMany({
+                data: branchAssignment.branchIds.map(branchId => ({
+                  productId: id,
+                  branchId
+                }))
+              });
+            }
+          }
+
           if (input.configuration !== undefined) {
             const { revision: ignored, ...content } = input.configuration;
             const { revision: savedRevision, ...saved } = object(existing?.configurationTree);
@@ -247,7 +276,7 @@ export class ProductEditorService {
       !Number.isSafeInteger(input.expectedConfigurationVersion) || input.expectedConfigurationVersion < 0) this.invalid("versions", "Expected versions are required");
     const p = input.product;
     const text = (v: unknown, max = 2000) => typeof v === "string" && v.length <= max;
-    const allowed = ["name", "description", "categoryId", "basePrice", "isNew", "isFeatured", "isPopular", "moodKeys", "images", "ingredients", "mealDetails"];
+    const allowed = ["name", "description", "categoryId", "basePrice", "isNew", "isFeatured", "isPopular", "moodKeys", "images", "ingredients", "mealDetails", "allBranches", "branchIds"];
     if (!p || Object.keys(p).some(k => !allowed.includes(k)) || !text(p.name, 200) || !p.name.trim() ||
       !text(p.description, 10000) || !(p.categoryId === null || text(p.categoryId, 128)) ||
       !(p.basePrice === null || text(p.basePrice, 30)) || typeof p.isNew !== "boolean" || typeof p.isFeatured !== "boolean" || typeof p.isPopular !== "boolean")

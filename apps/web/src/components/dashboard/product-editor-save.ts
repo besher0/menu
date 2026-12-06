@@ -6,6 +6,8 @@ export class ProductEditorSaveError extends Error {
 export type EditorTransport = (path: string, init?: RequestInit) => Promise<Response>;
 const meaningful = (p: ProductEditorFields) => ({
   ...p,
+  allBranches: p.allBranches !== false,
+  branchIds: [...new Set(p.branchIds ?? [])].sort(),
   basePrice: p.basePrice === null ? null : normalizeMoney(p.basePrice),
   images: p.images.map(({ url, altText }) => ({ url, altText })),
   ingredients: p.ingredients.map(x => x.libraryId ? { libraryId: x.libraryId } : { name: x.name, imageUrl: x.imageUrl ?? "" }),

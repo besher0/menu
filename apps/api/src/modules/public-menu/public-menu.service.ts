@@ -1,3 +1,4 @@
+import { publicBranchProductFilter } from "./public-branch-scope";
 import { feedbackMode, googleMapsShareUrl } from "@menu/shared";
 import { publicUploadUrl } from "../../common/public-upload-url";
 import { checkoutSigningKey } from "../../common/security/production-config";
@@ -68,8 +69,44 @@ export class PublicMenuService {
     @Inject(ConfigService) private readonly config: ConfigService
   ) {}
 
-  async menu(restaurantSlug: string, _userAgent?: string | string[], _trackView = false) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug);
+  async collection(slug: string) {
+    const collection = await this.prisma.restaurantCollection.findFirst({
+      where: { slug, isActive: true },
+      include: { members: { where: { branch: { isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } } }, orderBy: { sortOrder: "asc" }, include: { branch: { include: { restaurant: true } } } } }
+    });
+    if (!collection) throw new NotFoundException("Collection not found");
+    return { slug: collection.slug, name: collection.name, logoUrl: this.publicAssetUrl(collection.logoUrl), heroImageUrl: this.publicAssetUrl(collection.heroImageUrl),
+      members: collection.members.map(({ branch }) => ({ branchId: branch.id, branchName: branch.name, restaurantSlug: branch.restaurant.slug, restaurantName: branch.restaurant.name, type: branch.restaurant.type, imageUrl: this.publicAssetUrl(branch.imageUrl || branch.restaurant.heroImageUrl || branch.restaurant.logoUrl), logoUrl: this.publicAssetUrl(branch.restaurant.logoUrl) })) };
+  }
+
+  async branchOptions(restaurantSlug: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+      select: {
+        slug: true,
+        name: true,
+        logoUrl: true,
+        heroImageUrl: true,
+        branches: {
+          where: { isActive: true, deletedAt: null },
+          orderBy: { createdAt: "asc" },
+          select: { id: true, slug: true, name: true, address: true, city: true, imageUrl: true }
+        }
+      }
+    });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    return {
+      restaurant: {
+        ...restaurant,
+        logoUrl: this.publicAssetUrl(restaurant.logoUrl),
+        heroImageUrl: this.publicAssetUrl(restaurant.heroImageUrl),
+        branches: restaurant.branches.map((branch) => ({ ...branch, imageUrl: this.publicAssetUrl(branch.imageUrl) }))
+      }
+    };
+  }
+
+  async menu(restaurantSlug: string, _userAgent?: string | string[], _trackView = false, branchId?: string) {
+    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
 
     // Reads (including metadata/prefetch/legacy track=1) never record a view.
     // The visible client sends an independently acknowledged, idempotent event.
@@ -100,10 +137,12 @@ export class PublicMenuService {
       restaurant.categories,
       features,
       restaurant.currency,
-      configurationCapabilityEnabled
+      configurationCapabilityEnabled,
+      branchId
     );
 
     return {
+      selectedBranchId: branchId ?? null,
       restaurant: this.serializeRestaurant(restaurant),
       categories: restaurant.categories.map((category) => ({
         id: category.id,
@@ -120,7 +159,10 @@ export class PublicMenuService {
         backgroundOverlay: category.backgroundOverlay,
         backgroundCss: category.backgroundCss,
         visualScrollEnabled: category.visualScrollEnabled,
-        productsCount: category._count.products
+        productsCount: products.filter(product =>
+          category.slug === "all" ||
+          product.category?.id === category.id
+        ).length
       })),
       products,
       networkWhatsappCheckoutEnabled: process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT === "1"
@@ -130,7 +172,7 @@ export class PublicMenuService {
     };
   }
 
-  async menuByHost(hostHeader?: string, userAgent?: string | string[], trackView = true) {
+  async menuByHost(hostHeader?: string, userAgent?: string | string[], trackView = true, branchId?: string) {
     const host = this.normalizeHost(hostHeader);
     if (!host) {
       throw new NotFoundException("Host header is required");
@@ -149,11 +191,11 @@ export class PublicMenuService {
       throw new NotFoundException("Restaurant domain not found");
     }
 
-    return this.menu(domain.restaurant.slug, userAgent, trackView);
+    return this.menu(domain.restaurant.slug, userAgent, trackView, branchId);
   }
 
-  async products(restaurantSlug: string) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug);
+  async products(restaurantSlug: string, branchId?: string) {
+    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
     const [features, configurationCapabilityEnabled] = await Promise.all([
       this.featureFlags.listFeatures(restaurant.id),
       this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION")
@@ -164,11 +206,12 @@ export class PublicMenuService {
       restaurant.categories,
       features,
       restaurant.currency,
-      configurationCapabilityEnabled
+      configurationCapabilityEnabled,
+      branchId
     );
   }
 
-  async productConfiguration(restaurantSlug: string, productId: string) {
+  async productConfiguration(restaurantSlug: string, productId: string, branchId?: string) {
     const restaurant = await this.prisma.restaurant.findFirst({
       where: { slug: restaurantSlug, isActive: true, deletedAt: null },
       select: { id: true, currency: true }
@@ -181,7 +224,10 @@ export class PublicMenuService {
     );
     if (!capabilityEnabled) throw new NotFoundException("Product configuration is unavailable");
 
-    const catalogProducts = await this.configurationCatalogProducts(restaurant.id);
+    await this.assertPublicBranch(restaurantSlug, branchId);
+    const catalogProducts = await this.configurationCatalogProducts(
+      restaurant.id, branchId
+    );
     const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
     if (!owner || !owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
       throw new NotFoundException("Product configuration is unavailable");
@@ -198,7 +244,7 @@ export class PublicMenuService {
     return resolved;
   }
 
-  async productQuote(restaurantSlug: string, productId: string, body: unknown) {
+  async productQuote(restaurantSlug: string, productId: string, body: unknown, branchId?: string) {
     if (!body || typeof body !== "object" || Array.isArray(body)
       || Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "selection")) {
       throw new BadRequestException({
@@ -213,7 +259,10 @@ export class PublicMenuService {
     });
     if (!restaurant) throw new NotFoundException("Restaurant not found");
 
-    const catalogProducts = await this.configurationCatalogProducts(restaurant.id);
+    await this.assertPublicBranch(restaurantSlug, branchId);
+    const catalogProducts = await this.configurationCatalogProducts(
+      restaurant.id, branchId
+    );
     const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
     if (!owner) throw new NotFoundException("Product configuration is unavailable");
     if (!owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
@@ -416,7 +465,10 @@ export class PublicMenuService {
     const restaurant = await tx.restaurant.findFirst({
       where: { slug: restaurantSlug, isActive: true, deletedAt: null },
       include: {
-        branches: true,
+        branches: {
+          where: { isActive: true, deletedAt: null },
+          orderBy: { createdAt: "asc" }
+        },
         themeSettings: true
       }
     });
@@ -458,7 +510,12 @@ export class PublicMenuService {
       where: {
         restaurantId: restaurant.id,
         slug: { in: productSlugs },
-        ...LEGACY_PUBLIC_PRODUCT_FILTER
+        AND: [
+          LEGACY_PUBLIC_PRODUCT_FILTER,
+          publicBranchProductFilter(
+            dto.branchSlug ? branch?.id : undefined
+          )
+        ]
       }
     });
 
@@ -585,7 +642,41 @@ export class PublicMenuService {
     return { orderNumber: this.formatDailyOrderNumber(sequence) };
   }
 
-  private async findPublicRestaurant(restaurantSlug: string) {
+  private async assertPublicBranch(
+    restaurantSlug: string,
+    branchId?: string
+  ) {
+    if (branchId === undefined) return;
+
+    if (typeof branchId !== "string" ||
+        !branchId.trim() || branchId.length > 128) {
+      throw new NotFoundException("Branch not found");
+    }
+
+    const branch = await this.prisma.branch.findFirst({
+      where: {
+        id: branchId,
+        isActive: true,
+        deletedAt: null,
+        restaurant: {
+          slug: restaurantSlug,
+          isActive: true,
+          deletedAt: null
+        }
+      },
+      select: { id: true }
+    });
+
+    if (!branch) {
+      throw new NotFoundException("Branch not found");
+    }
+  }
+
+  private async findPublicRestaurant(
+    restaurantSlug: string,
+    branchId?: string
+  ) {
+    await this.assertPublicBranch(restaurantSlug, branchId);
     const read = () => this.prisma.restaurant.findFirst({
       where: { slug: restaurantSlug, isActive: true, deletedAt: null },
       include: {
@@ -600,7 +691,12 @@ export class PublicMenuService {
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
         },
         products: {
-          where: PUBLIC_PRODUCT_CANDIDATE_FILTER,
+          where: {
+            AND: [
+              PUBLIC_PRODUCT_CANDIDATE_FILTER,
+              publicBranchProductFilter(branchId)
+            ]
+          },
           include: {
             category: true,
             images: {
@@ -692,6 +788,7 @@ export class PublicMenuService {
         slug: branch.slug,
         name: branch.name,
         address: branch.address,
+        imageUrl: this.publicAssetUrl(branch.imageUrl),
         latitude: branch.latitude ?? null,
         longitude: branch.longitude ?? null,
         city: branch.city,
@@ -759,7 +856,8 @@ export class PublicMenuService {
     categories: readonly { slug: string }[],
     features: Array<{ key: string; enabled: boolean }>,
     currency: string,
-    capabilityEnabled: boolean
+    capabilityEnabled: boolean,
+    branchId?: string
   ) {
     const hasNetworkCandidates = products.some(
       (product) => product.configurationVersion > 0 && product.configurationTree !== null
@@ -767,7 +865,7 @@ export class PublicMenuService {
     const catalog = capabilityEnabled && hasNetworkCandidates
       ? preparePublicConfigurationCatalog({
           restaurantId, currency, capabilityEnabled,
-          catalogProducts: await this.configurationCatalogProducts(restaurantId)
+          catalogProducts: await this.configurationCatalogProducts(restaurantId, branchId)
         })
       : null;
 
@@ -804,9 +902,15 @@ export class PublicMenuService {
     };
   }
 
-  private async configurationCatalogProducts(restaurantId: string): Promise<PublicConfigurationProductRecord[]> {
+  private async configurationCatalogProducts(
+    restaurantId: string,
+    branchId?: string
+  ): Promise<PublicConfigurationProductRecord[]> {
     return this.prisma.product.findMany({
-      where: { restaurantId },
+      where: {
+        restaurantId,
+        ...publicBranchProductFilter(branchId)
+      },
       select: {
         id: true,
         restaurantId: true,
