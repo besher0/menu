@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
-import { ImagePlus, Star, Utensils, X, Scale, Flame, Wheat, Drumstick, Beef, Heart, Clock3, Sparkles } from "lucide-react";
+import { ImagePlus, Star, Utensils, X, Scale, Flame, Wheat, Drumstick, Beef, Heart, Clock3, Sparkles, Search } from "lucide-react";
 import { currencyDisplayLabel } from "@menu/shared";
 import type { FormState } from "./product-form";
 import { availableLibrary, chooseDetail, chooseIngredient, libraryIdentity, MAX_PRODUCT_IMAGES, reorder, type IngredientItem, type DetailItem } from "./product-editor-fields-model";
@@ -129,16 +129,24 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
 }) {
   const [activeImage, setActiveImage] = useState(0), [picker, setPicker] = useState<"ingredients" | "details" | null>(null);
   const [touchTip, setTouchTip] = useState(false);
+  const [ingredientQuery, setIngredientQuery] = useState("");
   const dialog = useRef<HTMLDialogElement>(null), opener = useRef<HTMLElement | null>(null);
   useEffect(() => { if (picker) { dialog.current?.showModal(); } else if (dialog.current?.open) dialog.current.close(); }, [picker]);
-  const close = () => { setPicker(null); opener.current?.focus(); };
-  const open = (kind: "ingredients" | "details") => { opener.current = document.activeElement as HTMLElement; setPicker(kind); };
+  const close = () => { dialog.current?.close(); setPicker(null); opener.current?.focus(); };
+  const open = (kind: "ingredients" | "details") => {
+    opener.current = document.activeElement as HTMLElement;
+    setIngredientQuery("");
+    setPicker(kind);
+  };
   const imageIndex = Math.min(activeImage, Math.max(draft.imageUrls.length - 1, 0)), currentImage = draft.imageUrls[imageIndex];
   const moveImages = (from: number, to: number) => { patch({ imageUrls: reorder(draft.imageUrls, from, to) }); setActiveImage(to); };
   const availableIngredients = availableLibrary(ingredients, draft.ingredients), availableDetails = availableLibrary(details, draft.mealDetails);
   const missingCategory = !!draft.categoryId && !categories.some(x => x.id === draft.categoryId);
   const knownMoods = new Set(moods.map(x => x.key)), allMoods = [...moods, ...draft.moodKeys.filter(x => !knownMoods.has(x)).map(x => ({ key: x, label: x + " (اختيار محفوظ)" }))];
-  const choices = (picker === "ingredients" ? availableIngredients.map(x => ({ ...x, text: x.displayName || x.name }))
+  const query = ingredientQuery.trim().normalize("NFKC").toLowerCase();
+  const choices = (picker === "ingredients" ? availableIngredients
+    .filter(x => !query || [x.adminName, x.displayName, x.name].some(name => name?.normalize("NFKC").toLowerCase().includes(query)))
+    .map(x => ({ ...x, text: x.displayName || x.name }))
     : availableDetails.map(x => ({ ...x, text: x.displayName || x.label })));
   return <section className={styles.fields} data-product-fields aria-label="بيانات المنتج V62">
     <div className="field-head"><h2>صور الصنف — أول صورة هي الأساسية</h2></div>
@@ -201,7 +209,24 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
     })}
     <dialog ref={dialog} className="library-dialog" dir="rtl" aria-labelledby="product-library-heading" onCancel={e => { e.preventDefault(); e.stopPropagation(); close(); }}
       >
-      <div className="library-head"><h3 id="product-library-heading">اختيار {picker === "ingredients" ? "مكونات" : "تفاصيل وجبة"} من المكتبة</h3><button type="button" className="icon-button" aria-label="إغلاق المكتبة" onClick={close}><X size={16} /></button></div>
+      <div className={"library-head" + (picker === "ingredients" ? " library-head-searchable" : "")}>
+        <h3 id="product-library-heading">اختيار {picker === "ingredients" ? "مكونات" : "تفاصيل وجبة"} من المكتبة</h3>
+        <button type="button" className="icon-button" aria-label="إغلاق المكتبة" onClick={close}><X size={16} /></button>
+        {picker === "ingredients" && <div className="library-search">
+          <Search size={16} aria-hidden="true" />
+          <input type="search" dir="auto" aria-label="ابحث عن مكوّن..." placeholder="ابحث عن مكوّن..."
+            value={ingredientQuery} onChange={event => setIngredientQuery(event.target.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Enter") event.preventDefault();
+              if (event.key === "Escape") {
+                event.preventDefault();
+                event.stopPropagation();
+                close();
+              }
+            }} />
+        </div>}
+      </div>
       <div className="library-body">
       {(picker === "ingredients" ? ingredientStatus : detailStatus) === "loading" && <p role="status">جارٍ تحميل المكتبة…</p>}
       {(picker === "ingredients" ? ingredientStatus : detailStatus) === "error" && <p role="alert">تعذر تحميل المكتبة. لم تُحذف اختيارات المنتج.</p>}
@@ -212,8 +237,10 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
         if (picker === "details" && (item as DetailItem).valueType !== "PRESENCE") requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-product-fields] .detail:last-child .library-value")?.focus());
       }}><div className="library-photo"><Photo url={"imageUrl" in item ? item.imageUrl : (item as DetailItem).iconUrl} icon={"icon" in item ? item.icon as string : undefined} label={item.text} /></div>
         <span>{item.text}</span>{"valueType" in item && item.valueType === "PRESENCE" && <small>صفة وجودية</small>}</button>)}</div>
-      {(picker === "ingredients" ? ingredientStatus : detailStatus) === "idle" && !choices.length && <p className="field-note">لا توجد عناصر أخرى متاحة للاختيار في هذا القسم.</p>}
-      </div><div className="library-foot"><button type="button" className="field-button" onClick={close}>إغلاق</button></div>
+      {(picker === "ingredients" ? ingredientStatus : detailStatus) === "idle" && !choices.length &&
+        <p className="field-note" role="status">{picker === "ingredients" && query && availableIngredients.length
+          ? "لا توجد مكونات تطابق البحث." : "لا توجد عناصر أخرى متاحة للاختيار في هذا القسم."}</p>}
+      </div>
     </dialog>
   </section>;
 }

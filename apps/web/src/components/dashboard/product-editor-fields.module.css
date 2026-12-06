@@ -137,7 +137,16 @@
 .fields :global(.library-head){min-height:60px;padding:13px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid #e4e7e7;flex:none}
 .fields :global(.library-head h3){font-size:18px}
 .fields :global(.library-body){padding:18px;overflow:auto;min-height:0}
-.fields :global(.library-foot){min-height:60px;padding:10px 18px;display:flex;align-items:center;border-top:1px solid #e4e7e7;flex:none}
+.fields :global(.library-head-searchable){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,190px) auto;grid-template-areas:"title search close";gap:10px}
+.fields :global(.library-head-searchable h3){grid-area:title}
+.fields :global(.library-head-searchable .icon-button){grid-area:close}
+.fields :global(.library-search){grid-area:search;display:flex;align-items:center;gap:7px;min-width:0;padding-inline:9px;border:1px solid var(--border);border-radius:8px;color:#627174;background:#fff}
+.fields :global(.library-search:focus-within){outline:2px solid #3d7a7c;outline-offset:1px}
+.fields :global(.library-search input){min-width:0;width:100%;height:36px;border:0;padding:0;outline:0;background:transparent;font:inherit;font-size:16px}
+.fields :global(.library-search svg){flex:none}
+@media (max-width:480px){
+  .fields :global(.library-head-searchable){grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title close" "search search"}
+}
 .fields :global(.library-grid){grid-template-columns:repeat(4,minmax(0,1fr));margin:0}
 .fields :global(.library-choice .library-photo){width:62px;height:62px;border-radius:9px;margin:auto}
 .fields :global(.library-choice:hover){background:#f5f7f7}
