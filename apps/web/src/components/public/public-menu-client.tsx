@@ -10,6 +10,7 @@ import { PublicBackButton, PublicHeaderLogo } from "./public-header-controls";
 import { categoryCardStyle, libraryIconImageStyle, moodCardStyle } from "./menu-card-style";
 import { readScopedStorage } from "./branch-storage";
 import { PublicImage } from "./public-image";
+import { SpotlightMedia } from "./spotlight-media";
 import { useRestaurantShell } from "./restaurant-shell-context";
 import { useRouter, useSearchParams } from "next/navigation";
 import { createContext, createElement, memo, useContext, type CSSProperties, type PointerEvent, type TouchEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1560,7 +1561,7 @@ function HomeView({
           t={t}
           useSubdomainRoutes={useSubdomainRoutes}
         />
-      ) : (
+      ) : popular.length > 0 ? (
       <ProductRail
         title={t.mostPopular}
         active={active}
@@ -1573,9 +1574,9 @@ function HomeView({
         returnHref={homeReturnHref}
         useSubdomainRoutes={useSubdomainRoutes}
       />
-      )}
+      ) : null}
 
-      {!isVertigo ? <section className="new-grid">
+      {!isVertigo && newProducts.length > 0 ? <section className="new-grid">
         <div className="rail-head">
           <h2>
             <Star size={16} />
@@ -1927,6 +1928,10 @@ function MenuView({
   const canMoveSpotlightPrevious = activeProducts.length > 1 && normalizedSpotlightIndex > 0;
   const canMoveSpotlightNext = activeProducts.length > 1;
   const spotlightProduct = activeProducts[normalizedSpotlightIndex];
+  function spotlightFrame(product: PublicProduct) {
+    return { key: JSON.stringify([data.restaurant.slug, product.slug, productImage(product)]),
+      media: <ProductImageMedia product={product} fetchPriority={product === spotlightProduct ? "auto" : "low"} /> };
+  }
   const spotlightCategorySlug = spotlightProduct ? spotlightProduct.category?.slug ?? spotlightProduct.categorySlug ?? "" : "";
   const spotlightCategoryName = spotlightCategorySlug
     ? regularCategories.find((category) => category.slug === spotlightCategorySlug)?.name ?? spotlightProduct?.category?.name ?? ""
@@ -2445,7 +2450,9 @@ function MenuView({
                 onTouchEnd={handleSpotlightTouchEnd}
               >
                 <button type="button" className="category-spotlight-open" onClick={() => handleSpotlightOpen(spotlightProduct)}>
-                  <ProductImageMedia product={spotlightProduct} />
+                  <SpotlightMedia active={active} current={spotlightFrame(spotlightProduct)}
+                    next={canMoveSpotlightNext ? spotlightFrame(activeProducts[(normalizedSpotlightIndex + 1) % activeProducts.length]) : undefined}
+                    previous={canMoveSpotlightPrevious ? spotlightFrame(activeProducts[normalizedSpotlightIndex - 1]) : undefined} />
                 </button>
                 <div className="category-spotlight-copy">
                   <button type="button" className="category-spotlight-title-row" onClick={() => handleSpotlightOpen(spotlightProduct)}>

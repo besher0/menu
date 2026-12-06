@@ -84,3 +84,7 @@ Each row retains its existing priority, if any. Reopen after the stated dependen
 | Cache Stampede Protection وMulti-Process Cache Consistency | يوجد تجميع لطلبات تكوين متزامنة داخل العميل. كاش React يخص تصييرًا واحدًا. | إذا اعتُمد كاش مشترك أو توسع عدد العمليات، قِس الطلبات المتزامنة لنفس المطعم وحدّد المصدر المسؤول عن الإبطال. اختبر السعر بعد التعديل من عملية أخرى. |
 
 Splitting the public snapshot payload remains deferred together with advanced invalidation. Define dependency and public loading contracts before implementation.
+
+### PB1 — حدود التحضير المسبق والتحقق المحلي
+
+يحضّر عرض الكارد الكبير صور الجيران المباشرين بعد اكتمال الصورة الحالية. يحترم Save-Data و2G، ويقتصر في 3G على الاتجاه التالي. يبقى التحضير على مستوى الكتالوج، وتغيير مزود الصور، والتحقق من الوكيل وCDN في بيئة منشورة ضمن البنود المؤجلة. أعادت PB1 فحص الدخول المباشر والتنقل الداخلي فوق مرجع PF1 باستخدام بيانات فرع اصطناعي. لا يغيّر هذا القياس حالة تقسيم حمولة الكتالوج أو قرار نشر Production 2.

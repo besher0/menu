@@ -7,6 +7,7 @@ import { networkOrderTestPageEnabled } from "@/lib/network-order-test-guard";
 import { BranchSelectorClient } from "./branch-selector-client";
 import { RestaurantCollection } from "./restaurant-collection";
 import { RestaurantShell } from "./restaurant-shell";
+import { PublicSplash } from "./public-splash";
 import type { RestaurantRoute } from "./restaurant-shell-model";
 
 export type EntryPageProps = {
@@ -45,6 +46,9 @@ export async function renderRestaurantEntry(props: EntryPageProps, view: Restaur
       : route.view === "home" ? "/" : "/" + route.view;
     return <BranchSelectorClient restaurant={entry.restaurant} destination={restaurantPath(slug, path, shortRoutes)} />;
   }
-  return <RestaurantShell key={JSON.stringify([slug, entry.menu.selectedBranchId])} initialData={entry.menu}
-    shortRoutes={shortRoutes} testEnabled={await networkOrderTestPageEnabled()} />;
+  return <>
+    <PublicSplash key={slug} restaurant={entry.menu.restaurant} primary={entry.menu.theme.colors.primary} />
+    <RestaurantShell key={JSON.stringify([slug, entry.menu.selectedBranchId])} initialData={entry.menu}
+      shortRoutes={shortRoutes} testEnabled={await networkOrderTestPageEnabled()} />
+  </>;
 }

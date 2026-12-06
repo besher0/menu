@@ -186,6 +186,7 @@ export const VERTIGO_THEME: ThemeSettings = {
 };
 
 export function themeToCssVariables(theme: ThemeSettings): Record<string, string> {
+  const placeholder = theme.publicUi?.productImagePlaceholderBackground ?? "#e5e7eb";
   return {
     "--color-primary": theme.colors.primary,
     "--color-secondary": theme.colors.secondary,
@@ -210,8 +211,23 @@ export function themeToCssVariables(theme: ThemeSettings): Record<string, string
     "--icon-background": theme.icons?.backgroundColor ?? theme.colors.surface,
     "--icon-radius": theme.icons?.borderRadius ?? theme.radius.button,
     "--icon-shadow": theme.icons?.shadow ?? "none",
-    "--product-image-placeholder-bg": theme.publicUi?.productImagePlaceholderBackground ?? "#e5e7eb",
+    "--product-image-placeholder-bg": placeholder,
+    "--product-image-placeholder-ink": placeholderInk(placeholder),
     "--mood-chip-label-color": theme.publicUi?.moodChipLabelColor ?? "#ffffff",
     "--mood-chip-label-font-size": theme.publicUi?.moodChipLabelFontSize ?? "16px"
   };
+}
+
+function placeholderInk(background: string): string {
+  let hex = background.trim().replace(/^#/, "");
+  if (/^[\da-f]{3}$/i.test(hex)) hex = [...hex].map(digit => digit + digit).join("");
+  // The dashboard colour picker stores opaque hex. Native contrast-color
+  // handles custom CSS colours in browsers that support it.
+  if (!/^[\da-f]{6}$/i.test(hex)) return "contrast-color(var(--product-image-placeholder-bg))";
+  const [r, g, b] = [0, 2, 4].map(start => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luminance >= 0.30 ? "#484848" : "#ffffff";
 }
