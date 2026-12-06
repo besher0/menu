@@ -18,11 +18,32 @@
 }
 
 .setting {
+  --setting-webp: url("/assets/login-place-setting.webp");
+  --setting-avif: url("/assets/login-place-setting-desktop.avif");
+  --setting-image: var(--setting-webp);
   position: absolute;
   z-index: -1;
   inset: 0;
-  background: url("/assets/login-place-setting.webp") center left / cover no-repeat;
+  background: var(--setting-image) center left / cover no-repeat;
   opacity: .73;
+}
+
+@supports (background-image: image-set(url("") type("image/avif"))) {
+  .setting { --setting-image: image-set(var(--setting-avif) type("image/avif"), var(--setting-webp) type("image/webp")); }
+}
+
+/* On wide screens, let the tabletop fade into the space behind the form. */
+@media (min-width: 1024px) and (min-aspect-ratio: 5/3) {
+  @supports (mask-image: linear-gradient(#000, transparent)) {
+    .setting { background: linear-gradient(#b4a99b, #bcb0a2 45%, #baafa1); }
+    .setting::before {
+      content: "";
+      position: absolute;
+      inset: 0 10% 0 0;
+      background: var(--setting-image) center left / cover no-repeat;
+      mask-image: linear-gradient(to right, #000 84%, transparent);
+    }
+  }
 }
 
 .card {
@@ -198,7 +219,8 @@
 @media (max-width: 640px) {
   .page { padding: 24px 20px; justify-items: center; }
   .setting {
-    background-image: url("/assets/login-place-setting-mobile.webp");
+    --setting-webp: url("/assets/login-place-setting-mobile.webp");
+    --setting-avif: url("/assets/login-place-setting-portrait.avif");
     background-position: 23% center;
     opacity: .62;
   }
