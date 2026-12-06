@@ -16,6 +16,7 @@ model User {
   role         GlobalRole         @default(USER)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
+  revokedSessions RevokedSession[]
   auditLogs    AuditLog[]
   memberships  RestaurantMember[]
 }
@@ -801,4 +802,13 @@ model CollectionMember {
   branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
   @@id([collectionId, branchId])
   @@index([branchId])
+}
+
+model RevokedSession {
+  digest    String   @id
+  userId    String
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }

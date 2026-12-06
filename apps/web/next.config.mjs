@@ -13,11 +13,23 @@ const nextConfig = {
     ORDERSAWA_DEMO_PREVIEW: /^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/.test(process.env.ORDERSAWA_RELEASE_ID ?? "") ? "1" : "0"
   },
   ...(process.env.ORDERSAWA_PREVIEW_DIST_DIR ? { distDir: process.env.ORDERSAWA_PREVIEW_DIST_DIR } : {}),
-  ...(process.env.ORDERSAWA_RELEASE_ID ? {
-    async headers() {
-      return [{ source: "/:path*", headers: [{ key: "X-OrderSawa-Release", value: process.env.ORDERSAWA_RELEASE_ID }] }];
-    }
-  } : {}),
+  async rewrites() {
+    return { beforeFiles: [{
+      source: "/:path*",
+      has: [{ type: "header", key: "x-ordersawa-internal-restaurant-slug", value: "(?<restaurant>[a-z0-9][a-z0-9-]*)" }],
+      destination: "/m/:restaurant/:path*"
+    }], afterFiles: [], fallback: [] };
+  },
+  async headers() {
+    const headers = [
+      { key: "Content-Security-Policy", value: "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'; worker-src 'self' blob:" },
+      { key: "X-Frame-Options", value: "DENY" },
+      { key: "X-Content-Type-Options", value: "nosniff" },
+      { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" }
+    ];
+    if (process.env.ORDERSAWA_RELEASE_ID) headers.push({ key: "X-OrderSawa-Release", value: process.env.ORDERSAWA_RELEASE_ID });
+    return [{ source: "/:path*", headers }];
+  },
   reactStrictMode: true,
   transpilePackages: ["@menu/shared"],
   allowedDevOrigins: [

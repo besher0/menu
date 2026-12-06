@@ -1,0 +1,21 @@
+[Unit]
+Description=OrderSawa Production Web
+After=network-online.target ordersawa-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ordersawa
+Group=ordersawa
+WorkingDirectory=/srv/ordersawa/current/apps/web
+EnvironmentFile=/etc/ordersawa/web.env
+ExecStart=/usr/bin/node /srv/ordersawa/current/node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

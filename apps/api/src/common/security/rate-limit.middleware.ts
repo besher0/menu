@@ -75,7 +75,7 @@ function policyFor(request: Request): RateLimitPolicy {
     return authPolicy;
   }
 
-  if (path === "/dashboard/media/upload") {
+  if (path === "/dashboard/media/upload" || path === "/dashboard/products/import" || path === "/dashboard/products/import/preview") {
     return uploadPolicy;
   }
 

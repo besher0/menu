@@ -110,6 +110,19 @@ describe("product import parser", () => {
     expect(parseMoodSelection("غير موجود", [{ key: "hot", label: "حار" }]).errors).toContain("خيار المزاج \"غير موجود\" غير موجود");
   });
 
+  it("accepts a generated template from a restaurant with no configured moods", async () => {
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await workbookBufferWithoutMeta([["", "Item", "Category", 2]]));
+    const meta = workbook.addWorksheet("__meta");
+    meta.addRow(["templateVersion", "1"]);
+    const file = Buffer.from(await workbook.xlsx.writeBuffer());
+    const empty = await parseProductImportWorkbook(file);
+    expect(empty.globalErrors).toEqual([]);
+    expect(empty.rows[0].errors).toEqual([]);
+    const configured = await parseProductImportWorkbook(file, [{ key: "hot", label: "Hot" }]);
+    expect(configured.globalErrors).toHaveLength(1);
+  });
+
   it("uses fallback mood options when the workbook has no meta sheet", async () => {
     const buffer = await workbookBufferWithoutMeta([
       ["", "ظ…ظ†طھط¬", "ظ‚ط³ظ…", 10, "", "", "", "true,,true", "", ""]

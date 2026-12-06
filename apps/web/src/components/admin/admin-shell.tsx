@@ -10,6 +10,7 @@ import {
   Home,
   Image,
   LayoutDashboard,
+  LogOut,
   MapPinned,
   MessageSquare,
   Package,
@@ -26,6 +27,8 @@ import {
 import { RestaurantContextSync } from "@/components/dashboard/restaurant-context-sync";
 import { DashboardRestaurantSwitcher } from "@/components/dashboard/dashboard-restaurant-switcher";
 import { getBrowserSession, resolveStoredRestaurant } from "@/lib/session";
+
+import { API_URL } from "@/lib/client-api";
 
 const adminBaseNavItems = [
   { href: "/admin", label: "الرئيسية", icon: LayoutDashboard },
@@ -75,6 +78,55 @@ export function AdminShell({
   const [authChecked, setAuthChecked] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [canViewFeedback, setCanViewFeedback] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+
+  useEffect(() => {
+    const handlePage = () => {
+      if (!getBrowserSession()) {
+        setAuthChecked(false);
+        window.location.replace("/login");
+      }
+    };
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === "menu-builder-session" || event.key === null) {
+        setAuthChecked(false);
+        if (getBrowserSession()) window.location.reload();
+        else window.location.replace("/login");
+      }
+    };
+    window.addEventListener("storage", handleStorage);
+    window.addEventListener("pageshow", handlePage);
+    return () => {
+      window.removeEventListener("storage", handleStorage);
+      window.removeEventListener("pageshow", handlePage);
+    };
+  }, []);
+
+  async function logout() {
+    if (logoutBusy) return;
+    const token = getBrowserSession()?.accessToken;
+    setLogoutBusy(true);
+    setLogoutError(false);
+    try {
+      if (token) {
+        const response = await fetch(`${API_URL}/auth/logout`, {
+          method: "POST", cache: "no-store", headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!response.ok && response.status !== 401) throw new Error();
+      }
+      if (getBrowserSession()?.accessToken === token) {
+        localStorage.removeItem("menu-builder-session");
+        localStorage.removeItem("menu-builder-restaurant");
+      }
+      setAuthChecked(false);
+      window.location.replace("/login");
+    } catch {
+      setLogoutError(true);
+      setLogoutBusy(false);
+    }
+  }
+
   const isDashboard = active.startsWith("/dashboard");
   const ownerNavItems = restaurantOwnerNavItems.filter((item) => item.href !== "/dashboard/categories" && (item.href !== "/dashboard/feedback" || canViewFeedback));
   const navItems = active.startsWith("/admin")
@@ -121,6 +173,10 @@ export function AdminShell({
             );
           })}
         </nav>
+        <button type="button" className="side-link session-logout" disabled={logoutBusy} onClick={logout}>
+          <LogOut size={21} strokeWidth={1.9} /><span>تسجيل الخروج</span>
+        </button>
+        {logoutError && <p role="alert">تعذّر إنهاء الجلسة. تحقق من الاتصال وأعد المحاولة.</p>}
       </aside>
       <main className="admin-main restaurant-admin-main">
         <RestaurantContextSync />

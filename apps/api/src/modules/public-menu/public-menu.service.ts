@@ -1,3 +1,4 @@
+import { hasOrderingFeatures, readOrderingPolicy } from "./ordering-policy";
 import { publicBranchProductFilter } from "./public-branch-scope";
 import { feedbackMode, googleMapsShareUrl } from "@menu/shared";
 import { publicUploadUrl } from "../../common/public-upload-url";
@@ -481,6 +482,9 @@ export class PublicMenuService {
   }
 
   async createWhatsappOrder(restaurantSlug: string, dto: CreateWhatsappOrderDto) {
+    if (dto.items.reduce((units, item) => units + item.quantity, 0) > 100) {
+      throw new BadRequestException("Order unit safety limit exceeded");
+    }
     if (dto.idempotencyKey !== undefined && !/^[A-Za-z0-9:_-]{16,128}$/.test(dto.idempotencyKey)) {
       throw new BadRequestException({ error: "INVALID_WHATSAPP_IDEMPOTENCY_KEY" });
     }
@@ -538,13 +542,7 @@ export class PublicMenuService {
       throw new NotFoundException("Restaurant not found");
     }
 
-    await this.featureFlags.assertFeature(restaurant.id, "WHATSAPP_ORDERING");
-    if (restaurant.themeSettings?.settings && typeof restaurant.themeSettings.settings === "object" && !Array.isArray(restaurant.themeSettings.settings)) {
-      const publicUi = (restaurant.themeSettings.settings as { publicUi?: { whatsappOrderingEnabled?: unknown } }).publicUi;
-      if (publicUi?.whatsappOrderingEnabled === false) {
-        throw new BadRequestException("WhatsApp ordering is disabled");
-      }
-    }
+    await readOrderingPolicy(tx, restaurant.id);
 
     const branch = dto.branchSlug
       ? restaurant.branches.find((candidate) => candidate.slug === dto.branchSlug)
@@ -1026,14 +1024,11 @@ export class PublicMenuService {
   }
 
   private serializePublicThemeSettings(settings: any, features: Array<{ key: string; enabled: boolean }>) {
-    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+    const orderingFeaturesEnabled = hasOrderingFeatures(features);
+    if (orderingFeaturesEnabled && (!settings || typeof settings !== "object" || Array.isArray(settings))) {
       return settings ?? null;
     }
-
-    const orderingFeaturesEnabled = ["CART_ORDERING", "WHATSAPP_ORDERING"].every((key) =>
-      features.some((feature) => feature.key === key && feature.enabled)
-    );
-    const theme = { ...settings };
+    const theme = settings && typeof settings === "object" && !Array.isArray(settings) ? { ...settings } : {};
 
     if (!orderingFeaturesEnabled) {
       const currentPublicUi = theme.publicUi && typeof theme.publicUi === "object" && !Array.isArray(theme.publicUi)

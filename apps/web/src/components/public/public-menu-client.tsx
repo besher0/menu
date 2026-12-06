@@ -645,7 +645,6 @@ export function PublicMenuClient({
   const drawerRef = useRef<HTMLElement>(null);
   const [orderSubmitting, setOrderSubmitting] = useState(false);
   const orderSubmittingRef = useRef(false);
-  const legacyOrderAttempt = useRef<{ payloadJson: string; idempotencyKey: string } | null>(null);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [language, setLanguage] = useState<PublicLanguage>("ar");
   const aboutInfo = publicAboutInfo(data.restaurant);
@@ -1126,18 +1125,19 @@ export function PublicMenuClient({
         ...(item.note?.trim() ? { note: item.note.trim() } : {})
       }))
     };
-    const payloadJson = JSON.stringify(request);
-    if (legacyOrderAttempt.current?.payloadJson !== payloadJson) {
-      legacyOrderAttempt.current = { payloadJson, idempotencyKey: clientUuid() };
-    }
     const tab = window.open("about:blank", "_blank");
     if (tab) tab.opener = null;
 
     try {
+      const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(request)));
+      const fingerprint = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+      const attemptKey = `whatsapp-attempt:${storageKey}:${fingerprint}`;
+      const idempotencyKey = sessionStorage.getItem(attemptKey) ?? clientUuid();
+      sessionStorage.setItem(attemptKey, idempotencyKey);
       const response = await fetch(`${PUBLIC_API_BASE_URL}/public/menus/${data.restaurant.slug}/orders/whatsapp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...request, idempotencyKey: legacyOrderAttempt.current.idempotencyKey })
+        body: JSON.stringify({ ...request, idempotencyKey })
       });
       const payload = await response.json().catch(() => null) as { data?: { whatsappUrl?: string; orderNumber?: string }; whatsappUrl?: string; message?: string } | null;
       const nextWhatsappUrl = payload?.data?.whatsappUrl ?? payload?.whatsappUrl;
@@ -1148,6 +1148,7 @@ export function PublicMenuClient({
       try {
         if (tab) tab.location.href = nextWhatsappUrl;
         else window.location.href = nextWhatsappUrl;
+        sessionStorage.removeItem(attemptKey);
       } catch {
         setOrderMessage(language === "ar"
           ? `حُفظ الطلب رقم ${payload?.data?.orderNumber ?? ""}، لكن تعذّر فتح WhatsApp. اضغط مجددًا لإعادة فتحه دون طلب جديد.`
@@ -3531,7 +3532,7 @@ function CartView({
         <button
           type="button"
           className="cart-whatsapp"
-          onClick={handleCheckoutAction}
+          onClick={(event) => { if (useTrustedNetworkCheckout || event.detail <= 1) void handleCheckoutAction(); }}
           disabled={!cart.length || orderSubmitting || trusted.busy || reviewBusy || (useTrustedNetworkCheckout && Boolean(trustedDisabledReason) && cartStep !== "review")}
         >
           {orderSubmitting || trusted.busy || reviewBusy ? <Loader2 size={18} className="spin" /> : <ShoppingBag size={18} />}

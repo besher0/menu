@@ -194,7 +194,7 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
     await prisma.user.create({data:{id:'closure-login',email,passwordHash:await bcrypt.hash(password,10)}});
     await prisma.restaurantMember.create({data:{userId:'closure-login',restaurantId:'ordering-restaurant',role:'OWNER'}});
     const login=(value:string,address=email)=>fetch(origin+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:address,password:value})});
-    const response=await login(password);expect(response.status).toBe(201);expect(response.headers.get('cache-control')).toBe('no-store');const before=(await response.json()).data;expect(before.user).not.toHaveProperty('passwordHash');
+    const response=await login(password);expect(response.status).toBe(201);expect(response.headers.get('cache-control')).toBe('private, no-store');const before=(await response.json()).data;expect(before.user).not.toHaveProperty('passwordHash');
     await prisma.user.update({where:{id:'closure-login'},data:{passwordHash:await bcrypt.hash(replacement,10)}});
     expect((await fetch(origin+'/dashboard/products',{headers:{authorization:'Bearer '+before.accessToken,'x-restaurant-id':'ordering-restaurant'}})).status).toBe(401);
     const wrong=await login(password),unknown=await login(password,'missing@ordering.invalid');expect(wrong.status).toBe(401);expect(unknown.status).toBe(401);expect((await wrong.json()).message).toEqual((await unknown.json()).message);expect((await login(replacement)).status).toBe(201);

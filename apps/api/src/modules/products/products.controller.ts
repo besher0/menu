@@ -1,3 +1,4 @@
+import { ExcelAccessGuard } from "./excel-access.guard";
 import { requireRestaurantPermission } from "../../common/restaurant-permission";
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Inject, Param, Patch, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { roleHasPermission } from "@menu/shared";
@@ -55,28 +56,28 @@ export class ProductsController {
   }
 
   @Get("import/template")
+  @UseGuards(ExcelAccessGuard)
   importTemplate(@Req() request: AppRequest) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.template(request.restaurant!.id);
   }
 
   @Get("export")
+  @UseGuards(ExcelAccessGuard)
   exportProducts(@Req() request: AppRequest) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.exportProducts(request.restaurant!.id);
   }
 
   @Post("import/preview")
+  @UseGuards(ExcelAccessGuard)
   @UseInterceptors(FileInterceptor("file", excelUploadOptions()))
   importPreview(@Req() request: AppRequest, @UploadedFile() file: Express.Multer.File) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.preview(request.restaurant!.id, file);
   }
 
   @Post("import")
+  @UseGuards(ExcelAccessGuard)
   @UseInterceptors(FileInterceptor("file", excelUploadOptions()))
   importProducts(@Req() request: AppRequest, @UploadedFile() file: Express.Multer.File) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.import(request.restaurant!.id, request.user?.sub, file);
   }
 
@@ -157,12 +158,6 @@ export class ProductsController {
   delete(@Req() request: AppRequest, @Param("id") id: string) {
     requireRestaurantPermission(request, "product.create");
     return this.productsService.delete(request.restaurant!.id, id);
-  }
-
-  private assertCanUseExcel(request: AppRequest) {
-    if (request.user?.role !== "SUPER_ADMIN") {
-      throw new ForbiddenException("Only admins can use product Excel import/export");
-    }
   }
 
   private assertCanManageConfiguration(request: AppRequest) {

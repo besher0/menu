@@ -91,6 +91,7 @@ export function canUseRestaurant(restaurant: StoredRestaurant | null | undefined
 }
 
 export function resolveStoredRestaurant(session = getBrowserSession()): StoredRestaurant | null {
+  if (!session) return null;
   const stored = getStoredRestaurant();
 
   if (canUseRestaurant(stored, session)) {
@@ -112,7 +113,7 @@ export function setStoredRestaurant(restaurant: { id: string; slug: string; name
     return false;
   }
 
-  if (!canUseRestaurant(restaurant)) {
+  if (!getBrowserSession() || !canUseRestaurant(restaurant)) {
     return false;
   }
 

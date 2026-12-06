@@ -1,3 +1,4 @@
+import { readOrderingPolicy } from "./ordering-policy";
 import { publicBranchProductFilter } from "./public-branch-scope";
 import { checkoutSigningKey } from "../../common/security/production-config";
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
@@ -207,30 +208,9 @@ export class PublicWhatsappCheckoutService {
       `;
       const restaurant = restaurants[0];
       if (!restaurant) throw new NotFoundException("Restaurant not found");
-      const subscriptions = await tx.$queryRaw<{ planId: string; status: string }[]>`
-        SELECT "planId", "status" FROM "RestaurantSubscription" WHERE "restaurantId" = ${restaurant.id} FOR SHARE
-      `;
-      const subscription = subscriptions[0];
-      if (!subscription) throw new ForbiddenException({ error: "WHATSAPP_CAPABILITY_UNAVAILABLE" });
-      const features = await tx.$queryRaw<{ key: string; enabled: boolean }[]>`
-        SELECT "key", "enabled" FROM "SubscriptionFeature"
-        WHERE "planId" = ${subscription.planId}
-          AND "key" IN ('CART_ORDERING', 'WHATSAPP_ORDERING', 'PRODUCT_CONFIGURATION') FOR SHARE
-      `;
-      const enabled = (key: string) => features.some((feature) => feature.key === key && feature.enabled);
-      if (!(["ACTIVE", "TRIALING"].includes(subscription.status) && enabled("WHATSAPP_ORDERING") && enabled("CART_ORDERING"))) {
-        throw new ForbiddenException({ error: "WHATSAPP_CAPABILITY_UNAVAILABLE" });
-      }
-      const themeRows = await tx.$queryRaw<{ settings: unknown }[]>`
-        SELECT "settings" FROM "RestaurantThemeSettings" WHERE "restaurantId" = ${restaurant.id} FOR SHARE
-      `;
-      const settings = themeRows[0]?.settings;
+      const { settings, configurationEnabled } = await readOrderingPolicy(tx, restaurant.id);
       const dashboardSettings = settings && typeof settings === "object" && !Array.isArray(settings)
         ? (settings as { dashboardSettings?: unknown }).dashboardSettings : undefined;
-      if (settings && typeof settings === "object" && !Array.isArray(settings)
-        && (settings as { publicUi?: { whatsappOrderingEnabled?: unknown } }).publicUi?.whatsappOrderingEnabled === false) {
-        throw new ForbiddenException({ error: "WHATSAPP_ORDERING_DISABLED", message: "WhatsApp ordering is disabled for this menu." });
-      }
       if (settings && typeof settings === "object" && !Array.isArray(settings)
         && (settings as { dashboardSettings?: { showPrices?: unknown } }).dashboardSettings?.showPrices === false) {
         throw new ForbiddenException({ error: "WHATSAPP_PRICES_HIDDEN", message: "WhatsApp checkout is unavailable while menu prices are hidden." });
@@ -263,7 +243,7 @@ export class PublicWhatsappCheckoutService {
         configurationVersion: true, isActive: true, isAvailable: true, deletedAt: true
       } });
       const needsNetwork = request.items.some((line) => line.mode === "NETWORK");
-      const capability = needsNetwork ? enabled("PRODUCT_CONFIGURATION") : false;
+      const capability = needsNetwork && configurationEnabled;
       if (needsNetwork && !capability) throw new ForbiddenException({ error: "PRODUCT_CONFIGURATION_CAPABILITY_UNAVAILABLE" });
       const preparedCatalog = preparePublicConfigurationCatalog({ restaurantId: restaurant.id, currency: restaurant.currency, catalogProducts: catalog, capabilityEnabled: capability });
       const lineErrors: { lineId: string; code: string; issues: { code: string; path: string; message: string }[] }[] = [];

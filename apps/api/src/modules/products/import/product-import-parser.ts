@@ -93,7 +93,10 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
   const fallbackMoodOptionRecords = normalizeMoodOptions(fallbackMoodOptions);
   const moodOptionRecords = fallbackMoodOptionRecords.length ? fallbackMoodOptionRecords : workbookMoodOptions;
   const moodOptions = moodOptionRecords.map((item) => item.key);
-  if (workbook.getWorksheet("__meta") && !workbookMoodOptions.length) {
+  const meta = workbook.getWorksheet("__meta");
+  const emptyMoodTemplate = !fallbackMoodOptionRecords.length && meta?.actualRowCount === 1
+    && meta.getCell("A1").text === "templateVersion" && meta.getCell("B1").text === "1";
+  if (meta && !workbookMoodOptions.length && !emptyMoodTemplate) {
     globalErrors.push("بيانات المزاج داخل النموذج غير موجودة. حمّل النموذج من الداشبورد واستخدمه للاستيراد.");
   }
 

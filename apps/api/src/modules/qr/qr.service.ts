@@ -299,6 +299,10 @@ export class QrService {
       throw new BadRequestException("Target URL is required");
     }
 
+    if (value.includes("\\") || /[\u0000-\u001f\u007f]/u.test(value)) {
+      throw new BadRequestException("Target URL is invalid");
+    }
+
     if (value === "main-menu") {
       return value;
     }

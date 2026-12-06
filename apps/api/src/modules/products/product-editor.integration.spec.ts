@@ -87,7 +87,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
         "menu-products.png", "product-detail.png", "categories-shawarma.png"].map((file, sortOrder) => ({ url: "/assets/public/" + file, sortOrder })) }
     } });
     await prisma.subscriptionPlan.create({ data: { id: "editor-plan", name: "Synthetic", key: "editor-test",
-      features: { create: ["PRODUCT_CONFIGURATION", "PRODUCT_IMAGES", "PRODUCT_3D_VIEWER", "PRODUCT_VR_VIEWER", "WHATSAPP_ORDERING"].map(key => ({ key, enabled: true })) } } });
+      features: { create: ["PRODUCT_CONFIGURATION", "PRODUCT_IMAGES", "PRODUCT_3D_VIEWER", "PRODUCT_VR_VIEWER", "CART_ORDERING", "WHATSAPP_ORDERING"].map(key => ({ key, enabled: true })) } } });
     await prisma.restaurantSubscription.create({ data: { restaurantId: "editor-r1", planId: "editor-plan", status: "ACTIVE", startsAt: new Date() } });
     await prisma.ingredientLibraryItem.create({ data: { id: "editor-ingredient", adminName: "cheese", adminNameNormalized: "editor-cheese", displayName: "جبن" } });
     await prisma.mealDetailLibraryItem.createMany({ data: [

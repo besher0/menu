@@ -90,6 +90,7 @@ export class PublicMenuController {
   }
 
   @Post(":restaurantSlug/orders/whatsapp")
+  @Header("Cache-Control", "private, no-store")
   createWhatsappOrder(
     @Param("restaurantSlug") restaurantSlug: string,
     @Body() dto: CreateWhatsappOrderDto
