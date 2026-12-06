@@ -21,7 +21,8 @@
 .grid small b { color: #2e353a; }
 .grid .tag { border-radius: 100px; padding: 3px 8px; background: #e9f6ee; color: #28764b; font-size: 11px; }
 .grid footer { margin-top: auto; width: 100%; gap: 4px; flex-wrap: nowrap; }
-.grid button { flex: 1; font-size: 11px; line-height: 1.5; border: 1px solid #d6dbdb; background: white; color: inherit; border-radius: 6px; padding: 5px 4px; }
+.grid button { flex: 1 1 0; min-width: 0; white-space: nowrap; font-size: 11px; line-height: 1.5; border: 1px solid #d6dbdb; background: white; color: inherit; border-radius: 6px; padding: 5px 4px; }
+.grid .deleteAction { color: #a42525; }
 .library > p[role=status] { text-align: center; border: 1px dashed #d6dbdb; background: white; border-radius: 12px; padding: 35px; }
 .dialog { position: fixed; inset: 0; margin: auto; width: min(520px,calc(100% - 40px)); max-height: 90vh; box-sizing: border-box; border: 0; border-radius: 15px; padding: 22px; background: white; color: #2e353a; }
 .dialog::backdrop { background: #17282bbb; }
@@ -36,3 +37,10 @@
 .preview img { width: 100%; height: 100%; object-fit: contain; }
 .dialog footer { justify-content: flex-end; gap: 10px; margin-top: 8px; }
 .dialog [role=alert] { background: #fff4e6; color: #834f14; border-radius: 9px; padding: 12px; margin: 0; }
+.dialog .deleteConfirm { background: #a42525; border-color: #a42525; color: white; }
+.dialog .deleteConfirm:disabled { opacity: .58; cursor: default; }
+.deleteAction:focus-visible, .dialog footer button:focus-visible { outline: 2px solid #3d7a7c; outline-offset: 2px; }
+@media (hover: hover) {
+  .grid .deleteAction:hover { background: #fbefef; }
+  .dialog .deleteConfirm:enabled:hover { background: #832121; }
+}

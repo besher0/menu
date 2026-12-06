@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Inject, Param, Patch, Post, Query, UseGuards } from "@nestjs/common";
 import { GlobalRoles } from "../../common/global-role.decorator";
 import { GlobalRoleGuard } from "../../common/guards/global-role.guard";
 import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
@@ -106,6 +106,17 @@ export class AdminController {
     return this.productLibrary.deleteIngredient(marketId, id);
   }
 
+  @Get("library/ingredients/:id/permanent")
+  @Header("Cache-Control", "no-store")
+  previewIngredientDeletion(@Query("marketId") marketId: string, @Param("id") id: string) {
+    return this.productLibrary.previewPermanentDeletion(marketId, "ingredient", id);
+  }
+
+  @Delete("library/ingredients/:id/permanent")
+  permanentlyDeleteIngredient(@Query("marketId") marketId: string, @Param("id") id: string, @Body("token") token: unknown) {
+    return this.productLibrary.permanentlyDelete(marketId, "ingredient", id, token);
+  }
+
   @Get("library/meal-details")
   libraryMealDetails(@Query("marketId") marketId: string) {
     return this.productLibrary.listMealDetails(marketId, { includeInactive: true });
@@ -124,5 +135,16 @@ export class AdminController {
   @Delete("library/meal-details/:id")
   deleteLibraryMealDetail(@Query("marketId") marketId: string, @Param("id") id: string) {
     return this.productLibrary.deleteMealDetail(marketId, id);
+  }
+
+  @Get("library/meal-details/:id/permanent")
+  @Header("Cache-Control", "no-store")
+  previewDetailDeletion(@Query("marketId") marketId: string, @Param("id") id: string) {
+    return this.productLibrary.previewPermanentDeletion(marketId, "detail", id);
+  }
+
+  @Delete("library/meal-details/:id/permanent")
+  permanentlyDeleteDetail(@Query("marketId") marketId: string, @Param("id") id: string, @Body("token") token: unknown) {
+    return this.productLibrary.permanentlyDelete(marketId, "detail", id, token);
   }
 }

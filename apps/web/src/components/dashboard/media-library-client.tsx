@@ -13,13 +13,15 @@ type Kind = keyof typeof kinds;
 type Item = { id: string; adminName: string; displayName: string; isActive: boolean; updatedAt: string;
   imageUrl?: string | null; iconUrl?: string | null; icon?: string; valueType?: "VALUE" | "PRESENCE" };
 type Editing = { kind: Kind; item?: Item; action: "edit" | "status" };
+type Deleting = { kind: Kind; item: Item; trigger: HTMLButtonElement };
+type DeletionPreview = { name: string; linkedProductCount: number; token: string };
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await dashboardFetch(API_URL + path, { ...options, cache: "no-store", headers: { ...authHeaders(), ...options.headers } });
   const json = await response.json().catch(() => null);
   if (!response.ok) {
     const msg = json?.message ?? json?.error?.message;
-    throw new Error(Array.isArray(msg) ? msg.join("، ") : typeof msg === "string" ? msg : "تعذّر إتمام الطلب.");
+    throw Object.assign(new Error(Array.isArray(msg) ? msg.join("، ") : typeof msg === "string" ? msg : "تعذّر إتمام الطلب."), { status: response.status });
   }
   return json?.data ?? json;
 }
@@ -29,6 +31,85 @@ function Picture({ item, kind }: { item: Item; kind: Kind }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const Icon = icons[item.icon as keyof typeof icons]?.[0] ?? Utensils;
   return <div className={styles.visual}>{url && failedUrl !== url ? <img src={url} alt={item.displayName} onError={()=>setFailedUrl(url)}/> : kind === "ingredients" ? <span aria-hidden>▣</span> : <Icon aria-hidden size={32}/>}</div>;
+}
+
+function DeleteDefinitionDialog({ target, marketId, close, deleted }: {
+  target: Deleting; marketId: string; close(): void; deleted(): void;
+}) {
+  const [preview, setPreview] = useState<DeletionPreview>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reviewAgain, setReviewAgain] = useState(false);
+  const lock = useRef(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const path = "/admin/library/" + target.kind + "/" + encodeURIComponent(target.item.id) +
+    "/permanent?marketId=" + encodeURIComponent(marketId);
+
+  useEffect(() => {
+    const node = dialog.current!;
+    const controller = new AbortController();
+    node.showModal();
+    cancel.current?.focus();
+    request<DeletionPreview>(path, { signal: controller.signal }).then(setPreview).catch(e => {
+      if (!controller.signal.aborted) setError(e.message);
+    });
+    return () => { controller.abort(); node.close(); };
+  }, [path]);
+
+  async function remove() {
+    if (!preview || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await request(path, { method: "DELETE", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: preview.token }) });
+      deleted();
+    } catch (e) {
+      if ((e as {status?: number}).status === 409) {
+        setPreview(undefined);
+        try {
+          setPreview(await request<DeletionPreview>(path));
+          setReviewAgain(true);
+        } catch (refreshError) {
+          setError(refreshError instanceof Error ? refreshError.message : "تعذّر تحديث الارتباطات.");
+        }
+      } else {
+        setError(e instanceof Error ? e.message : "تعذّر حذف العنصر.");
+      }
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function dismiss() {
+    if (lock.current) return;
+    dialog.current?.close();
+    target.trigger.focus();
+    close();
+  }
+
+  const count = preview?.linkedProductCount ?? 0;
+  return <dialog ref={dialog} className={styles.dialog} dir="rtl" aria-labelledby="delete-library-title"
+    aria-describedby="delete-library-impact" onCancel={event => { event.preventDefault(); dismiss(); }}>
+    <h2 id="delete-library-title">حذف «{preview?.name ?? target.item.displayName}» نهائيًا</h2>
+    <div id="delete-library-impact" aria-live="polite">
+      {reviewAgain && preview && <p>تغيّرت الارتباطات. راجع العدد الحالي ثم أكّد مجددًا.</p>}
+      {preview ? <p>{count > 0
+        ? <>هذا العنصر مستخدم في <strong>{count}</strong> صنفًا. سيؤدي حذفه إلى إزالته من هذه الأصناف دون حذف الأصناف نفسها. لا يمكن التراجع عن هذا الإجراء.</>
+        : "هل تريد حذف هذا العنصر نهائيًا؟ لا يمكن التراجع عن هذا الإجراء."}</p>
+        : !error && <p>جارٍ فحص ارتباطات العنصر…</p>}
+    </div>
+    {error && <p role="alert">{error}</p>}
+    <footer>
+      <button ref={cancel} type="button" disabled={busy} onClick={dismiss}>إلغاء</button>
+      <button type="button" className={styles.deleteConfirm} disabled={!preview || busy} onClick={remove}>
+        {busy ? "جارٍ الحذف…" : "حذف نهائي"}
+      </button>
+    </footer>
+  </dialog>;
 }
 
 function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string; editing: Editing; close(): void; saved(item: Item): void }) {
@@ -131,6 +212,7 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
   const [errors, setErrors] = useState<Partial<Record<Kind, string>>>({});
   const [revision, refresh] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
+  const [deleting, setDeleting] = useState<Deleting | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     setCatalog({});
@@ -170,12 +252,18 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
       <Picture item={item} kind={kind}/><h3>{item.displayName}</h3>
       {kind === "ingredients" && <small><b>الاسم الإداري:</b> {item.adminName}</small>}
       {kind === "meal-details" && item.valueType === "PRESENCE" && <small className={styles.tag}>صفة وجودية</small>}
-      {admin && <footer><button onClick={()=>setEditing({kind,item,action:"edit"})}>تعديل</button><button onClick={()=>setEditing({kind,item,action:"status"})}>{active ? "أرشفة" : "استعادة"}</button></footer>}
+      {admin && <footer>
+        <button onClick={()=>setEditing({kind,item,action:"edit"})}>تعديل</button>
+        <button onClick={()=>setEditing({kind,item,action:"status"})}>{active ? "أرشفة" : "استعادة"}</button>
+        <button className={styles.deleteAction} onClick={event=>setDeleting({kind,item,trigger:event.currentTarget})}>حذف</button>
+      </footer>}
     </article>)}</div> : <p role="status">{search ? "لا توجد نتائج مطابقة." : active ? "لا توجد عناصر نشطة." : "لا توجد عناصر مؤرشفة."}</p>}
     {admin && kind === "ingredients" && importNotice && <p role="status">{importNotice}</p>}
     {admin && kind === "ingredients" && importOpen && <WorkbookImportModal ingredientMarket={marketId}
       onClose={()=>setImportOpen(false)} onImported={count=>{setImportOpen(false);setImportNotice(count ? "تمت إضافة "+count+" مكون." : "لا توجد مكونات جديدة.");refresh(r=>r+1);}}/>}
     {editing && <DefinitionDialog marketId={marketId} editing={editing} close={close} saved={()=>{setActive(editing.action === "status" ? !editing.item?.isActive : editing.item?.isActive ?? true);close();}}/>}
+    {deleting && <DeleteDefinitionDialog marketId={marketId} target={deleting} close={()=>setDeleting(null)}
+      deleted={()=>{setDeleting(null);refresh(r=>r+1);}}/>}
   </section>;
 }
 

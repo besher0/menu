@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { UpsertIngredientLibraryItemDto } from "./dto/upsert-ingredient-library-item.dto";
 import { UpsertMealDetailLibraryItemDto } from "./dto/upsert-meal-detail-library-item.dto";
+import { permanentLibraryDelete } from "./library-permanent-delete";
 
 export type IngredientSnapshot = {
   libraryId: string;
@@ -230,6 +231,14 @@ export class ProductLibraryService {
       this.handleDatabaseError(error);
       throw error;
     }
+  }
+
+  previewPermanentDeletion(marketId: string, kind: "ingredient" | "detail", id: string) {
+    return permanentLibraryDelete(this.prisma, marketId, kind, id);
+  }
+
+  permanentlyDelete(marketId: string, kind: "ingredient" | "detail", id: string, token: unknown) {
+    return permanentLibraryDelete(this.prisma, marketId, kind, id, { token });
   }
 
   async resolveIngredientSnapshots(marketId: string, adminNames: string[]) {

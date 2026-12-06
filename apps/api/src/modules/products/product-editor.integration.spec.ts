@@ -1104,6 +1104,170 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     await verifyExcelRoundTrip(prisma, origin, owner, editor, new PublicMenuService(prisma as never, flags, { get: () => undefined } as never));
   }, 90000);
 
+  it("permanently deletes only the confirmed library definition and its recognized links", async () => {
+    const previousMarket = process.env.ORDERSAWA_LIBRARY_MARKET_ID;
+    process.env.ORDERSAWA_LIBRARY_MARKET_ID = "market-a";
+    try {
+      const call = (path: string, method = "GET", token = admin, body?: object, market = "market-a") =>
+        fetch(origin + "/admin/library/" + path + "?marketId=" + market, {
+          method, headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: body && JSON.stringify(body),
+        });
+      const preview = async (path: string, count: number) => {
+        const response = await call(path);
+        expect(response.status).toBe(200);
+        const plan = (await response.json()).data;
+        expect(plan.linkedProductCount).toBe(count);
+        return { token: plan.token };
+      };
+      const add = async (kind: "ingredients" | "meal-details", name: string, extra: object = {}, market = "market-a") => {
+        const response = await call(kind, "POST", admin, { adminName: name, displayName: name, ...extra }, market);
+        expect(response.status).toBe(201);
+        return (await response.json()).data.id as string;
+      };
+      const unused = await add("ingredients", "مكون بلا ارتباط");
+      const unusedPath = "ingredients/" + unused + "/permanent";
+      expect((await call(unusedPath, "GET", owner)).status).toBe(403);
+      expect((await call(unusedPath, "DELETE", owner, {})).status).toBe(403);
+      expect((await call(unusedPath, "DELETE", admin, {})).status).toBe(400);
+      expect((await call(unusedPath, "GET", admin, undefined, "market-b")).status).toBe(409);
+      expect((await call(unusedPath, "DELETE", admin, await preview(unusedPath, 0))).status).toBe(200);
+
+      const name = "مكون اختبار الحذف";
+      const imageUrl = "/assets/public/demo-pizza-cheese.jpg";
+      const ingredient = await add("ingredients", name, { imageUrl });
+      const foreign = await add("ingredients", name, { imageUrl }, "market-b");
+      const keep = await add("ingredients", "مكون يبقى", { imageUrl });
+      const value = await add("meal-details", "تفصيل للقيمة", { valueType: "VALUE", iconUrl: imageUrl });
+      const presence = await add("meal-details", "تفصيل وجودي", { valueType: "PRESENCE" });
+      const ingredientLink = { libraryId: ingredient, name };
+      const keepLink = { libraryId: keep, name: "مكون يبقى" };
+      const valueLink = { libraryId: value, label: "تفصيل للقيمة", value: "500", icon: "utensils" };
+      const presenceLink = { libraryId: presence, label: "تفصيل وجودي", value: "", icon: "utensils" };
+      const p1 = "fc05-linked-1", p2 = "fc05-linked-2", p3 = "fc05-foreign";
+      await prisma.restaurant.create({ data: { id: "fc05-restaurant", slug: "fc05-restaurant", name: "Synthetic FC05", marketId: "market-a" } });
+      await prisma.product.create({ data: {
+        id: p1, restaurantId: "editor-r1", categoryId: "editor-c1", slug: p1, name: p1, description: "Preserved",
+        basePrice: "10", configurationTree: config(p1), configurationVersion: 1,
+        ingredients: { items: [ingredientLink, keepLink, ingredientLink], other: "keep" },
+        nutrition: { details: [valueLink], items: [presenceLink], weight: 5 },
+        images: { create: { url: imageUrl, sortOrder: 0 } },
+      } });
+      await prisma.product.createMany({ data: [
+        { id: p2, restaurantId: "fc05-restaurant", slug: p2, name: p2, basePrice: "400", ingredients: [ingredientLink],
+          nutrition: [valueLink], deletedAt: new Date() },
+        { id: p3, restaurantId: "editor-r2", slug: p3, name: p3, basePrice: "400",
+          ingredients: [{ libraryId: foreign, name }] },
+      ] });
+      const order = await prisma.order.create({ data: {
+        restaurantId: "editor-r1", status: "SENT_TO_WHATSAPP", totalAmount: "10", currency: "SYP",
+        whatsappMessage: "Historical order", cartSnapshot: { ingredients: [ingredientLink] },
+      } });
+      const readProduct = (id = p1) => prisma.product.findUniqueOrThrow({ where: { id }, include: { images: true } });
+      const before = await readProduct();
+      const beforeForeign = await readProduct(p3);
+      const staleEditor = await existing(p1);
+      const excelHeaders = { authorization: "Bearer " + owner, "x-restaurant-id": "editor-r1" };
+      const template = await fetch(origin + "/dashboard/products/import/template", { headers: excelHeaders });
+      expect(template.status).toBe(200);
+      const oldWorkbook = new ExcelJS.Workbook();
+      await oldWorkbook.xlsx.load(Buffer.from(await template.arrayBuffer()) as never);
+      oldWorkbook.getWorksheet("Products")!.getRow(2).values = ["", "FC05 Excel ID", "One", 100, "", false, false, "", "", "", "old-id"];
+      oldWorkbook.getWorksheet("Products")!.getRow(3).values = ["", "FC05 Excel name", "One", 100, "", false, false, "", name, "", "old-name"];
+      oldWorkbook.getWorksheet("Selections")!.addRow(["old-id", "INGREDIENT", ingredient, ""]);
+      const excelForm = new FormData();
+      excelForm.append("file", new Blob([Buffer.from(await oldWorkbook.xlsx.writeBuffer()) as never]), "before-fc05.xlsx");
+      const publicPath = origin + "/public/menus/editor-r1/products";
+      const publicBefore = await fetch(publicPath);
+      expect((await publicBefore.text())).toContain(name);
+      const ingredientPath = "ingredients/" + ingredient + "/permanent";
+      const oldPlan = await preview(ingredientPath, 2);
+      expect(await readProduct()).toEqual(before);
+      await prisma.product.update({ where: { id: p2 }, data: { ingredients: [] } });
+      expect((await call(ingredientPath, "DELETE", admin, oldPlan)).status).toBe(409);
+      const onePlan = await preview(ingredientPath, 1);
+      await prisma.product.update({ where: { id: p2 }, data: { ingredients: [ingredientLink] } });
+      expect((await call(ingredientPath, "DELETE", admin, onePlan)).status).toBe(409);
+      const currentPlan = await preview(ingredientPath, 2);
+      await prisma.$executeRawUnsafe(`CREATE FUNCTION fc05_fail_delete() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'FC05 atomic rollback test'; END; $$`);
+      await prisma.$executeRawUnsafe(`CREATE TRIGGER fc05_rollback BEFORE DELETE ON "IngredientLibraryItem"
+        FOR EACH ROW WHEN (OLD.id IS NOT NULL) EXECUTE FUNCTION fc05_fail_delete()`);
+      try {
+        expect((await call(ingredientPath, "DELETE", admin, currentPlan)).status).toBe(500);
+        expect(await readProduct()).toEqual(before);
+        expect(await prisma.ingredientLibraryItem.count({ where: { id: ingredient } })).toBe(1);
+      } finally {
+        await prisma.$executeRawUnsafe('DROP TRIGGER fc05_rollback ON "IngredientLibraryItem"');
+        await prisma.$executeRawUnsafe("DROP FUNCTION fc05_fail_delete()");
+      }
+
+      expect((await call(ingredientPath, "DELETE", admin, currentPlan)).status).toBe(200);
+      expect((await put(p1, staleEditor)).status).toBe(409);
+      const editorAfter = await editor.read("editor-r1", p1);
+      expect(editorAfter.product.ingredients.map(row => row.libraryId)).toEqual([keep]);
+      expect((await readProduct(p2)).ingredients).toEqual([]);
+      expect(await readProduct(p3)).toEqual(beforeForeign);
+      expect(await prisma.order.findUniqueOrThrow({ where: { id: order.id } })).toEqual(order);
+      const oldTag = publicBefore.headers.get("etag");
+      expect(oldTag).toBeTruthy();
+      const publicAfter = await fetch(publicPath, { headers: { "If-None-Match": oldTag! } });
+      expect(publicAfter.status).toBe(200);
+      expect(publicAfter.headers.get("etag")).not.toBe(oldTag);
+      expect(await publicAfter.text()).not.toContain(name);
+      const excelPreview = await fetch(origin + "/dashboard/products/import/preview", {
+        method: "POST", headers: excelHeaders, body: excelForm,
+      });
+      expect(excelPreview.status).toBe(201);
+      const excelIssues = (await excelPreview.json()).data.issues;
+      expect(excelIssues).toEqual(expect.arrayContaining([
+        expect.objectContaining({ sheet: "Selections", cell: "C2" }),
+        expect.objectContaining({ sheet: "Products", cell: "I3" }),
+      ]));
+
+      const detailPath = "meal-details/" + value + "/permanent";
+      expect((await call(detailPath, "DELETE", admin, await preview(detailPath, 2))).status).toBe(200);
+      expect((await call("meal-details/" + presence, "PATCH", admin, { isActive: false })).ok).toBe(true);
+      expect((await editor.read("editor-r1", p1)).product.mealDetails).toEqual([]);
+      expect((await readProduct()).nutrition).toEqual({ details: [], items: [presenceLink], weight: 5 });
+      expect((await call("meal-details/" + presence, "PATCH", admin, { isActive: true })).ok).toBe(true);
+      expect((await call("meal-details/" + presence, "PATCH", admin, { isActive: false })).ok).toBe(true);
+      const presencePath = "meal-details/" + presence + "/permanent";
+      expect((await call(presencePath, "DELETE", admin, await preview(presencePath, 1))).status).toBe(200);
+      const after = await readProduct();
+      expect(after).toEqual({ ...before, updatedAt: after.updatedAt, editVersion: before.editVersion + 3,
+        ingredients: { items: [keepLink], other: "keep" }, nutrition: { details: [], items: [], weight: 5 } });
+      for (const id of [ingredient, value, presence]) {
+        const refs = await prisma.$queryRaw<{ total: number }[]>`
+          SELECT count(*)::int AS total FROM "Product" p
+          WHERE jsonb_path_exists(to_jsonb(p), 'lax $.**.libraryId ? (@ == $id)', jsonb_build_object('id', ${id}::text))`;
+        expect(refs[0].total).toBe(0);
+      }
+      expect(await add("ingredients", name)).not.toBe(ingredient);
+      expect(await readProduct()).toEqual(after);
+
+      const raceId = await add("ingredients", "مكون اختبار التزامن");
+      const racePath = "ingredients/" + raceId + "/permanent";
+      const racePlan = await preview(racePath, 0);
+      const input = draft("FC05 concurrent product");
+      input.product.ingredients = [{ libraryId: raceId, name: "مكون اختبار التزامن" }];
+      const [remove, link] = await Promise.all([
+        call(racePath, "DELETE", admin, racePlan),
+        put("fc05-concurrent-product", input),
+      ]);
+      expect([200, 409]).toContain(remove.status);
+      if (remove.ok) {
+        expect(link.ok).toBe(false);
+        expect(await prisma.product.count({ where: { id: "fc05-concurrent-product" } })).toBe(0);
+      } else {
+        expect(await prisma.ingredientLibraryItem.count({ where: { id: raceId } })).toBe(1);
+      }
+    } finally {
+      if (previousMarket === undefined) delete process.env.ORDERSAWA_LIBRARY_MARKET_ID;
+      else process.env.ORDERSAWA_LIBRARY_MARKET_ID = previousMarket;
+    }
+  }, 45_000);
+
   it("plans, removes, verifies and restores only proven links in a disposable database", async () => {
     const productId="cleanup-mixed";
     const lib=await prisma.ingredientLibraryItem.create({data:{ marketId:null, id:"a2-old-mint",adminName:"نعنع",adminNameNormalized:"نعنع",displayName:"نعنع"}});
