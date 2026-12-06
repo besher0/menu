@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { Loader2, MapPin, Plus, QrCode, RefreshCcw, Trash2 } from "lucide-react";
-import { authHeaders } from "@/lib/session";
+import { dashboardFetch, authHeaders } from "@/lib/session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -39,7 +39,7 @@ export function BranchesClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/branches`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/branches`, {
         headers: authHeaders()
       });
 
@@ -62,7 +62,7 @@ export function BranchesClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/branches`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/branches`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -95,7 +95,7 @@ export function BranchesClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/branches/${id}`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/branches/${id}`, {
         method: "DELETE",
         headers: authHeaders()
       });

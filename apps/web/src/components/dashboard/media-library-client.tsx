@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Archive, ArrowUpFromLine, Pencil, Plus, Search, Leaf, Utensils, Scale, Heart, Flame, Wheat, Drumstick, Beef, Clock3, Star, Sparkles } from "lucide-react";
-import { authHeaders, getBrowserSession } from "@/lib/session";
+import { dashboardFetch, authHeaders, getBrowserSession } from "@/lib/session";
 import styles from "./media-library.module.css";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
@@ -14,7 +14,7 @@ type Item = { id: string; adminName: string; displayName: string; isActive: bool
 type Editing = { kind: Kind; item?: Item; action: "edit" | "status" };
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(API_URL + path, { ...options, cache: "no-store", headers: { ...authHeaders(), ...options.headers } });
+  const response = await dashboardFetch(API_URL + path, { ...options, cache: "no-store", headers: { ...authHeaders(), ...options.headers } });
   const json = await response.json().catch(() => null);
   if (!response.ok) {
     const msg = json?.message ?? json?.error?.message;

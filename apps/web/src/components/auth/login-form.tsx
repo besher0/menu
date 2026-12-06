@@ -1,144 +1,81 @@
 "use client";
 
-import { FormEvent, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Lock, Mail, Utensils } from "lucide-react";
-
-type LoginResponse = {
-  data?: {
-    accessToken: string;
-    user: {
-      id: string;
-      email: string;
-      name?: string | null;
-      role: "SUPER_ADMIN" | "USER";
-    };
-    memberships: Array<{
-      role: string;
-      restaurant: {
-        id: string;
-        name: string;
-        slug: string;
-      };
-    }>;
-  };
-  message?: string;
-  error?: string;
-};
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
-const LOGIN_TIMEOUT_MS = 12000;
-
-async function readLoginResponse(response: Response): Promise<LoginResponse> {
-  const text = await response.text();
-
-  if (!text) {
-    return {};
-  }
-
-  try {
-    return JSON.parse(text) as LoginResponse;
-  } catch {
-    return { message: text };
-  }
-}
+import { FormEvent, useEffect, useRef, useState } from "react";
+import { ArrowLeft, LoaderCircle, Utensils } from "lucide-react";
+import { saveBrowserSession, type BrowserSession } from "@/lib/session";
+import { API_URL } from "@/lib/client-api";
+import styles from "./login-form.module.css";
 
 export function LoginForm() {
-  const router = useRouter();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
-  const [message, setMessage] = useState("");
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef(false);
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  useEffect(() => {
+    const reason = new URLSearchParams(location.search).get("reason");
+    if (reason === "expired") setNotice("انتهت جلسة تسجيل الدخول، يرجى تسجيل الدخول من جديد.");
+    if (reason === "changed") setNotice("تغيّر الحساب في تبويب آخر. سجّل الدخول للمتابعة.");
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setStatus("loading");
-    setMessage("");
-
+    if (pending.current) return;
+    const form = new FormData(event.currentTarget);
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
-      const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), LOGIN_TIMEOUT_MS);
-      const response = await fetch(`${API_URL}/auth/login`, {
+      const response = await fetch(API_URL + "/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-        signal: controller.signal
+        body: JSON.stringify({ email: String(form.get("email")).trim(), password: form.get("password") }),
+        signal: controller.signal,
+        cache: "no-store"
       });
-      window.clearTimeout(timeout);
-
-      const payload = await readLoginResponse(response);
       if (!response.ok) {
-        throw new Error(payload.message ?? payload.error ?? "تعذر تسجيل الدخول. تأكد من تشغيل الـ API وقاعدة البيانات.");
+        setError(response.status === 401 ? "البريد الإلكتروني أو كلمة المرور غير صحيحة."
+          : response.status === 429 ? "محاولات دخول كثيرة. حاول بعد قليل."
+          : "تعذّر تسجيل الدخول الآن. حاول مجددًا.");
+        return;
       }
-
-      const session = payload.data;
-
-      if (!session?.accessToken) {
-        throw new Error("رد تسجيل الدخول غير مكتمل.");
+      const { data } = await response.json() as { data?: BrowserSession };
+      if (!data?.accessToken || !data.user?.id || !Array.isArray(data.memberships)) {
+        setError("تعذّر بدء جلسة الدخول. حاول مجددًا.");
+        return;
       }
-
-      window.localStorage.setItem("menu-builder-session", JSON.stringify(session));
-      const firstRestaurant = session.memberships[0]?.restaurant;
-      if (firstRestaurant) {
-        window.localStorage.setItem("menu-builder-restaurant", JSON.stringify(firstRestaurant));
-      }
-
-      router.push(session.user.role === "SUPER_ADMIN" ? "/admin" : "/dashboard");
-    } catch (error) {
-      setStatus("error");
-      const detail = error instanceof DOMException && error.name === "AbortError"
-        ? "انتهت مهلة تسجيل الدخول. غالباً قاعدة البيانات لا ترد حالياً."
-        : error instanceof Error ? error.message : "حدث خطأ غير متوقع.";
-      setMessage(`${detail} تأكد من تشغيل API على ${API_URL} ومن اتصال قاعدة البيانات.`);
+      saveBrowserSession(data, form.get("remember") === "on");
+      window.location.replace(data.user.role === "SUPER_ADMIN" ? "/admin" : "/dashboard");
+    } catch {
+      setError(controller.signal.aborted ? "انتهت مهلة الاتصال. حاول مجددًا." : "تعذّر إكمال تسجيل الدخول. تحقق من اتصالك وحاول مجددًا.");
+    } finally {
+      clearTimeout(timeout);
+      pending.current = false;
+      setBusy(false);
     }
   }
 
-  return (
-    <div className="login-shell">
-      <section className="login-panel">
-        <div className="login-brand">
-          <span>
-            <Utensils size={38} />
-          </span>
-          <div>
-            <h1>Restaurant Menu Builder</h1>
-            <p>لوحة إدارة المطاعم والمنيو الذكي</p>
-          </div>
-        </div>
-
-        <form onSubmit={handleSubmit} className="login-form">
-          <label>
-            <span>البريد الإلكتروني</span>
-            <div>
-              <Mail size={20} />
-              <input value={email} onChange={(event) => setEmail(event.target.value)} type="email" />
-            </div>
-          </label>
-
-          <label>
-            <span>كلمة المرور</span>
-            <div>
-              <Lock size={20} />
-              <input value={password} onChange={(event) => setPassword(event.target.value)} type="password" />
-            </div>
-          </label>
-
-          {message ? <p className="login-error">{message}</p> : null}
-
-          <button type="submit" disabled={status === "loading"}>
-            {status === "loading" ? "جار تسجيل الدخول..." : "تسجيل الدخول"}
-          </button>
-        </form>
-
-      </section>
-
-      <section className="login-preview">
-        <img src="/assets/public/menu-home.png" alt="Abo Malek menu preview" />
-        <div>
-          <b>المنيو الخاص بك جاهز للبناء</b>
-          <span>ابدأ بإضافة مطعمك الحقيقي ثم المنتجات والفروع والثيم.</span>
-        </div>
-      </section>
-    </div>
-  );
+  return <main className={styles.page} dir="rtl" lang="ar">
+    <section className={styles.card} aria-labelledby="login-title">
+      <div className={styles.brand}><Utensils size={23} strokeWidth={2} aria-hidden="true" /><bdi>OrderSawa</bdi></div>
+      <h1 id="login-title">الدخول إلى لوحة التحكم</h1>
+      {notice && <p className={styles.notice} role="status">{notice}</p>}
+      <form onSubmit={submit} aria-busy={busy}>
+        <label className={styles.field}>البريد الإلكتروني
+          <input name="email" type="email" autoComplete="username" dir="ltr" autoCapitalize="none" spellCheck={false} required />
+        </label>
+        <label className={styles.field}>كلمة المرور
+          <input name="password" type="password" autoComplete="current-password" dir="auto" required />
+        </label>
+        <label className={styles.remember}><input name="remember" type="checkbox" />أبقني مسجّل الدخول</label>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        <button type="submit" disabled={busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}
+          {busy ? <LoaderCircle size={18} aria-hidden="true" /> : <ArrowLeft size={18} aria-hidden="true" />}
+        </button>
+      </form>
+    </section>
+  </main>;
 }

@@ -26,7 +26,7 @@ import {
   SECTION_LABELS,
   defaultSectionSettings
 } from "@menu/shared";
-import { authHeaders, getBrowserSession, resolveStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, authHeaders, getBrowserSession, resolveStoredRestaurant } from "@/lib/session";
 import { SkeletonForm } from "@/components/ui/skeleton";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
@@ -147,7 +147,7 @@ export function MenuBuilderClient() {
       }
 
       try {
-        const response = await fetch(`${API_URL}/admin/restaurants`, {
+        const response = await dashboardFetch(`${API_URL}/admin/restaurants`, {
           headers: authHeaders(),
           cache: "no-store"
         });
@@ -181,7 +181,7 @@ export function MenuBuilderClient() {
       setMessage("");
 
       try {
-        const response = await fetch(`${API_URL}/dashboard/builder`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/builder`, {
           headers: selectedRestaurantHeaders(),
           cache: "no-store"
         });
@@ -230,7 +230,7 @@ export function MenuBuilderClient() {
     if (!selectedRestaurantId || selected?.type !== "HERO") return;
     const controller = new AbortController();
     const headers = selectedRestaurantHeaders();
-    void loadProductChoices((path, init) => fetch(API_URL + path, { ...init, headers, cache: "no-store" }), controller.signal)
+    void loadProductChoices((path, init) => dashboardFetch(API_URL + path, { ...init, headers, cache: "no-store" }), controller.signal)
       .then(rows => { if (!controller.signal.aborted) setProducts(rows); })
       .catch(() => { if (!controller.signal.aborted) setMessage("تعذر تحميل قائمة الأصناف."); });
     return () => controller.abort();
@@ -264,7 +264,7 @@ export function MenuBuilderClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/builder/sections`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/builder/sections`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -452,7 +452,7 @@ export function MenuBuilderClient() {
       body.append("type", "IMAGE");
       body.append("altText", selected.settings.title ?? file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: selectedRestaurantHeaders(),
         body
@@ -488,7 +488,7 @@ export function MenuBuilderClient() {
       body.append("type", "IMAGE");
       body.append("altText", selected.settings.adBanners?.[index]?.title ?? file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: selectedRestaurantHeaders(),
         body
@@ -524,7 +524,7 @@ export function MenuBuilderClient() {
       body.append("type", "IMAGE");
       body.append("altText", selected.settings.moodItems?.[index]?.label ?? file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: selectedRestaurantHeaders(),
         body
@@ -560,7 +560,7 @@ export function MenuBuilderClient() {
       body.append("type", "IMAGE");
       body.append("altText", selected.settings.moodItems?.[index]?.label ?? file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: selectedRestaurantHeaders(),
         body
@@ -605,7 +605,7 @@ export function MenuBuilderClient() {
       setMessage("");
 
       try {
-        const response = await fetch(`${API_URL}/dashboard/builder/sections/${selected.id}`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/builder/sections/${selected.id}`, {
           method: "DELETE",
           headers: selectedRestaurantHeaders()
         });
@@ -650,7 +650,7 @@ export function MenuBuilderClient() {
 
       await Promise.all(
         dirtySections.map((section) =>
-          fetch(API_URL + "/dashboard/builder/sections/" + section.id, {
+          dashboardFetch(API_URL + "/dashboard/builder/sections/" + section.id, {
             method: "PATCH",
             headers: {
               "Content-Type": "application/json",
@@ -670,7 +670,7 @@ export function MenuBuilderClient() {
       );
 
       if (orderDirty) {
-        const response = await fetch(API_URL + "/dashboard/builder/sections/reorder", {
+        const response = await dashboardFetch(API_URL + "/dashboard/builder/sections/reorder", {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -706,7 +706,7 @@ export function MenuBuilderClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/builder/publish`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/builder/publish`, {
         method: "POST",
         headers: selectedRestaurantHeaders()
       });

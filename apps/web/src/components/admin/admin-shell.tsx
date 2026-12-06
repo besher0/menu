@@ -10,6 +10,7 @@ import {
   Home,
   Image,
   LayoutDashboard,
+  LogOut,
   MapPinned,
   MessageSquare,
   Package,
@@ -25,7 +26,7 @@ import {
 } from "lucide-react";
 import { RestaurantContextSync } from "@/components/dashboard/restaurant-context-sync";
 import { DashboardRestaurantSwitcher } from "@/components/dashboard/dashboard-restaurant-switcher";
-import { getBrowserSession, resolveStoredRestaurant } from "@/lib/session";
+import { endBrowserSession, getBrowserSession, goToLogin, resolveStoredRestaurant, SESSION_KEY, tokenExpiry } from "@/lib/session";
 
 const adminBaseNavItems = [
   { href: "/admin", label: "الرئيسية", icon: LayoutDashboard },
@@ -83,18 +84,42 @@ export function AdminShell({
       : ownerNavItems;
 
   useEffect(() => {
-    const session = getBrowserSession();
-    if (!session) {
-      const query = searchParams.toString();
-      const next = `${pathname}${query ? `?${query}` : ""}`;
-      router.replace(`/login?next=${encodeURIComponent(next)}`);
-      return;
+    let timer: number | undefined;
+    function checkSession() {
+      window.clearTimeout(timer);
+      const session = getBrowserSession();
+      if (!session) {
+        setAuthChecked(false);
+        goToLogin();
+        return;
+      }
+      if (pathname.startsWith("/admin") && session.user.role !== "SUPER_ADMIN") {
+        setAuthChecked(false);
+        router.replace("/dashboard");
+        return;
+      }
+      setIsSuperAdmin(session.user.role === "SUPER_ADMIN");
+      const restaurantId = resolveStoredRestaurant(session)?.id;
+      setCanViewFeedback(session.user.role === "SUPER_ADMIN" || session.memberships.some(m => m.restaurant.id === restaurantId && m.role === "OWNER"));
+      setAuthChecked(true);
+      const expiry = tokenExpiry(session.accessToken);
+      if (expiry !== undefined) timer = window.setTimeout(checkSession, Math.min(2147483647, Math.max(1, expiry - Date.now())));
     }
-
-    setIsSuperAdmin(session.user.role === "SUPER_ADMIN");
-    const restaurantId = resolveStoredRestaurant(session)?.id;
-    setCanViewFeedback(session.user.role === "SUPER_ADMIN" || session.memberships.some(m => m.restaurant.id === restaurantId && m.role === "OWNER"));
-    setAuthChecked(true);
+    function onStorage(event: StorageEvent) {
+      if (event.storageArea === localStorage && (event.key === SESSION_KEY || event.key === null)) checkSession();
+    }
+    checkSession();
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", checkSession);
+    document.addEventListener("visibilitychange", checkSession);
+    window.addEventListener("focus", checkSession);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", checkSession);
+      document.removeEventListener("visibilitychange", checkSession);
+      window.removeEventListener("focus", checkSession);
+    };
   }, [pathname, router, searchParams]);
 
   if (!authChecked) {
@@ -120,6 +145,13 @@ export function AdminShell({
             );
           })}
         </nav>
+        <button type="button" className="dashboard-signout" onClick={() => {
+          setAuthChecked(false);
+          endBrowserSession("logout");
+          goToLogin();
+        }}>
+          <LogOut size={18} aria-hidden="true" /> تسجيل الخروج
+        </button>
       </aside>
       <main className="admin-main restaurant-admin-main">
         <RestaurantContextSync />

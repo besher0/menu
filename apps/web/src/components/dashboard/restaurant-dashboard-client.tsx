@@ -21,7 +21,7 @@ import { ProductManagement } from "./product-management";
 import { API_URL, apiFetch } from "@/lib/client-api";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
 import { SkeletonTable } from "@/components/ui/skeleton";
-import { canReorderCatalog, authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, canReorderCatalog, authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
 
 type LoadState = "loading" | "ready" | "saving" | "error";
 type BackgroundType = "COLOR" | "IMAGE" | "TEXTURE" | "PATTERN" | "GRADIENT";
@@ -202,7 +202,7 @@ function useRestaurantGate() {
       }
 
       try {
-        const response = await fetch(`${API_URL}/admin/restaurants`, { headers: authHeaders(), cache: "no-store" });
+        const response = await dashboardFetch(`${API_URL}/admin/restaurants`, { headers: authHeaders(), cache: "no-store" });
         const payload = await response.json().catch(() => null);
         setRestaurants((payload?.data ?? []) as RestaurantOption[]);
         setStatus("select");
@@ -279,7 +279,7 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
   async function downloadTemplate() {
     setMessage("");
     try {
-      const response = await fetch(`${API_URL}/dashboard/products/import/template`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/products/import/template`, {
         headers: authHeaders(),
         cache: "no-store"
       });
@@ -311,7 +311,7 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
     formData.append("file", nextFile);
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/products/import/preview`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/products/import/preview`, {
         method: "POST",
         headers: authHeaders(),
         body: formData
@@ -343,7 +343,7 @@ function ProductImportModal({ onClose, onImported }: { onClose: () => void; onIm
     formData.append("file", file);
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/products/import`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/products/import`, {
         method: "POST",
         headers: authHeaders(),
         body: formData
@@ -812,7 +812,7 @@ function BannersTable() {
       body.append("type", "IMAGE");
       body.append("altText", banner.title || file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: authHeaders(),
         body
@@ -963,7 +963,7 @@ function SettingsForm() {
     body.append("file", file);
     body.append("type", "IMAGE");
     body.append("altText", form?.name ?? file.name);
-    const response = await fetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: authHeaders(), body });
+    const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: authHeaders(), body });
     const payload = await response.json().catch(() => null);
     if (response.ok) {
       updateField("logoUrl", payload?.data?.url ?? payload?.url ?? "");
@@ -981,7 +981,7 @@ function SettingsForm() {
     body.append("file", file);
     body.append("type", "IMAGE");
     body.append("altText", form?.name ?? file.name);
-    const response = await fetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: authHeaders(), body });
+    const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: authHeaders(), body });
     const payload = await response.json().catch(() => null);
     if (response.ok) {
       const url = payload?.data?.url ?? payload?.url ?? "";

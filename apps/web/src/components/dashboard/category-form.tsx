@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, ImagePlus, Loader2, Save } from "lucide-react";
 import { SkeletonForm } from "@/components/ui/skeleton";
 import { API_URL } from "@/lib/client-api";
-import { authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
 import type * as React from "react";
 
 type BackgroundType = "COLOR" | "IMAGE" | "TEXTURE" | "PATTERN" | "GRADIENT";
@@ -85,7 +85,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
 
     async function loadCategory() {
       try {
-        const response = await fetch(`${API_URL}/dashboard/categories/${categoryId}`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/categories/${categoryId}`, {
           headers: authHeaders(),
           cache: "no-store"
         });
@@ -144,7 +144,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
       body.append("type", "IMAGE");
       body.append("altText", form.name || file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: authHeaders(),
         body
@@ -179,7 +179,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
 
     try {
       const visualSettings = buildVisualSettings(form);
-      const response = await fetch(`${API_URL}/dashboard/categories${categoryId ? `/${categoryId}` : ""}`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/categories${categoryId ? `/${categoryId}` : ""}`, {
         method: categoryId ? "PATCH" : "POST",
         headers: {
           "Content-Type": "application/json",

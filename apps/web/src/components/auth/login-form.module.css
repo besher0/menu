@@ -1,0 +1,64 @@
+.page {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: #f7f8fb;
+  color: #172333;
+  font-family: Tahoma, Arial, sans-serif;
+}
+.card {
+  width: min(100%, 424px);
+  padding: clamp(24px, 5vw, 40px);
+  border: 1px solid #dfe4ea;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 8px 32px rgb(13 22 36 / 5%);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: 700 20px/1.2 Arial, sans-serif;
+}
+.brand svg { color: #c62832; }
+.card h1 { font-size: clamp(23px, 4vw, 28px); line-height: 1.5; margin: 28px 0 24px; }
+.card form, .field { display: grid; }
+.card form { gap: 16px; }
+.field { gap: 8px; font-size: 15px; font-weight: 600; }
+.field input {
+  width: 100%;
+  height: 48px;
+  border: 1px solid #aeb8c3;
+  border-radius: 8px;
+  padding-inline: 12px;
+  background: #fff;
+  color: inherit;
+  font: inherit;
+  font-weight: 400;
+}
+.remember { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.remember input { width: 18px; height: 18px; margin: 0; accent-color: #b62030; }
+.card button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 48px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: #bd2431;
+  color: white;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.card button:hover { background: #a71f2b; }
+.card button:disabled { opacity: .75; cursor: wait; }
+.card :is(input, button):focus-visible { outline: 2px solid #394e61; outline-offset: 3px; }
+.notice, .error { margin: 0; padding: 12px; border-radius: 8px; font-size: 14px; line-height: 1.6; }
+.notice { background: #f1f4f6; margin-bottom: 16px; }
+.error { background: #fff1f1; color: #98252c; }

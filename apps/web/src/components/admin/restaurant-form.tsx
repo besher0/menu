@@ -4,7 +4,7 @@ import { FormEvent, useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Building2, Loader2, Save } from "lucide-react";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
-import { adminAuthHeaders, setStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, adminAuthHeaders, setStoredRestaurant } from "@/lib/session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -60,7 +60,7 @@ export function RestaurantForm() {
 
     async function loadRestaurants() {
       try {
-        const response = await fetch(`${API_URL}/admin/restaurants`, {
+        const response = await dashboardFetch(`${API_URL}/admin/restaurants`, {
           headers: adminAuthHeaders(),
           cache: "no-store"
         });
@@ -100,7 +100,7 @@ export function RestaurantForm() {
     setPublicUrl("");
 
     try {
-      const response = await fetch(`${API_URL}/admin/restaurants`, {
+      const response = await dashboardFetch(`${API_URL}/admin/restaurants`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

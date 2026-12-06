@@ -13047,3 +13047,27 @@ body {
 .public-drawer .drawer-about-map svg,.public-drawer .drawer-about-pin svg {box-sizing:content-box;width:20px;height:20px;padding:9px;border:1px solid #e6e8ec;border-radius:50%;background:#f8f9fa;}
 .public-drawer .drawer-about-map:active {opacity:.75;}
 .public-drawer .drawer-about-map:focus-visible {border-radius:50%;}
+
+
+.restaurant-admin-shell .dashboard-signout {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 16px;
+  margin-block-start: auto;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #e2e8f0;
+  font: inherit;
+  cursor: pointer;
+}
+.dashboard-signout:hover, .dashboard-signout:focus-visible { background: #243244; }
+.dashboard-signout:focus-visible { outline: 2px solid #cbd5e1; outline-offset: 2px; }
+@media (min-width: 1181px) {
+  .restaurant-admin-shell .admin-sidebar { display: flex; flex-direction: column; }
+  .restaurant-admin-shell .admin-sidebar nav { margin-block-end: 20px; }
+  .restaurant-admin-shell .dashboard-signout { flex-shrink: 0; }
+}

@@ -10,7 +10,7 @@ import {
   ThemeSettings,
   themeToCssVariables
 } from "@menu/shared";
-import { authHeaders } from "@/lib/session";
+import { dashboardFetch, authHeaders } from "@/lib/session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -80,7 +80,7 @@ export function ThemeBuilderClient() {
 
     async function loadTheme() {
       try {
-        const response = await fetch(`${API_URL}/dashboard/theme`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/theme`, {
           headers: authHeaders()
         });
 
@@ -90,7 +90,7 @@ export function ThemeBuilderClient() {
 
         const payload = (await response.json()) as ThemeResponse;
         const data = payload.data ?? payload;
-        const settingsResponse = await fetch(`${API_URL}/dashboard/settings`, {
+        const settingsResponse = await dashboardFetch(`${API_URL}/dashboard/settings`, {
           headers: authHeaders(),
           cache: "no-store"
         });
@@ -184,7 +184,7 @@ export function ThemeBuilderClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/theme`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/theme`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -197,7 +197,7 @@ export function ThemeBuilderClient() {
         throw new Error("لم يتم حفظ الثيم. تأكد من تسجيل الدخول وأن الباقة تدعم CUSTOM_THEMES.");
       }
 
-      const settingsResponse = await fetch(`${API_URL}/dashboard/settings`, {
+      const settingsResponse = await dashboardFetch(`${API_URL}/dashboard/settings`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",

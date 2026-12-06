@@ -20,7 +20,7 @@ import {
   type LucideIcon
 } from "lucide-react";
 import popup from "./product-editor-popup.module.css";
-import { authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
 import { useProductEditorDraft } from "./use-product-editor-draft";
 import { saveProductEditor, ProductEditorSaveError } from "./product-editor-save";
 import { productEditorFingerprint, type ProductEditorAggregate, type ProductConfigurationV2, type SaveProductEditor, type ConfigurationIssue, validateConfigurationV2, validateConfigurationCurrencyV2, validateGroupLevelsV2, roleHasPermission } from "@menu/shared";
@@ -201,7 +201,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     !!memberRole && roleHasPermission(memberRole as Parameters<typeof roleHasPermission>[0], "product.configuration.manage");
   useEffect(()=>{
     setPreviewStyle(undefined);const restaurant=resolveStoredRestaurant(); if(!restaurant?.slug)return;const controller=new AbortController();
-    void fetch(API_URL+"/public/menus/"+encodeURIComponent(restaurant.slug)+"?track=0",{signal:controller.signal,cache:"no-store"})
+    void dashboardFetch(API_URL+"/public/menus/"+encodeURIComponent(restaurant.slug)+"?track=0",{signal:controller.signal,cache:"no-store"})
       .then(async response=>{if(!response.ok)return;const value=await response.json();const theme=(value.data??value).theme as ThemeSettings|undefined;if(theme&&!controller.signal.aborted)setPreviewStyle(cssVars(theme))}).catch(()=>{});
     return()=>controller.abort();
   },[selectedRestaurantId]);
@@ -212,7 +212,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     let cancelled = false;
     setConfigurationAssigned(false);
     if (!productId) setCurrencyReady(false);
-    void fetch(API_URL + "/dashboard/restaurants/current", { headers: selectedRestaurantHeaders(), cache: "no-store" })
+    void dashboardFetch(API_URL + "/dashboard/restaurants/current", { headers: selectedRestaurantHeaders(), cache: "no-store" })
       .then(async response => { if (!response.ok) throw new Error("Capability unavailable"); return response.json(); })
       .then(payload => {
         if (cancelled) return;
@@ -303,7 +303,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       }
 
       try {
-        const response = await fetch(`${API_URL}/admin/restaurants`, {
+        const response = await dashboardFetch(`${API_URL}/admin/restaurants`, {
           headers: authHeaders(),
           cache: "no-store"
         });
@@ -336,7 +336,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       try {
         const next: CategoryOption[] = [];
         for (let page = 1; ; page++) {
-          const response = await fetch(`${API_URL}/dashboard/categories?limit=100&page=${page}`, { headers: selectedRestaurantHeaders(), cache: "no-store" });
+          const response = await dashboardFetch(`${API_URL}/dashboard/categories?limit=100&page=${page}`, { headers: selectedRestaurantHeaders(), cache: "no-store" });
           if (!response.ok) throw new Error("Unable to load categories");
           const payload = await response.json(), body = payload?.data ?? [];
           next.push(...(Array.isArray(body) ? body : body.data ?? []));
@@ -358,7 +358,7 @@ export function ProductForm({ productId }: { productId?: string }) {
 
     async function loadMoodOptions() {
       try {
-        const response = await fetch(`${API_URL}/dashboard/builder`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/builder`, {
           headers: selectedRestaurantHeaders(),
           cache: "no-store"
         });
@@ -387,7 +387,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     async function loadIngredientSuggestions() {
       setIngredientLibraryStatus("loading");
       try {
-        const response = await fetch(`${API_URL}/dashboard/media/ingredients`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/media/ingredients`, {
           headers: selectedRestaurantHeaders(),
           cache: "no-store"
         });
@@ -443,7 +443,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     async function loadMealDetailSuggestions() {
       setMealDetailLibraryStatus("loading");
       try {
-        const response = await fetch(`${API_URL}/dashboard/media/meal-details`, {
+        const response = await dashboardFetch(`${API_URL}/dashboard/media/meal-details`, {
           headers: selectedRestaurantHeaders(),
           cache: "no-store"
         });
@@ -513,7 +513,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     setHydrated(false);
     async function loadProduct() {
       try {
-        const response = await fetch(API_URL + "/dashboard/products/" + productId + "/editor", {
+        const response = await dashboardFetch(API_URL + "/dashboard/products/" + productId + "/editor", {
           headers: selectedRestaurantHeaders(), cache: "no-store", signal: controller.signal
         });
         const payload = await response.json();
@@ -595,7 +595,7 @@ export function ProductForm({ productId }: { productId?: string }) {
         ...(isSuperAdmin && productEditorFingerprint(advancedMedia) !== productEditorFingerprint(mediaBaseline.current)
           ? { advancedMedia } : {})
       };
-      const aggregate = await saveProductEditor((path, init) => fetch(API_URL + path, {
+      const aggregate = await saveProductEditor((path, init) => dashboardFetch(API_URL + path, {
         ...init, headers: { ...selectedRestaurantHeaders(), ...init?.headers }
       }), stableId, input, uploadStatus !== "idle" || modelUploadStatus !== "idle");
       versions.current = { product: aggregate.editVersion, configuration: aggregate.configurationVersion, create: false };
@@ -635,7 +635,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       for (const file of files) {
         const body = new FormData(); body.append("file", file); body.append("type", "IMAGE");
         body.append("altText", latestDraft.current.name || file.name);
-        const response = await fetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: selectedRestaurantHeaders(), body });
+        const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, { method: "POST", headers: selectedRestaurantHeaders(), body });
         const payload = await response.json().catch(() => null);
         if (!response.ok) throw new Error(payload?.message ?? "تعذر رفع الصورة. أعد اختيار الصور التي لم تُرفع.");
         const url = payload?.data?.url ?? payload?.url;
@@ -662,7 +662,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       body.append("type", "MODEL_3D");
       body.append("altText", form.name || file.name);
 
-      const response = await fetch(`${API_URL}/dashboard/media/upload`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/media/upload`, {
         method: "POST",
         headers: selectedRestaurantHeaders(),
         body
@@ -726,7 +726,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       <ProductConfigurationEditor productName={form.name} previewStyle={previewStyle} serverIssues={editor.issues} productId={stableId} restaurantId={selectedRestaurantId} currency={form.currency}
         basePrice={form.basePrice.trim() || null} configuration={form.configuration}
         canManage={canManageConfiguration && hydrated} assigned={configurationAssigned} pending={status === "saving"}
-        validationAttempt={validationAttempt} request={(path, init) => fetch(API_URL + path, {
+        validationAttempt={validationAttempt} request={(path, init) => dashboardFetch(API_URL + path, {
           ...init, headers: { ...selectedRestaurantHeaders(), ...init?.headers }, cache: "no-store"
         })}
         onChange={configuration => setForm(current => ({ ...current, configuration, configurationMode: "NETWORK",

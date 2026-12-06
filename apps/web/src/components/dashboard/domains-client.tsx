@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { CheckCircle2, Copy, Globe2, Loader2, Plus, RefreshCcw, ShieldCheck, XCircle } from "lucide-react";
-import { authHeaders } from "@/lib/session";
+import { dashboardFetch, authHeaders } from "@/lib/session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -44,7 +44,7 @@ export function DomainsClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/domains`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/domains`, {
         headers: authHeaders()
       });
 
@@ -67,7 +67,7 @@ export function DomainsClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/domains`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/domains`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -107,7 +107,7 @@ export function DomainsClient() {
     try {
       const method = action === "verify" ? "POST" : "DELETE";
       const path = action === "verify" ? `${id}/verify` : id;
-      const response = await fetch(`${API_URL}/dashboard/domains/${path}`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/domains/${path}`, {
         method,
         headers: authHeaders()
       });

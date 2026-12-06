@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Store } from "lucide-react";
 import { API_URL } from "@/lib/client-api";
-import { authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
 
 type RestaurantOption = {
   id: string;
@@ -47,7 +47,7 @@ export function DashboardRestaurantSwitcher() {
       }
 
       try {
-        const response = await fetch(`${API_URL}/admin/restaurants`, {
+        const response = await dashboardFetch(`${API_URL}/admin/restaurants`, {
           headers: authHeaders(),
           cache: "no-store"
         });

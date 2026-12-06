@@ -1,6 +1,6 @@
 "use client";
 
-import { adminAuthHeaders, authHeaders } from "./session";
+import { dashboardFetch, adminAuthHeaders, authHeaders } from "./session";
 
 export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -10,7 +10,7 @@ type ApiResponse<T> = {
 };
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}) {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await dashboardFetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       ...(path.startsWith("/admin") ? adminAuthHeaders() : authHeaders()),

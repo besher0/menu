@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Copy, Download, Loader2, Pencil, Plus, QrCode, RefreshCcw, Save, X } from "lucide-react";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
-import { authHeaders, resolveStoredRestaurant } from "@/lib/session";
+import { dashboardFetch, authHeaders, resolveStoredRestaurant } from "@/lib/session";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -51,7 +51,7 @@ export function QrDashboardClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/qr`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/qr`, {
         headers: authHeaders()
       });
 
@@ -74,7 +74,7 @@ export function QrDashboardClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/qr`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/qr`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -121,7 +121,7 @@ export function QrDashboardClient() {
     setMessage("");
 
     try {
-      const response = await fetch(`${API_URL}/dashboard/qr/${id}`, {
+      const response = await dashboardFetch(`${API_URL}/dashboard/qr/${id}`, {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",

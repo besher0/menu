@@ -51,9 +51,11 @@ export function AdminOverviewClient() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [message, setMessage] = useState("");
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let mounted = true;
+    setStatus("loading");
 
     async function load() {
       try {
@@ -80,7 +82,7 @@ export function AdminOverviewClient() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [attempt]);
 
   const cards = overview?.cards;
   const newestRestaurants = restaurants.slice(0, 5);
@@ -115,7 +117,7 @@ export function AdminOverviewClient() {
         <StatCard label="طلبات واتساب اليوم" value={String(cards?.whatsappOrders ?? 0)} icon={ShoppingBag} />
       </div>
 
-      {status === "error" ? <EmptyState title="تعذر تحميل البيانات" text={message} /> : null}
+      {status === "error" ? <div role="alert"><EmptyState title="تعذر تحميل البيانات" text={message} /><button type="button" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div> : null}
 
       <div className="analytics-grid">
         <DonutChart title="توزيع المطاعم حسب الباقة" center={`${sumValues(planChart)} مطعم`} data={planChart} />

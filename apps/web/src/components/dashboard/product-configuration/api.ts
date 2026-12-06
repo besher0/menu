@@ -1,6 +1,6 @@
 import type { ProductConfigurationV1 } from "@menu/shared";
 import { API_URL } from "@/lib/client-api";
-import { authHeaders } from "@/lib/session";
+import { dashboardFetch, authHeaders } from "@/lib/session";
 import {
   ProductCandidate,
   ProductConfigurationApiError,
@@ -27,7 +27,7 @@ function messageFromPayload(payload: ApiPayload<unknown> | null, fallback: strin
 }
 
 async function configurationFetch<T>(path: string, init: RequestInit = {}) {
-  const response = await fetch(`${API_URL}${path}`, {
+  const response = await dashboardFetch(`${API_URL}${path}`, {
     ...init,
     headers: {
       ...authHeaders(),

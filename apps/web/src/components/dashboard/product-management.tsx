@@ -5,7 +5,7 @@ import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from "reac
 import {FileSpreadsheet,Upload,Plus} from "lucide-react";
 import {type ProductEditorAggregate,type ProductEditorFields,roleHasPermission} from "@menu/shared";
 import {API_URL,apiFetch} from "@/lib/client-api";
-import {authHeaders,canReorderCatalog,getBrowserSession,resolveStoredRestaurant} from "@/lib/session";
+import { dashboardFetch,authHeaders,canReorderCatalog,getBrowserSession,resolveStoredRestaurant} from "@/lib/session";
 import {displayCurrencyAmount} from "@/lib/currency-display";
 import {saveProductEditor} from "./product-editor-save";
 import {safeProductSaveMessage} from "./product-configuration/configuration-editor-errors";
@@ -140,12 +140,12 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
    ...(patch.moodKeys===undefined?{}:{moodKeys:patch.moodKeys}),category:p.category}:x));
   try{const current=await apiFetch<ProductEditorAggregate>(`/dashboard/products/${encodeURIComponent(p.id)}/editor`);
    if(current.editVersion!==p.editVersion)throw {status:409};
-   const saved=await saveProductEditor((url,init)=>fetch(API_URL+url,{...init,headers:{...authHeaders(),...init?.headers}}),p.id,productTableSave(current,patch,p.basePriceEditable??p.configurationMode!=='NETWORK'),false);
+   const saved=await saveProductEditor((url,init)=>dashboardFetch(API_URL+url,{...init,headers:{...authHeaders(),...init?.headers}}),p.id,productTableSave(current,patch,p.basePriceEditable??p.configurationMode!=='NETWORK'),false);
    if(patch.categoryId!==undefined&&patch.categoryId!==current.product.categoryId){setRefresh(n=>n+1);return;}
    const category=categories.find(x=>x.id===saved.product.categoryId);
    setProducts(old=>old.map(x=>x.id===p.id?{...x,name:saved.product.name,basePrice:saved.product.basePrice===null?null:Number(saved.product.basePrice),isNew:saved.product.isNew,isPopular:saved.product.isPopular,moodKeys:saved.product.moodKeys,editVersion:saved.editVersion,category:category??x.category}:x));
   }catch(e){setProducts(old=>old.map(x=>x.id===p.id?p:x));setActionError(safeProductSaveMessage(e));}finally{mutating.current.delete(p.id);setBusy(new Set(mutating.current));}}
- async function exportProducts(){if(exporting)return;setExporting(true);try{const response=await fetch(`${API_URL}/dashboard/products/export`,{headers:authHeaders(),cache:'no-store'});if(!response.ok){setActionError('تعذر تصدير ملف Excel.');return}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='products-export.xlsx';a.click();URL.revokeObjectURL(url)}catch{setActionError('تعذر تصدير ملف Excel.');}finally{setExporting(false)}}
+ async function exportProducts(){if(exporting)return;setExporting(true);try{const response=await dashboardFetch(`${API_URL}/dashboard/products/export`,{headers:authHeaders(),cache:'no-store'});if(!response.ok){setActionError('تعذر تصدير ملف Excel.');return}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='products-export.xlsx';a.click();URL.revokeObjectURL(url)}catch{setActionError('تعذر تصدير ملف Excel.');}finally{setExporting(false)}}
  async function remove(p:Product){if(!window.confirm('تأكيد حذف المنتج'))return;try{await apiFetch(`/dashboard/products/${p.id}`,{method:'DELETE'});setRefresh(n=>n+1)}catch{setActionError('تعذر حذف الصنف. قد يكون مستخدمًا في صنف مرتبط.')}}
  async function saveOrder(product:Product,target:Product,after:boolean){
   if(orderBusy.current)return;orderBusy.current=true;setOrdering(true);setActionError('');const tenant=restaurant?.id,category=product.category?.id??null;
