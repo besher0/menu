@@ -27,6 +27,8 @@ import { authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredResta
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
 type FormState = {
+  allBranches: boolean;
+  branchIds: string[];
   name: string;
   categoryId: string;
   description: string;
@@ -114,6 +116,8 @@ const DEFAULT_MEAL_DETAILS: MealDetailFormItem[] = [
 ];
 
 type ProductDetails = {
+  allBranches?: boolean;
+  branchIds?: string[];
   id: string;
   name: string;
   description?: string | null;
@@ -225,6 +229,8 @@ function mealDetailKey(detail: Pick<MealDetailFormItem, "label" | "value" | "ico
 
 function emptyProductForm(): FormState {
   return {
+    allBranches: true,
+    branchIds: [],
     name: "",
     categoryId: "",
     description: "",
@@ -258,6 +264,9 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [selectedRestaurantId, setSelectedRestaurantId] = useState("");
   const [selectedRestaurantName, setSelectedRestaurantName] = useState("");
   const [categories, setCategories] = useState<CategoryOption[]>([]);
+  const [branches, setBranches] = useState<Array<{ id: string; name: string; isActive: boolean }>>([]);
+  const [branchesReady, setBranchesReady] = useState(false);
+  const [productReady, setProductReady] = useState(!productId);
   const [moodOptions, setMoodOptions] = useState<MoodOption[]>([]);
   const [ingredientSuggestions, setIngredientSuggestions] = useState<IngredientSuggestion[]>([]);
   const [ingredientSearch, setIngredientSearch] = useState("");
@@ -494,6 +503,25 @@ export function ProductForm({ productId }: { productId?: string }) {
   }, []);
 
   useEffect(() => {
+    setBranchesReady(false);
+    setBranches([]);
+    if (!selectedRestaurantId) return;
+    let cancelled = false;
+    async function loadBranches() {
+      try {
+        const response = await fetch(`${API_URL}/dashboard/branches`, { headers: selectedRestaurantHeaders(), cache: "no-store" });
+        if (!response.ok) throw new Error("تعذر تحميل الفروع");
+        const payload = await response.json();
+        if (!cancelled) { setBranches(Array.isArray(payload) ? payload : payload.data ?? []); setBranchesReady(true); }
+      } catch {
+        if (!cancelled) setMessage("تعذر تحميل الفروع، أعد تحميل الصفحة.");
+      }
+    }
+    void loadBranches();
+    return () => { cancelled = true; };
+  }, [selectedRestaurantId, restaurants]);
+
+  useEffect(() => {
     if (!selectedRestaurantId) {
       setCategories([]);
       return;
@@ -679,6 +707,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       return;
     }
 
+    setProductReady(false);
     async function loadProduct() {
       try {
         const response = await fetch(`${API_URL}/dashboard/products/${productId}`, {
@@ -694,6 +723,8 @@ export function ProductForm({ productId }: { productId?: string }) {
         const product = payload?.data as ProductDetails;
         const imageUrls = product.images?.map((image) => image.url).filter(Boolean) ?? [];
         setForm({
+          allBranches: product.allBranches ?? true,
+          branchIds: product.branchIds ?? [],
           name: product.name ?? "",
           categoryId: product.category?.id ?? "",
           description: product.description ?? "",
@@ -710,6 +741,7 @@ export function ProductForm({ productId }: { productId?: string }) {
           isNew: product.isNew ?? product.isFeatured ?? false,
           isPopular: product.isPopular ?? false
         });
+        setProductReady(true);
       } catch (error) {
         setStatus("error");
         setMessage(error instanceof Error ? error.message : "تعذر تحميل المنتج.");
@@ -721,6 +753,8 @@ export function ProductForm({ productId }: { productId?: string }) {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!branchesReady || (productId && !productReady)) return;
+    if (!form.allBranches && !form.branchIds.some(id => branches.some(branch => branch.id === id))) { setStatus("error"); setMessage("اختر فرعاً واحداً على الأقل."); return; }
     setStatus("saving");
     setMessage("");
 
@@ -738,6 +772,8 @@ export function ProductForm({ productId }: { productId?: string }) {
           name: form.name,
           description: form.description,
           basePrice: Number(form.basePrice),
+          allBranches: form.allBranches,
+          branchIds: form.allBranches ? [] : form.branchIds.filter(id => branches.some(branch => branch.id === id)),
           currency: form.currency,
           categoryId: form.categoryId || undefined,
           moodKey: form.moodKeys[0] || undefined,
@@ -1032,7 +1068,7 @@ export function ProductForm({ productId }: { productId?: string }) {
           <h1>إضافة منتج</h1>
           <p>الحقول هنا مطابقة لمسار API الحالي، وسيتم توسيعها لاحقًا للخيارات والإضافات والوسائط.</p>
         </div>
-        <button className="primary-action" type="submit" disabled={status === "saving"}>
+        <button className="primary-action" type="submit" disabled={status === "saving" || !branchesReady || Boolean(productId && !productReady)}>
           {status === "saving" ? <Loader2 className="spin" size={22} /> : <Save size={22} />}
           حفظ المنتج
         </button>
@@ -1061,6 +1097,21 @@ export function ProductForm({ productId }: { productId?: string }) {
               ))}
             </select>
           </label>
+
+          <fieldset className="product-mood-picker">
+            <legend>الفروع المتوفر فيها المنتج</legend>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <input type="checkbox" checked={form.allBranches} disabled={!branchesReady} onChange={event => update("allBranches", event.target.checked)} style={{ width: "auto" }} />
+              جميع الفروع (بما فيها الفروع الجديدة)
+            </label>
+            {!branchesReady ? <p>جاري تحميل الفروع...</p> : !form.allBranches ? branches.map(branch => (
+              <label key={branch.id} style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input type="checkbox" style={{ width: "auto" }} checked={form.branchIds.includes(branch.id)} onChange={event => update("branchIds", event.target.checked ? [...form.branchIds, branch.id] : form.branchIds.filter(id => id !== branch.id))} />
+                {branch.name}{branch.isActive ? "" : " (متوقف)"}
+              </label>
+            )) : null}
+            <small>سعر المنتج موحّد في جميع الفروع التي يتوفر فيها.</small>
+          </fieldset>
 
           <fieldset className="product-mood-picker">
             <legend>شو مزاجك اليوم</legend>

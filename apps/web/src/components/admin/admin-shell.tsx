@@ -31,6 +31,7 @@ import { getBrowserSession } from "@/lib/session";
 const adminBaseNavItems = [
   { href: "/admin", label: "الرئيسية", icon: LayoutDashboard },
   { href: "/admin/restaurants", label: "المطاعم", icon: Store },
+  { href: "/admin/collections", label: "تجمعات المطاعم", icon: MapPinned },
   { href: "/admin/subscriptions", label: "الباقات", icon: BadgeDollarSign }
 ];
 

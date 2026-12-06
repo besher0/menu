@@ -61,6 +61,10 @@ export function preferredRestaurantUrl(restaurantSlug: string, pathname = "") {
   return `https://${restaurantSlug}.${rootDomain()}${normalizePublicPath(pathname) === "/" ? "" : normalizePublicPath(pathname)}`;
 }
 
+export function preferredCollectionUrl(slug: string) {
+  return `https://${slug}.${rootDomain()}`;
+}
+
 export function legacyRestaurantPath(restaurantSlug: string, pathname = "") {
   return restaurantPath(restaurantSlug, pathname, false);
 }

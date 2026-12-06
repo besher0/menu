@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Inject, Injectable, ServiceUnav
 import { ABO_MALEK_THEME, FEATURE_KEYS, PublicTemplateKey, VERTIGO_THEME } from "@menu/shared";
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { toString as qrSvg } from "qrcode";
 import { slugify } from "../../common/slugify";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateRestaurantDto } from "./dto/create-restaurant.dto";
@@ -32,6 +33,48 @@ type RestaurantDesignSource = Prisma.RestaurantGetPayload<{ include: typeof rest
 @Injectable()
 export class AdminService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  async collections() {
+    return this.prisma.restaurantCollection.findMany({ orderBy: { createdAt: "desc" }, include: { members: { orderBy: { sortOrder: "asc" }, include: { branch: { select: { id: true, name: true, restaurant: { select: { name: true, slug: true } } } } } } } });
+  }
+
+  async collectionBranches() {
+    return this.prisma.branch.findMany({ where: { isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } }, select: { id: true, name: true, restaurant: { select: { name: true, slug: true } } }, orderBy: [{ restaurant: { name: "asc" } }, { name: "asc" }] });
+  }
+
+  async saveCollection(body: { name?: string; slug?: string; logoUrl?: string; heroImageUrl?: string; isActive?: boolean; branchIds?: string[] }, id?: string) {
+    if (typeof body.name !== "string" || !body.name.trim() || body.name.length > 200 || !Array.isArray(body.branchIds) || body.branchIds.some(value => typeof value !== "string") || !body.branchIds.length) throw new BadRequestException("أدخل اسم التجمع وحدد الفروع");
+    if (body.isActive !== undefined && typeof body.isActive !== "boolean") throw new BadRequestException("Invalid status");
+    if ([body.logoUrl, body.heroImageUrl].some(value => value !== undefined && (typeof value !== "string" || (value.trim() && !/^https?:\/\//i.test(value.trim()))))) throw new BadRequestException("Invalid image URL");
+    const branchIds = [...new Set(body.branchIds)];
+    const count = await this.prisma.branch.count({ where: { id: { in: branchIds }, isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } } });
+    if (count !== branchIds.length) throw new BadRequestException("One or more branches are unavailable");
+    const data = { name: body.name.trim(), logoUrl: body.logoUrl?.trim() || null, heroImageUrl: body.heroImageUrl?.trim() || null, isActive: body.isActive ?? true };
+    const members = branchIds.map((branchId, sortOrder) => ({ branchId, sortOrder }));
+    if (id) return this.prisma.$transaction(async tx => {
+      await tx.collectionMember.deleteMany({ where: { collectionId: id } });
+      return tx.restaurantCollection.update({ where: { id }, data: { ...data, members: { create: members } } });
+    });
+    const slug = typeof body.slug === "string" ? body.slug.trim().toLowerCase() : "";
+    if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || ["www", "api", "admin", "dashboard", "app"].includes(slug)) throw new BadRequestException("اسم النطاق غير صالح أو محجوز");
+    return this.prisma.$transaction(async tx => {
+      await this.lockPublicSlug(tx, slug);
+      const [restaurant, collection] = await Promise.all([
+        tx.restaurant.findUnique({ where: { slug }, select: { id: true } }),
+        tx.restaurantCollection.findUnique({ where: { slug }, select: { id: true } })
+      ]);
+      if (restaurant || collection) throw new ConflictException("اسم النطاق مستخدم لمطعم أو تجمع آخر");
+      return tx.restaurantCollection.create({ data: { ...data, slug, members: { create: members } } });
+    });
+  }
+
+  async collectionQr(id: string) {
+    const collection = await this.prisma.restaurantCollection.findUnique({ where: { id }, select: { slug: true } });
+    if (!collection) throw new BadRequestException("Collection not found");
+    const domain = (process.env.ROOT_DOMAIN || process.env.NEXT_PUBLIC_ROOT_DOMAIN || "ordersawa.com").replace(/^https?:\/\//i, "").split("/")[0].split(":")[0];
+    const url = "https://" + collection.slug + "." + domain;
+    return { url, svg: await qrSvg(url, { type: "svg", width: 320, margin: 2 }) };
+  }
 
   async overview() {
     const [restaurants, activeRestaurants, plans, orders, activeSubscriptions, expiringSoon] = await Promise.all([
@@ -169,6 +212,10 @@ export class AdminService {
 
     try {
       return await this.prisma.$transaction(async (tx) => {
+        await this.lockPublicSlug(tx, slug);
+        if (await tx.restaurantCollection.findUnique({ where: { slug }, select: { id: true } })) {
+          throw new ConflictException("اسم النطاق مستخدم لتجمع مطاعم");
+        }
         const owner = await tx.user.upsert({
           where: { email: dto.ownerEmail },
           update: {
@@ -817,15 +864,18 @@ export class AdminService {
     return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
   }
 
-  private async nextRestaurantSlug(baseSlug: string) {
-    const existing = await this.prisma.restaurant.findMany({
-      where: {
-        OR: [{ slug: baseSlug }, { slug: { startsWith: `${baseSlug}-` } }]
-      },
-      select: { slug: true }
-    });
+  // Serialize competing restaurant/collection creations for the same public hostname.
+  private async lockPublicSlug(tx: Prisma.TransactionClient, slug: string) {
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${slug}))::text AS locked`;
+  }
 
-    const usedSlugs = new Set(existing.map((restaurant) => restaurant.slug));
+  private async nextRestaurantSlug(baseSlug: string) {
+    const where = { OR: [{ slug: baseSlug }, { slug: { startsWith: `${baseSlug}-` } }] };
+    const [existing, collections] = await Promise.all([
+      this.prisma.restaurant.findMany({ where, select: { slug: true } }),
+      this.prisma.restaurantCollection.findMany({ where, select: { slug: true } })
+    ]);
+    const usedSlugs = new Set([...existing, ...collections].map(item => item.slug));
     if (!usedSlugs.has(baseSlug)) {
       return baseSlug;
     }

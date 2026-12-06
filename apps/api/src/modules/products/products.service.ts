@@ -1,4 +1,4 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
 import { slugify } from "../../common/slugify";
@@ -42,6 +42,7 @@ export class ProductsService {
         where,
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
         media3d: true,
         vrMedia: true,
@@ -88,11 +89,14 @@ export class ProductsService {
     }
 
     const productSlug = await this.uniqueProductSlug(restaurantId, dto.slug || dto.name);
+    const assignment = await this.branchAssignment(restaurantId, dto);
 
     const product = await this.prisma.product.create({
       data: {
         restaurantId,
         categoryId: dto.categoryId,
+        allBranches: assignment.allBranches,
+        branchProducts: { create: assignment.branchIds.map(branchId => ({ branchId })) },
         name: dto.name,
         slug: productSlug,
         description: dto.description,
@@ -132,6 +136,7 @@ export class ProductsService {
       },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
@@ -147,6 +152,7 @@ export class ProductsService {
       where: { id, restaurantId, deletedAt: null },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
         media3d: true,
         vrMedia: true,
@@ -342,11 +348,15 @@ export class ProductsService {
     }
 
     const productSlug = dto.slug ? await this.uniqueProductSlug(restaurantId, dto.slug, id) : existing.slug;
+    const assignment = dto.allBranches !== undefined || dto.branchIds !== undefined ? await this.branchAssignment(restaurantId, dto) : undefined;
 
-    const product = await this.prisma.product.update({
+    await this.prisma.$transaction(async tx => {
+      if (assignment) await tx.branchProduct.deleteMany({ where: { productId: id } });
+      return tx.product.update({
       where: { id },
       data: {
         categoryId: dto.categoryId || null,
+        ...(assignment ? { allBranches: assignment.allBranches, branchProducts: { create: assignment.branchIds.map(branchId => ({ branchId })) } } : {}),
         name: dto.name,
         slug: productSlug,
         description: dto.description,
@@ -361,11 +371,13 @@ export class ProductsService {
       },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
         options: { include: { options: true } }
       }
+      });
     });
 
     if (dto.images !== undefined || dto.imageUrl !== undefined) {
@@ -393,6 +405,7 @@ export class ProductsService {
       data: { isAvailable: !product.isAvailable },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
@@ -417,6 +430,7 @@ export class ProductsService {
       data: { sortOrder },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
@@ -441,6 +455,7 @@ export class ProductsService {
       data: { basePrice },
       include: {
         category: true,
+        branchProducts: { select: { branchId: true } },
         images: true,
         media3d: true,
         vrMedia: true,
@@ -495,6 +510,16 @@ export class ProductsService {
     return { deleted: true };
   }
 
+  private async branchAssignment(restaurantId: string, dto: CreateProductDto) {
+    const branchIds = [...new Set(dto.branchIds ?? [])];
+    const allBranches = dto.allBranches ?? branchIds.length === 0;
+    if (allBranches) return { allBranches, branchIds: [] as string[] };
+    if (!branchIds.length) throw new BadRequestException("اختر فرعاً واحداً على الأقل");
+    const count = await this.prisma.branch.count({ where: { id: { in: branchIds }, restaurantId, deletedAt: null } });
+    if (count !== branchIds.length) throw new BadRequestException("Invalid branch selection");
+    return { allBranches, branchIds };
+  }
+
   private serializeProduct(product: any, views = 0) {
     const moodKeys = this.parseStoredMoodKeys(product.moodKey);
 
@@ -504,6 +529,8 @@ export class ProductsService {
       name: product.name,
       description: product.description,
       basePrice: Number(product.basePrice),
+      allBranches: product.allBranches ?? true,
+      branchIds: product.branchProducts?.map((row: { branchId: string }) => row.branchId) ?? [],
       currency: product.currency,
       isActive: product.isActive,
       isAvailable: product.isAvailable,
