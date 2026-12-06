@@ -1,9 +1,22 @@
 import type { CSSProperties } from "react";
 import type { PublicCategory } from "@/lib/api";
+import { isLibraryIconTransform } from "@menu/shared";
 
 type Background = Pick<PublicCategory, "backgroundType" | "backgroundValue" | "backgroundCss" | "color">;
-type CategoryVisual = Background & Pick<PublicCategory, "imagePosition" | "imageWidth" | "imageHeight" | "backgroundOverlay">;
-type MoodVisual = Background & { iconX?: number; iconY?: number; iconWidth?: number; iconHeight?: number };
+type CategoryVisual = Background & Pick<PublicCategory, "imagePosition" | "imageWidth" | "imageHeight" | "backgroundOverlay" | "libraryImageTransform">;
+type MoodVisual = Background & Pick<PublicCategory, "libraryImageTransform"> & { iconX?: number; iconY?: number; iconWidth?: number; iconHeight?: number };
+
+export function libraryIconTransformStyle(value: unknown) {
+  return isLibraryIconTransform(value) ? {
+    "--library-icon-scale": String(value.scale),
+    "--library-icon-pan": `translate(${value.offsetX * 100}%, ${value.offsetY * 100}%)`
+  } : undefined;
+}
+
+export function libraryIconImageStyle(frame: "mood" | "category" | "dashboard"): CSSProperties {
+  const placement = { mood: "", category: "translateY(-50%) scaleX(-1)", dashboard: "translate(-50%, -50%)" }[frame];
+  return { transform: `var(--library-icon-pan, translate(0)) ${placement} scale(var(--library-icon-scale, 1))` };
+}
 
 function parseIconPosition(value?: string | null) {
   if (!value || ["start", "end", "top", "bottom"].includes(value)) {
@@ -40,6 +53,7 @@ export function categoryCardStyle(category: CategoryVisual, layout: "strip" | "b
   const banner = layout === "banner";
   return {
     ...visualBackgroundStyle(category),
+    ...libraryIconTransformStyle(category.libraryImageTransform),
     ...(banner && { "--category-overlay": category.backgroundOverlay ?? undefined }),
     "--category-image-x": `${position.x}%`,
     "--category-image-y": `${position.y}%`,
@@ -51,6 +65,7 @@ export function categoryCardStyle(category: CategoryVisual, layout: "strip" | "b
 export function moodCardStyle(item: MoodVisual): CSSProperties {
   return {
     ...visualBackgroundStyle(item),
+    ...libraryIconTransformStyle(item.libraryImageTransform),
     "--icon-x": `${item.iconX ?? 78}%`,
     "--icon-y": `${item.iconY ?? 50}%`,
     "--icon-width": `${item.iconWidth ?? 34}px`,

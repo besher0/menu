@@ -2,10 +2,10 @@ import { BadRequestException, ConflictException } from "@nestjs/common";
 import { LibraryIconKind, Prisma } from "@prisma/client";
 
 export const iconUsageSelect = {
-  iconId: true, moodItemKey: true, icon: { select: { imageUrl: true } }
+  iconId: true, moodItemKey: true, icon: { select: { imageUrl: true, imageTransform: true } }
 } satisfies Prisma.LibraryIconUsageSelect;
 type Usage = Prisma.LibraryIconUsageGetPayload<{ select: typeof iconUsageSelect }>;
-type Card = { label?: string; iconUrl?: string; libraryIconId?: string | null; libraryCardKey?: string };
+type Card = { label?: string; iconUrl?: string; libraryIconId?: string | null; libraryCardKey?: string; libraryImageTransform?: unknown };
 type Settings = { moodItems?: Card[]; [key: string]: unknown };
 
 export function moodSettings(settings: Settings, usages: Usage[] = [], editor = false): Settings {
@@ -13,11 +13,11 @@ export function moodSettings(settings: Settings, usages: Usage[] = [], editor = 
   const byKey = new Map(usages.map(u => [u.moodItemKey, u]));
   return { ...settings, moodItems: settings.moodItems.map(item => {
     if (!item || typeof item !== "object") return item;
-    const { libraryCardKey, libraryIconId: ignored, ...original } = item;
+    const { libraryCardKey, libraryIconId: ignored, libraryImageTransform: ignoredTransform, ...original } = item;
     const binding = libraryCardKey ? byKey.get(libraryCardKey) : undefined;
     if (editor) return { ...original, ...(libraryCardKey && { libraryCardKey }),
-      ...(binding && {libraryIconId: binding.iconId, libraryImageUrl: binding.icon.imageUrl}) };
-    return binding ? { ...original, iconUrl: binding.icon.imageUrl } : original;
+      ...(binding && {libraryIconId: binding.iconId, libraryImageUrl: binding.icon.imageUrl, libraryImageTransform: binding.icon.imageTransform}) };
+    return binding ? { ...original, iconUrl: binding.icon.imageUrl, libraryImageTransform: binding.icon.imageTransform } : original;
   }) };
 }
 
@@ -49,7 +49,8 @@ export async function syncMoodIcons(tx: Prisma.TransactionClient, restaurantId: 
   const cleaned = [];
   for (const card of settings.moodItems) {
     if (!card || typeof card !== "object") throw new BadRequestException("كارد المزاج غير صالح.");
-    const { libraryCardKey, libraryIconId, libraryImageUrl: ignored, ...own } = card as Card & {libraryImageUrl?:string};
+    const { libraryCardKey, libraryIconId, libraryImageUrl: ignored, libraryImageTransform: ignoredTransform, ...own } =
+      card as Card & {libraryImageUrl?:string};
     if (libraryCardKey !== undefined) {
       if (typeof libraryCardKey !== "string" || !/^[\w-]{1,80}$/.test(libraryCardKey) || keys.has(libraryCardKey))
         throw new BadRequestException("معرّف كارد المزاج غير صالح أو مكرر.");

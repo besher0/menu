@@ -10,3 +10,4 @@ export * from "./public-catalog-order";
 export * from "./product-editor";
 
 export * from "./public-feedback";
+export * from "./library-icon-transform";

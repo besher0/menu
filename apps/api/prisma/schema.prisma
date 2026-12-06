@@ -353,6 +353,7 @@ model LibraryIcon {
   name           String
   normalizedName String
   imageUrl       String
+  imageTransform Json?
   isActive       Boolean         @default(true)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt

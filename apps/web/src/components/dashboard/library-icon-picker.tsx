@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
+import type { LibraryIconTransform } from "@menu/shared";
 import { dashboardFetch } from "@/lib/session";
 import { LibraryIconVisual, type IconKind } from "./library-icon-visual";
 import styles from "./media-library.module.css";
 
-type Icon = {id:string;name:string;imageUrl:string};
+type Icon = {id:string;name:string;imageUrl:string;imageTransform?:LibraryIconTransform|null};
 export function LibraryIconPicker({kind,selected,headers,onSelect}: {
   kind:IconKind;selected?:string|null;headers:()=>HeadersInit;onSelect:(icon:Icon|null)=>void;
 }) {
@@ -39,7 +40,7 @@ export function LibraryIconPicker({kind,selected,headers,onSelect}: {
         onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();if(e.key==="Escape"){e.preventDefault();dialog.current?.close();}}}/>
       {state==="loading" ? <p role="status">جارٍ تحميل المكتبة…</p> : state==="error" ? <p role="alert">تعذّر تحميل الأيقونات.</p> :
         visible.length ? <div className={styles.pickerGrid}>{visible.map(row=><button type="button" key={row.id} aria-pressed={selected===row.id}
-          onClick={()=>choose(row)}><LibraryIconVisual kind={kind} src={row.imageUrl} name={row.name}/>{row.name}</button>)}</div> : <p>لا توجد أيقونات مطابقة.</p>}
+          onClick={()=>choose(row)}><LibraryIconVisual kind={kind} src={row.imageUrl} name={row.name} imageTransform={row.imageTransform}/>{row.name}</button>)}</div> : <p>لا توجد أيقونات مطابقة.</p>}
     </dialog>
   </div>;
 }

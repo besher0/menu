@@ -333,7 +333,8 @@ export class DashboardService {
     }
 
     const {iconUsages,...own} = category;
-    return {...own,libraryIconId:iconUsages?.[0]?.iconId,libraryImageUrl:iconUsages?.[0]?.icon.imageUrl};
+    const binding = iconUsages?.[0];
+    return {...own,libraryIconId:binding?.iconId,libraryImageUrl:binding?.icon.imageUrl,libraryImageTransform:binding?.icon.imageTransform};
   }
 
   async updateCategory(restaurantId: string, id: string, dto: UpsertCategoryDto) {

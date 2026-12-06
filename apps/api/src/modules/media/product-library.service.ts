@@ -8,6 +8,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { UpsertIngredientLibraryItemDto } from "./dto/upsert-ingredient-library-item.dto";
 import { UpsertMealDetailLibraryItemDto } from "./dto/upsert-meal-detail-library-item.dto";
 import { permanentLibraryDelete } from "./library-permanent-delete";
+import { isLibraryIconTransform } from "@menu/shared";
 
 export type IngredientSnapshot = {
   libraryId: string;
@@ -85,7 +86,7 @@ export class ProductLibraryService {
     const scope = admin ? this.iconScope(marketId ?? "") : marketId;
     if (!scope) return [];
     return this.prisma.libraryIcon.findMany({where:{marketId:scope,kind:this.iconKind(kind),...(!admin && {isActive:true})},
-      select:{id:true,name:true,imageUrl:true,isActive:true,updatedAt:true},orderBy:[{name:"asc"},{id:"asc"}]});
+      select:{id:true,name:true,imageUrl:true,imageTransform:true,isActive:true,updatedAt:true},orderBy:[{name:"asc"},{id:"asc"}]});
   }
 
   async saveIcon(expectedMarket: string, type: string, dto: LibraryIconDto, id?: string, uploadedUrl?:string) {
@@ -93,17 +94,23 @@ export class ProductLibraryService {
     const name = dto.name === undefined ? undefined : this.requiredName(dto.name,"اسم الأيقونة مطلوب.");
     const normalizedName = name && this.normalizeAdminName(name.normalize("NFKC"));
     const imageUrl = uploadedUrl ?? (dto.imageUrl === undefined ? undefined : this.requiredName(dto.imageUrl,"صورة الأيقونة مطلوبة."));
+    let imageTransform: Prisma.InputJsonObject | undefined;
+    if (dto.imageTransform !== undefined) {
+      if (!isLibraryIconTransform(dto.imageTransform)) throw new BadRequestException("موضع الأيقونة أو مقياسها غير صالح.");
+      const {scale, offsetX, offsetY} = dto.imageTransform;
+      imageTransform = {scale, offsetX, offsetY};
+    }
     try {
       if (!id) {
         if (!name || !normalizedName || !imageUrl) throw new BadRequestException("الاسم والصورة مطلوبان.");
         if (!uploadedUrl) await this.validateImage(imageUrl,marketId);
-        return await this.prisma.libraryIcon.create({data:{marketId,kind,name,normalizedName,imageUrl}});
+        return await this.prisma.libraryIcon.create({data:{marketId,kind,name,normalizedName,imageUrl,imageTransform}});
       }
       const item = await this.prisma.libraryIcon.findFirst({where:{id,marketId,kind}});
       if (!item) throw new NotFoundException("الأيقونة غير موجودة.");
       if (imageUrl && !uploadedUrl && imageUrl !== item.imageUrl) await this.validateImage(imageUrl,marketId);
       return await this.prisma.libraryIcon.update({where:{id,marketId,kind,updatedAt:item.updatedAt},
-        data:{name,normalizedName,imageUrl,isActive:dto.isActive,updatedAt:this.updateVersion(item.updatedAt,dto.expectedUpdatedAt)}});
+        data:{name,normalizedName,imageUrl,imageTransform,isActive:dto.isActive,updatedAt:this.updateVersion(item.updatedAt,dto.expectedUpdatedAt)}});
     } catch (error) {
       this.handleUniqueError(error,"اسم الأيقونة مستخدم في هذه المكتبة.");
       this.handleDatabaseError(error);

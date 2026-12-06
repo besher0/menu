@@ -6,7 +6,7 @@ import { publicAboutInfo } from "./public-feedback-model";
 import Link from "./restaurant-link";
 import { sidebarSocialLinks } from "./sidebar-social-links";
 import { PublicBackButton, PublicHeaderLogo } from "./public-header-controls";
-import { categoryCardStyle, moodCardStyle } from "./menu-card-style";
+import { categoryCardStyle, libraryIconImageStyle, moodCardStyle } from "./menu-card-style";
 import { PublicImage } from "./public-image";
 import { useRestaurantShell } from "./restaurant-shell-context";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -223,6 +223,7 @@ type MoodItem = {
   label: string;
   href: string;
   iconUrl?: string;
+  libraryImageTransform?: PublicCategory["libraryImageTransform"];
   iconPosition?: "start" | "end" | "top" | "bottom" | "manual";
   iconX?: number;
   iconY?: number;
@@ -1347,6 +1348,7 @@ function HomeView({
           label,
           href: moodMenuHref(data.restaurant.slug, key, useSubdomainRoutes),
           iconUrl: item.iconUrl,
+          libraryImageTransform: item.libraryImageTransform,
           iconPosition: "manual",
           iconX: item.iconX,
           iconY: item.iconY,
@@ -1460,7 +1462,8 @@ function HomeView({
                 className={`mood-chip ${item.visualScrollEnabled ? "visual-scroll" : ""}`}
                 style={moodCardStyle(item)}
               >
-                {item.iconUrl ? <PublicImage src={item.iconUrl} alt="" decorative sizes="32px" /> : null}
+                {item.iconUrl ? <PublicImage src={item.iconUrl} alt="" decorative sizes="32px"
+                  style={item.libraryImageTransform ? libraryIconImageStyle("mood") : undefined} /> : null}
                 <span>{item.label}</span>
               </Link>
             ))}
@@ -2276,6 +2279,7 @@ function MenuView({
               {category.imageUrl ? (
                 <span className="category-banner-visual" aria-hidden="true">
                   <PublicImage src={category.imageUrl} alt="" decorative sizes="144px"
+                    style={category.libraryImageTransform ? libraryIconImageStyle("category") : undefined}
                     loading={index < 7 ? "eager" : "lazy"} fetchPriority={index === 0 ? "high" : "auto"} />
               </span>
               ) : null}
@@ -2373,7 +2377,8 @@ function MenuView({
                   onClick={() => selectCategory(category.slug)}
                 >
                   {categoryNavVariant !== "text-tabs" ? <span className="menu-category-icon" style={categoryCardStyle(category, "strip")}>
-                    {category.imageUrl ? <PublicImage src={category.imageUrl} alt="" decorative sizes="64px" /> : <LayoutGrid size={24} />}
+                    {category.imageUrl ? <PublicImage src={category.imageUrl} alt="" decorative sizes="64px"
+                      style={category.libraryImageTransform ? libraryIconImageStyle("category") : undefined} /> : <LayoutGrid size={24} />}
                   </span> : null}
                   <span>{category.name}</span>
                   <small>{productsCount}</small>

@@ -115,6 +115,7 @@ export class PublicMenuService {
         name: category.name,
         description: category.description,
         imageUrl: this.publicAssetUrl(category.iconUsages?.[0]?.icon.imageUrl ?? category.imageUrl),
+        ...(category.iconUsages?.[0]?.icon.imageTransform && {libraryImageTransform: category.iconUsages[0].icon.imageTransform}),
         imagePosition: category.imagePosition,
         imageWidth: category.imageWidth,
         imageHeight: category.imageHeight,

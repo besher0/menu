@@ -1,6 +1,7 @@
 "use client";
 
 import { LibraryIconPicker } from "./library-icon-picker";
+import { libraryIconImageStyle, libraryIconTransformStyle } from "../public/menu-card-style";
 import { clientUuid } from "@/lib/client-uuid";
 import { loadProductChoices } from "./product-choices";
 
@@ -426,7 +427,7 @@ export function MenuBuilderClient() {
   ) {
     if (!selected) return;
     const moodItems = [...(selected.settings.moodItems ?? [])];
-    moodItems[index] = { ...moodItems[index], [key]: value, ...(key === "iconUrl" && {libraryIconId:null,libraryImageUrl:undefined}) };
+    moodItems[index] = { ...moodItems[index], [key]: value, ...(key === "iconUrl" && {libraryIconId:null,libraryImageUrl:undefined,libraryImageTransform:undefined}) };
     updateSelected({
       settings: {
         ...selected.settings,
@@ -1000,13 +1001,15 @@ export function MenuBuilderClient() {
                           className={`builder-mood-item-preview ${item.visualScrollEnabled ? "visual-scroll" : ""}`}
                           style={{
                             ...moodBackgroundStyle(item),
+                            ...libraryIconTransformStyle(item.libraryImageTransform),
                             "--icon-x": `${item.iconX ?? 78}%`,
                             "--icon-y": `${item.iconY ?? 50}%`,
                             "--icon-width": `${item.iconWidth ?? 34}px`,
                             "--icon-height": `${item.iconHeight ?? 34}px`
                           } as React.CSSProperties}
                         >
-                          {(item.libraryImageUrl || item.iconUrl) ? <img src={item.libraryImageUrl || item.iconUrl} alt="" /> : null}
+                          {(item.libraryImageUrl || item.iconUrl) ? <img src={item.libraryImageUrl || item.iconUrl}
+                            style={item.libraryImageTransform ? libraryIconImageStyle("dashboard") : undefined} alt="" /> : null}
                           <span>{item.label || "مزاج جديد"}</span>
                         </div>
                         <label>
@@ -1019,7 +1022,7 @@ export function MenuBuilderClient() {
                         </label>
                         <LibraryIconPicker kind="icons/mood" selected={item.libraryIconId} headers={selectedRestaurantHeaders} onSelect={icon=>{
                           const moodItems = [...(selected.settings.moodItems ?? [])];
-                          moodItems[index] = {...item,libraryCardKey:item.libraryCardKey ?? clientUuid(),libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl};
+                          moodItems[index] = {...item,libraryCardKey:item.libraryCardKey ?? clientUuid(),libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl,libraryImageTransform:icon?.imageTransform};
                           updateSelected({settings:{...selected.settings,moodItems}},{moodItems});
                         }}/>
                         <label>

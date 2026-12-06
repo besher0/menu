@@ -44,6 +44,7 @@ export type BuilderSectionSettings = {
     libraryCardKey?: string;
     libraryIconId?: string | null;
     libraryImageUrl?: string;
+    libraryImageTransform?: import("./library-icon-transform").LibraryIconTransform | null;
     label: string;
     targetUrl?: string;
     iconUrl?: string;

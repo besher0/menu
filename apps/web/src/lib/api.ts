@@ -3,6 +3,7 @@ import {
   themeToCssVariables,
   type ConfigurationSnapshotV2,
   type ConfigurationIssue,
+  type LibraryIconTransform,
   type PriceLine,
   type ProductConfigurationV2,
   type ProductSelectionV2,
@@ -15,6 +16,7 @@ export type PublicCategory = {
   name: string;
   description?: string | null;
   imageUrl?: string | null;
+  libraryImageTransform?: LibraryIconTransform | null;
   imagePosition?: string | null;
   imageWidth?: number | null;
   imageHeight?: number | null;
@@ -230,6 +232,7 @@ export type PublicMenuData = {
             label: string;
             targetUrl?: string;
             iconUrl?: string;
+            libraryImageTransform?: LibraryIconTransform | null;
             iconPosition?: "start" | "end" | "top" | "bottom" | "manual";
             iconX?: number;
             iconY?: number;

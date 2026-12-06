@@ -1,7 +1,7 @@
 "use client";
 
 import { getImageProps } from "next/image";
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
 import { Image as ImageIcon } from "lucide-react";
 import { canOptimizePublicImage, safePublicImageSource } from "./public-image-model";
 
@@ -15,6 +15,7 @@ type Props = {
   sizes?: string; loading?: "lazy" | "eager"; fetchPriority?: "high" | "low" | "auto";
   preserveIntrinsicSize?: boolean;
   originalDimensions?: { width: number; height: number };
+  style?: CSSProperties;
 };
 
 export function PublicImage({ src: input, ...props }: Props) {
@@ -23,7 +24,7 @@ export function PublicImage({ src: input, ...props }: Props) {
   return <PublicImageSource key={src} src={src} {...props} />;
 }
 
-function PublicImageSource({ src, productImageKey, readyThumbnail: initialThumbnail, alt, className, decorative, fallback, sizes = "(max-width: 430px) 100vw, 430px", loading = "eager", fetchPriority = "auto", preserveIntrinsicSize = false, originalDimensions }: Props) {
+function PublicImageSource({ src, productImageKey, readyThumbnail: initialThumbnail, alt, className, decorative, fallback, sizes = "(max-width: 430px) 100vw, 430px", loading = "eager", fetchPriority = "auto", preserveIntrinsicSize = false, originalDimensions, style }: Props) {
   const [failure, setFailure] = useState<"none" | "original" | "missing">("none");
   // Keep this selection while quantity and other controls re-render the open photo.
   const [readyThumbnail] = useState(initialThumbnail);
@@ -63,7 +64,7 @@ function PublicImageSource({ src, productImageKey, readyThumbnail: initialThumbn
   // MUST NOT override existing theme/intrinsic geometry or crop the source.
   return <><img ref={element} data-product-image-key={productImageKey} className={className} src={image.src} srcSet={image.srcSet} sizes={image.sizes}
     alt={decorative ? "" : alt} aria-hidden={decorative || undefined} loading={loading}
-    style={optimized && ratio ? { aspectRatio: ratio } : undefined}
+    style={optimized && ratio ? { ...style, aspectRatio: ratio } : style}
     fetchPriority={fetchPriority} decoding="async" onError={() => setFailure(optimized ? "original" : "missing")} />
     {readyThumbnail && !decoded && <img src={readyThumbnail} aria-hidden="true" alt="" style={{position:"absolute", inset:0, pointerEvents:"none"}} />}
   </>;

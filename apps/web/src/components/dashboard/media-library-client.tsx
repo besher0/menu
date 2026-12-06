@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Utensils, Scale, Heart, Flame, Wheat, Drumstick, Beef, Clock3, Star, Sparkles } from "lucide-react";
 import { dashboardFetch, authHeaders, getBrowserSession } from "@/lib/session";
 import { LibraryIconVisual, isIconKind } from "./library-icon-visual";
+import { LibraryIconEditor } from "./library-icon-editor";
+import type { LibraryIconTransform } from "@menu/shared";
 import { WorkbookImportModal } from "./workbook-import-modal";
 import styles from "./media-library.module.css";
 
@@ -12,7 +14,7 @@ const kinds = { "icons/category":"أيقونات الأقسام", "icons/mood":"
 const icons = { utensils: [Utensils, "أدوات الطعام"], scale: [Scale, "ميزان"], heart: [Heart, "قلب"], flame: [Flame, "لهب"], wheat: [Wheat, "قمح"], drumstick: [Drumstick, "دجاج"], beef: [Beef, "لحم"], clock: [Clock3, "وقت"], star: [Star, "نجمة"], sparkles: [Sparkles, "لمعة"] } as const;
 type Kind = keyof typeof kinds;
 type Item = { id: string; adminName: string; displayName: string; isActive: boolean; updatedAt: string;
-  imageUrl?: string | null; iconUrl?: string | null; icon?: string; valueType?: "VALUE" | "PRESENCE" };
+  imageUrl?: string | null; imageTransform?: LibraryIconTransform | null; iconUrl?: string | null; icon?: string; valueType?: "VALUE" | "PRESENCE" };
 type Editing = { kind: Kind; item?: Item; action: "edit" | "status" };
 type Deleting = { kind: Kind; item: Item; trigger: HTMLButtonElement };
 type UsageGroup = { id:string; name:string; branches:{id:string;name:string}[]; links:{id:string;name:string;branch:{id:string;name:string}|null}[] };
@@ -35,7 +37,7 @@ function Picture({ item, kind }: { item: Item; kind: Kind }) {
   const url = kind === "ingredients" ? item.imageUrl : item.iconUrl;
   const [failedUrl, setFailedUrl] = useState<string>();
   const Icon = icons[item.icon as keyof typeof icons]?.[0] ?? Utensils;
-  if (isIconKind(kind)) return <LibraryIconVisual kind={kind} src={item.imageUrl} name={item.displayName}/>;
+  if (isIconKind(kind)) return <LibraryIconVisual kind={kind} src={item.imageUrl} name={item.displayName} imageTransform={item.imageTransform}/>;
   return <div className={styles.visual}>{url && failedUrl !== url ? <img src={url} alt={item.displayName} onError={()=>setFailedUrl(url)}/> : kind === "ingredients" ? <span aria-hidden>▣</span> : <Icon aria-hidden size={32}/>}</div>;
 }
 
@@ -126,9 +128,32 @@ function DeleteDefinitionDialog({ target, marketId, close, deleted }: {
 }
 
 function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string; editing: Editing; close(): void; saved(item: Item): void }) {
+  const {kind, item, action} = editing;
+  if (!isIconKind(kind) || action === "status") return <LegacyDefinitionDialog {...{editing,marketId,close,saved}}/>;
+  const base = "/admin/library/" + kind;
+  const query = "?marketId=" + encodeURIComponent(marketId);
+  const id = item ? "/" + encodeURIComponent(item.id) : "";
+
+  return <LibraryIconEditor kind={kind} initial={item && {...item, name: item.displayName}} close={close} save={async (name, file, imageTransform) => {
+    let row: Item;
+    if (file) {
+      const body = new FormData();
+      body.append("file", file);
+      body.append("name", name);
+      body.append("imageTransform", JSON.stringify(imageTransform));
+      if (item) body.append("expectedUpdatedAt", item.updatedAt);
+      row = await request<Item>(base + "/with-image" + id + query, {method: "POST", body});
+    } else {
+      row = await request<Item>(base + id + query, {method: "PATCH", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({name, imageTransform, expectedUpdatedAt:item?.updatedAt})});
+    }
+    saved(libraryRow(kind,row));
+  }}/>;
+}
+
+function LegacyDefinitionDialog({ editing, marketId, close, saved }: { marketId:string; editing: Editing; close(): void; saved(item: Item): void }) {
   const { kind, item, action } = editing;
   const detail = kind === "meal-details";
-  const centralIcon = isIconKind(kind);
   const [adminName, setName] = useState(item?.adminName ?? "");
   const [displayName, setDisplay] = useState(item?.displayName ?? "");
   const [valueType, setType] = useState(item?.valueType ?? "VALUE");
@@ -157,15 +182,6 @@ function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string
     lock.current = true;
     setBusy(true); setError("");
     try {
-      if (centralIcon && file && action === "edit") {
-        const data = new FormData();
-        data.append("file",file);data.append("name",displayName);
-        if (item) data.append("expectedUpdatedAt",item.updatedAt);
-        const row = await request<Item>("/admin/library/"+kind+"/with-image"+(item ? "/"+item.id : "")+"?marketId="+encodeURIComponent(marketId),
-          {method:"POST",body:data});
-        saved(libraryRow(kind,row));
-        return;
-      }
       let body;
       if (action === "status" && item) {
         body = { isActive: !item.isActive, expectedUpdatedAt: item.updatedAt };
@@ -178,8 +194,7 @@ function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string
           if (!upload?.url) throw new Error("تعذّر رفع الصورة.");
           url = upload.url; setImage(url); setFile(null);
         }
-        if (centralIcon && !url) throw new Error("صورة الأيقونة مطلوبة.");
-        body = centralIcon ? {name:displayName,imageUrl:url,...(item && {expectedUpdatedAt:item.updatedAt})} : { adminName: detail && !item ? displayName : adminName, displayName,
+        body = { adminName: detail && !item ? displayName : adminName, displayName,
           ...(detail ? { icon, iconUrl: url, valueType } : { imageUrl: url }),
           ...(item ? { expectedUpdatedAt: item.updatedAt } : {}) };
       }
@@ -195,8 +210,8 @@ function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string
       <h2 id="definition-heading">{title}</h2>
       <fieldset disabled={busy}>
         {action === "edit" && <>
-          <label>{centralIcon ? "اسم الأيقونة" : detail ? "اسم التفصيل" : "الاسم الظاهري (عربي)"}<input required value={displayName} onChange={e=>setDisplay(e.target.value)}/></label>
-          {!detail && !centralIcon && <label>الاسم الإداري (عربي)<input required value={adminName} onChange={e=>setName(e.target.value)}/></label>}
+          <label>{detail ? "اسم التفصيل" : "الاسم الظاهري (عربي)"}<input required value={displayName} onChange={e=>setDisplay(e.target.value)}/></label>
+          {!detail && <label>الاسم الإداري (عربي)<input required value={adminName} onChange={e=>setName(e.target.value)}/></label>}
           {detail && <>
             <label>نوع التفصيل<select disabled={Boolean(item)} value={valueType} onChange={e=>setType(e.target.value as Item["valueType"] ?? "VALUE")}>
               <option value="VALUE">قيمة يحدّدها المطعم</option><option value="PRESENCE">صفة دون قيمة</option>
@@ -207,10 +222,10 @@ function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string
             </select></label>
           </>}
           <div className={styles.fileField}>
-            <label htmlFor="definition-image">{centralIcon ? "صورة الأيقونة" : "الصورة / الأيقونة (1:1 مربع)"}</label>
+            <label htmlFor="definition-image">الصورة / الأيقونة (1:1 مربع)</label>
             <div className={styles.upload}>
               <input ref={fileInput} id="definition-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e=>setFile(e.target.files?.[0] ?? null)}/>
-              {isIconKind(kind) ? <LibraryIconVisual kind={kind} src={preview || image} name={displayName}/> : <div className={styles.preview}>{(preview || image) && <img src={preview || image} alt="معاينة الصورة"/>}</div>}
+              <div className={styles.preview}>{(preview || image) && <img src={preview || image} alt="معاينة الصورة"/>}</div>
               <span className={styles.uploadStatus} role="status">{busy && file ? "جارٍ رفع الصورة…" : file ? "لم تُحفظ الصورة بعد" : "لا يوجد رفع جارٍ"}</span>
               {(file || image) && <button type="button" onClick={()=>{
                 setImage(""); setFile(null);

@@ -1,0 +1,58 @@
+.editor.editor {
+  width: min(660px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 24px;
+}
+.header, .previewHeader, .fileActions, .footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.header, .previewHeader { justify-content: space-between; }
+.header { margin-block-end: 20px; }
+.header h2 { margin: 0; font-size: 19px; line-height: 1.5; }
+.header .close { display: grid; place-items: center; padding: 0; inline-size: 40px; min-block-size: 40px; flex: none; background: #f5f7f7; color: #2e353a; }
+.body.body { gap: 16px; }
+.workspace {
+  background: #f5f7f7;
+  border: 1px solid #e3e8e8;
+  border-radius: 12px;
+  padding: 16px;
+  --mood-chip-label-font-size: 16px;
+  --mood-chip-label-color: white;
+}
+.previewHeader h3 { margin: 0; font-size: 14px; }
+.previewHeader button, .fileActions button { display: inline-flex; align-items: center; gap: 6px; }
+.previews {
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin-block-start: 16px;
+}
+.previews figure { margin: 0; text-align: center; max-inline-size: 100%; }
+.previews figcaption { margin-block-start: 8px; color: #536368; font-size: 13px; }
+.previews [data-frame-kind="strip"] { inline-size: 112px; }
+.previews [data-frame-kind="banner"] { inline-size: 358px; }
+.previews [data-frame-kind="mood"] { inline-size: 234px; }
+.frame { position: relative; }
+.frame svg { display: block; }
+.frame[data-has-image="true"] { cursor: grab; user-select: none; touch-action: none; }
+.frame[data-dragging="true"] { cursor: grabbing; }
+.frame :global(.menu-category-chip) { min-height: 56px; height: 56px; }
+.frame :global(.menu-category-chip.active)::after { display: none; }
+.frame :global(.menu-category-chip.active .menu-category-icon) { transform: none; }
+.blank { position: absolute; inset: 0; margin: auto; color: white; pointer-events: none; }
+.fileActions { flex-wrap: wrap; }
+.fileActions .remove { margin-inline-start: auto; color: #a42525; }
+.fileName { font-size: 12px; color: #536368; overflow-wrap: anywhere; min-inline-size: 0; }
+.footer { padding-block-start: 12px; border-block-start: 1px solid #e3e8e8; }
+.editor button:focus-visible { outline: 2px solid #3d7a7c; outline-offset: 2px; }
+.editor button:disabled { opacity: .58; cursor: default; }
+@media (max-width: 520px) {
+  .editor.editor { padding: 16px; }
+  .header .close { min-block-size: 44px; inline-size: 44px; }
+  .workspace { padding: 12px; }
+  .previews { gap: 12px; }
+}
