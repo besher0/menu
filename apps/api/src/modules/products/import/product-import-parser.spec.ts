@@ -112,7 +112,9 @@ describe("product import parser", () => {
 
   it("accepts a generated template from a restaurant with no configured moods", async () => {
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await workbookBufferWithoutMeta([["", "Item", "Category", 2]]));
+    const products = workbook.addWorksheet("Products");
+    products.addRow([...PRODUCT_IMPORT_COLUMNS]);
+    products.addRow(["", "Item", "Category", 2]);
     const meta = workbook.addWorksheet("__meta");
     meta.addRow(["templateVersion", "1"]);
     const file = Buffer.from(await workbook.xlsx.writeBuffer());
