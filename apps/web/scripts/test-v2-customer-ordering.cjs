@@ -18,16 +18,18 @@ async function main(){
  const origin='http://127.0.0.1:'+await listen(proxy);const menu=await request('/public/menus/ordering-restaurant');
  const product=id=>{const p=menu.products.find(p=>p.id===id);assert(p,'Public fixture '+id);return p;};
  const executable=process.env.V62_BROWSER_EXECUTABLE;assert(executable&&fs.existsSync(executable),'Reviewed QA browser required');
- const branchData=await request('/public/menus/ordering-restaurant/branches');
- assert.equal(branchData.restaurant.branches.length,1,'Expected the single active ordering fixture branch');
- const branchId=branchData.restaurant.branches[0].id;
- const cartKey='cart:ordering-restaurant:'+branchId;
  if(!demo)await require('./test-validation-summary.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-product-gallery.cjs')({origin,api,token,out,executable,note});
- if(!demo)await require('./test-validation-header.cjs')({origin,api,token,out,executable,note,cartKey});
+ if(!demo)await require('./test-validation-header.cjs')({origin,api,token,out,executable,note,cartKey:'cart:ordering-restaurant:'+(menu.restaurant.branches[0]?.id??'main')});
  if(!demo)await require('./test-public-feedback.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-about-maps.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-settings-sidebar.cjs')({origin,api,token,out,executable:process.env.V62_BROWSER_EXECUTABLE,note});
+ // The feedback browser fixture may create the first branch during its run.
+ const branchData=await request('/public/menus/ordering-restaurant/branches');
+ const branches=branchData.restaurant.branches;
+ assert(branches.length<=1,'Ordering fixture must resolve without a picker');
+ const branchId=branches[0]?.id??null;
+ const cartKey='cart:ordering-restaurant:'+(branchId??'main');
  for(const width of demo?[1280]:[1280,1440,430,390,360]){
   browser=await chromium.launch({headless:!demo,executablePath:executable,args:['--no-proxy-server']});const context=await browser.newContext({viewport:{width,height:950},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
   await context.addInitScript(({token})=>{const restaurant={id:'ordering-restaurant',slug:'ordering-restaurant',name:'DEMO مطعم V2'};localStorage.setItem('menu-builder-session',JSON.stringify({accessToken:token,user:{id:'ordering-owner',role:'USER'},memberships:[{role:'OWNER',restaurant}]}));localStorage.setItem('menu-builder-restaurant',JSON.stringify(restaurant));},{token});
