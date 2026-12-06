@@ -5,16 +5,13 @@ import { getPublicBranchesOrNotFound } from "@/lib/public-menu-page";
 import { isRestaurantSubdomainHost, preferredRestaurantUrl, restaurantPath } from "@/lib/public-routes";
 import { BranchSelectorClient } from "@/components/public/branch-selector-client";
 
-export const revalidate = 60;
+export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const data = await getPublicBranchesOrNotFound(slug);
-  return {
-    title: `اختر الفرع | ${data.restaurant.name}`,
-    description: `اختر فرع ${data.restaurant.name} لعرض المنيو والطلب عبر واتساب.`,
-    alternates: { canonical: preferredRestaurantUrl(slug, "/branches") }
-  };
+  // The page emits the restaurant-specific title and description with its result.
+  // Redirect error rendering must not perform a second branch-options lookup.
+  return { title: null, description: null, alternates: { canonical: preferredRestaurantUrl(slug, "/branches") } };
 }
 
 export default async function RestaurantBranchesPage({ params }: { params: Promise<{ slug: string }> }) {
@@ -29,5 +26,9 @@ export default async function RestaurantBranchesPage({ params }: { params: Promi
     redirect(`${pathname}?selectedBranch=${encodeURIComponent(branches[0].id)}`);
   }
 
-  return <BranchSelectorClient restaurant={data.restaurant} destination={pathname} />;
+  return <>
+    <title>{`اختر الفرع | ${data.restaurant.name}`}</title>
+    <meta name="description" content={`اختر فرع ${data.restaurant.name} لعرض المنيو والطلب عبر واتساب.`} />
+    <BranchSelectorClient restaurant={data.restaurant} destination={pathname} />
+  </>;
 }
