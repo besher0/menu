@@ -1,28 +1,38 @@
-.library { color: #2e353a; padding: clamp(12px, 2vw, 24px); background: white; border: 1px solid #e4e7e7; border-radius: 14px; }
-.library header, .toolbar, .group, .library footer, .dialog footer, .current { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.library header, .toolbar { justify-content: space-between; }
-.library h1 { font-size: 1.35rem; margin: 0; }
-.library header { margin-bottom: 14px; }
-.toolbar { margin-block: 16px; }
-.library button, .dialog button { font: inherit; cursor: pointer; }
-.group button, .grid button, .dialog button:not(:global(.primary-action)) { color: inherit; border: 1px solid #d6dbdb; background: white; border-radius: 7px; padding: 6px 10px; }
-.group button[aria-pressed=true] { color: #285b5d; background: #eaf3f3; border-color: #89a9aa; }
-.search { display: flex; align-items: center; gap: 8px; padding-inline: 10px; border: 1px solid #d6dbdb; border-radius: 8px; min-width: 0; }
-.search input { font: inherit; padding-block: 8px; border: 0; width: 15em; max-width: 100%; min-width: 0; }
-.grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(150px,100%),180px)); gap: 14px; }
-.grid article { box-sizing: border-box; min-width: 0; padding: 12px; border: 1px solid #e4e7e7; border-radius: 14px; display: flex; flex-direction: column; align-items: center; text-align: center; }
-.visual { width: min(118px,100%); aspect-ratio: 1; background: #f2f4f4; color: #3d7a7c; border-radius: 10px; overflow: hidden; display: grid; place-items: center; }
-.visual img, .current img { width: 100%; height: 100%; object-fit: cover; }
-.grid h3 { font-size: 1rem; margin: 10px 0 3px; overflow-wrap: anywhere; }
-.grid small { color: #5d686a; overflow-wrap: anywhere; }
-.grid footer { margin-top: auto; padding-top: 10px; width: 100%; gap: 4px; }
-.grid button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: 1; font-size: .8rem; padding: 6px 3px; }
-.dialog { position: fixed; inset: 0; margin: auto; width: min(390px,calc(100% - 28px)); max-height: 85dvh; box-sizing: border-box; border: 1px solid #d6dbdb; border-radius: 14px; padding: 20px; color: inherit; }
-.dialog::backdrop { background: rgb(23 33 35 / 38%); }
-.dialog h2 { font-size: 1.2rem; margin: 0 0 12px; }
+.library, .dialog { font: 15px/1.55 "Noto Sans Arabic UI", "Noto Sans Arabic", Tahoma, Arial, sans-serif; }
+.library { color: #2e353a; max-width: 1500px; }
+.library header, .toolbar, .group, .grid footer, .dialog footer, .upload { display: flex; align-items: center; flex-wrap: wrap; }
+.library header { justify-content: space-between; gap: 16px; margin-bottom: 19px; }
+.library h1 { font-size: 28px; margin: 0; }
+.group, .toolbar { gap: 8px; margin-bottom: 17px; }
+.library button, .dialog button { cursor: pointer; font: inherit; }
+.group button, .toolbar button, .dialog button, .library header button { min-height: 38px; border: 1px solid #d6dbdb; border-radius: 9px; background: white; color: inherit; line-height: 1.55; font-weight: 700; padding: 9px 14px; }
+.library header button, .dialog button[type=submit] { background: #3d7a7c; color: white; border-color: #3d7a7c; }
+.group button { min-height: auto; }
+.group button[aria-pressed=true] { color: #2b5a5c; background: #edf6f6; border-color: #3d7a7c; }
+.search { flex: 1; min-width: min(200px,100%); }
+.search input, .dialog input:not([type=file]), .dialog select { box-sizing: border-box; border: 1px solid #d6dbdb; border-radius: 9px; background: white; padding: 10px; font: inherit; width: 100%; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(180px,100%),180px)); gap: 14px; justify-content: start; }
+.grid article { box-sizing: border-box; min-height: 265px; min-width: 0; border: 1px solid #e4e7e7; border-radius: 14px; background: white; padding: 12px; display: flex; flex-direction: column; align-items: center; text-align: center; }
+.grid article[data-archived=true] { opacity: .7; }
+.visual { width: min(118px,100%); aspect-ratio: 1; font-size: 33px; flex: none; background: #f2f4f4; color: #3d7a7c; border-radius: 10px; overflow: hidden; display: grid; place-items: center; margin-bottom: 12px; }
+.visual img { width: 100%; height: 100%; object-fit: cover; }
+.grid h3 { width: 100%; font-size: 16px; line-height: 1.8; margin: 0 0 8px; padding-block: 2px; overflow-wrap: break-word; }
+.grid small { font-size: 12px; color: #627174; line-height: 1.65; margin-bottom: 10px; overflow-wrap: anywhere; }
+.grid small b { color: #2e353a; }
+.grid .tag { border-radius: 100px; padding: 3px 8px; background: #e9f6ee; color: #28764b; font-size: 11px; }
+.grid footer { margin-top: auto; width: 100%; gap: 4px; flex-wrap: nowrap; }
+.grid button { flex: 1; font-size: 11px; line-height: 1.5; border: 1px solid #d6dbdb; background: white; color: inherit; border-radius: 6px; padding: 5px 4px; }
+.library > p[role=status] { text-align: center; border: 1px dashed #d6dbdb; background: white; border-radius: 12px; padding: 35px; }
+.dialog { position: fixed; inset: 0; margin: auto; width: min(520px,calc(100% - 40px)); max-height: 90vh; box-sizing: border-box; border: 0; border-radius: 15px; padding: 22px; background: white; color: #2e353a; }
+.dialog::backdrop { background: #17282bbb; }
+.dialog h2 { margin: 0 0 15px; }
 .dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 12px; }
-.dialog label { display: grid; gap: 4px; font-size: .9rem; }
-.dialog input, .dialog select { box-sizing: border-box; font: inherit; width: 100%; padding: 8px; border: 1px solid #ced7d8; border-radius: 7px; background: white; }
-.current img { width: 48px; height: 48px; border-radius: 6px; }
-.dialog [role=alert] { color: #912f28; margin: 0; }
-@media (max-width: 600px) { .grid { grid-template-columns: repeat(auto-fill,minmax(min(128px,100%),1fr)); gap: 8px; } .grid article { padding: 8px; } .search { max-width: 100%; } }
+.dialog label { display: grid; gap: 5px; font-size: 13px; font-weight: 700; min-width: 0; }
+.fileField { display: grid; gap: 5px; }
+.upload { gap: 10px; border: 1px dashed #b8c0c0; border-radius: 10px; padding: 14px; }
+.uploadStatus { font-size: 12px; color: #6d7478; }
+.upload input { max-width: 100%; }
+.preview { width: 65px; aspect-ratio: 1; background: #f2f4f4; border-radius: 8px; overflow: hidden; }
+.preview img { width: 100%; height: 100%; object-fit: contain; }
+.dialog footer { justify-content: flex-end; gap: 10px; margin-top: 8px; }
+.dialog [role=alert] { background: #fff4e6; color: #834f14; border-radius: 9px; padding: 12px; margin: 0; }

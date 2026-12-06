@@ -10,7 +10,8 @@ import configurationStyles from "./product-configuration/v62-editor.module.css";
 const icons = { scale: Scale, flame: Flame, wheat: Wheat, drumstick: Drumstick, beef: Beef, heart: Heart, clock: Clock3, star: Star, sparkles: Sparkles, utensils: Utensils };
 function Photo({ url, label, icon }: { url?: string; label: string; icon?: string }) {
   const Icon = icons[icon as keyof typeof icons] ?? Utensils;
-  return url ? <img src={url} alt={label} draggable={false} /> : icon ? <Icon size={28} aria-hidden /> : <span className="library-empty-photo" aria-hidden>◈</span>;
+  const [failedUrl, setFailedUrl] = useState<string>();
+  return url && failedUrl !== url ? <img src={url} alt={label} draggable={false} onError={() => setFailedUrl(url)} /> : icon ? <Icon size={28} aria-hidden /> : <span className="library-empty-photo" aria-hidden>◈</span>;
 }
 function Sortable({ scope, index, label, disabled, move, children, className = "" }: {
   scope: string; index: number; count: number; label: string; disabled: boolean; move: (from: number, to: number) => void; children: ReactNode; className?: string;
@@ -196,7 +197,6 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
               onChange={e => patch({ mealDetails: draft.mealDetails.map((x, i) => i === index ? { ...x, value: e.target.value } : x) })} /></>)}
           </Sortable>;
         })}</div>
-        {kind === "details" && <p className="field-note" style={{marginTop:7}}>اختر التفصيل من المكتبة ثم أدخل قيمته الخاصة بهذا الصنف تحت الأيقونة. الصفات الوجودية لا تحتاج إلى قيمة.</p>}
       </section>;
     })}
     <dialog ref={dialog} className="library-dialog" dir="rtl" aria-labelledby="product-library-heading" onCancel={e => { e.preventDefault(); e.stopPropagation(); close(); }}
@@ -212,7 +212,7 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
         if (picker === "details" && (item as DetailItem).valueType !== "PRESENCE") requestAnimationFrame(() => document.querySelector<HTMLInputElement>("[data-product-fields] .detail:last-child .library-value")?.focus());
       }}><div className="library-photo"><Photo url={"imageUrl" in item ? item.imageUrl : (item as DetailItem).iconUrl} icon={"icon" in item ? item.icon as string : undefined} label={item.text} /></div>
         <span>{item.text}</span>{"valueType" in item && item.valueType === "PRESENCE" && <small>صفة وجودية</small>}</button>)}</div>
-      {!choices.length && <p className="field-note">لا توجد عناصر أخرى متاحة للاختيار في هذا القسم.</p>}
+      {(picker === "ingredients" ? ingredientStatus : detailStatus) === "idle" && !choices.length && <p className="field-note">لا توجد عناصر أخرى متاحة للاختيار في هذا القسم.</p>}
       </div><div className="library-foot"><button type="button" className="field-button" onClick={close}>إغلاق</button></div>
     </dialog>
   </section>;

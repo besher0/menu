@@ -22,7 +22,7 @@ async function main(){
   await new Promise(resolve=>socket.close(resolve));
   const webOrigin="http://127.0.0.1:"+port;
   const next=spawn(process.execPath,[path.join(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p",String(port)],{
-    cwd:path.join(root,"apps/web"),windowsHide:true,stdio:"ignore", env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,NEXT_TELEMETRY_DISABLED:"1"}});
+    cwd:path.join(root,"apps/web"),windowsHide:true,stdio:"ignore", env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,NEXT_TELEMETRY_DISABLED:"1",ORDERSAWA_LIBRARY_MARKET_ID:"market-a"}});
   const proxy=http.createServer((req,res)=>{
     const isApi=req.url.startsWith("/api/");
     const url=new URL(isApi?api:webOrigin);
@@ -59,9 +59,10 @@ async function main(){
     const dialog=page.getByRole("dialog"), title="خلطة جبن البيتزا";
     const card=(p,name)=>p.getByRole("article").filter({has:p.getByRole("heading",{name,exact:true})});
     await button(page,"إضافة عنصر").click();
+    await page.screenshot({path:path.join(out,"app-create.png")});
     await dialog.getByLabel("الاسم الإداري").fill("جبنة Mozzarella تجريبية");
-    await dialog.getByLabel("الاسم الظاهر للزبون").fill(title);
-    await dialog.getByLabel("صورة المكوّن").setInputFiles({name:"demo-pizza-cheese.jpg",mimeType:"image/jpeg",buffer:fs.readFileSync(path.join(root,"apps/web/public/assets/public/demo-pizza-cheese.jpg"))});
+    await dialog.getByLabel("الاسم الظاهري (عربي)").fill(title);
+    await dialog.getByLabel("الصورة / الأيقونة (1:1 مربع)").setInputFiles({name:"demo-pizza-cheese.jpg",mimeType:"image/jpeg",buffer:fs.readFileSync(path.join(root,"apps/web/public/assets/public/demo-pizza-cheese.jpg"))});
     await button(dialog,"حفظ").click();
     await Promise.race([card(page,title).waitFor(),dialog.getByRole("alert").waitFor().then(async()=>{throw Error(await dialog.getByRole("alert").innerText());})]);
     assert.ok(await card(page,title).locator("img").evaluate(el=>el.decode().then(()=>el.naturalWidth>0)));
@@ -70,29 +71,54 @@ async function main(){
     await page.getByLabel("البحث في المكتبة").fill(title);
     await page.getByLabel("البحث في المكتبة").fill("");
     await page.getByLabel("البحث في المكتبة").blur();
+    const metrics = {};
+    for (const [name,locator] of Object.entries({
+      ".lib-card":card(page,title), ".lib-card h3":card(page,title).locator("h3"),
+      ".visual":card(page,title).locator("div").first(), ".lib-card .actions button":button(card(page,title),"تعديل"),
+      ".lib-top h1":page.getByRole("heading",{name:"المكتبة",exact:true}), ".lib-tools input":page.getByLabel("البحث في المكتبة"),
+      ".lib-tabs button":button(page,"مكونات الوجبات")
+    })) metrics[name]=await locator.evaluate(el=>{const style=getComputedStyle(el);return Object.fromEntries(
+      ["width","minHeight","padding","borderRadius","fontFamily","fontSize","backgroundColor","lineHeight"].map(key=>[key,style[key]]));});
+    fs.writeFileSync(path.join(out,"app-metrics.json"),JSON.stringify(metrics,null,2));
+    assert.equal(metrics[".lib-card"].width,"180px");
+    assert.equal(metrics[".lib-card"].minHeight,"265px");
+    assert.equal(metrics[".visual"].width,"118px");
     await page.screenshot({path:path.join(out,"library-desktop.png")});
+    await card(page,title).screenshot({path:path.join(out,"app-card.png")});
     const other=await admin.newPage();await other.goto(origin+"/dashboard/media");
     await button(card(other,title),"تعديل").click();
     await button(card(page,title),"تعديل").click();
+    await page.screenshot({path:path.join(out,"app-edit.png")});
     let patches=0;
     page.on("request",r=>{if(r.method()==="PATCH")patches++;});
-    const renamed="خلطة الموزاريلا";await dialog.getByLabel("الاسم الظاهر للزبون").fill(renamed);
+    const renamed="خلطة الموزاريلا";await dialog.getByLabel("الاسم الظاهري (عربي)").fill(renamed);
     assert.equal(patches,0);await button(dialog,"حفظ").click();await dialog.waitFor({state:"hidden"});assert.equal(patches,1);
-    await other.getByLabel("الاسم الظاهر للزبون").fill("مسودة محفوظة محلياً");
+    await other.getByLabel("الاسم الظاهري (عربي)").fill("مسودة محفوظة محلياً");
     await button(other.getByRole("dialog"),"حفظ").click();await other.getByRole("alert").waitFor();
-    assert.equal(await other.getByLabel("الاسم الظاهر للزبون").inputValue(),"مسودة محفوظة محلياً");
+    assert.equal(await other.getByLabel("الاسم الظاهري (عربي)").inputValue(),"مسودة محفوظة محلياً");
     await other.close();await page.getByLabel("البحث في المكتبة").fill("");
     note("Desktop RTL: image upload and decode, search, explicit save, concurrent editor gets conflict and keeps draft");
-    const owner=await session("USER",390),product=await owner.newPage();
+    const owner=await session("USER",1280),product=await owner.newPage();
     await product.goto(origin+"/dashboard/products/new");
     await product.getByLabel("اسم المنتج",{exact:true}).fill("بيتزا الموزاريلا");
     await product.getByLabel(/^القسم/).first().selectOption("editor-c1");
     await product.getByLabel("السعر الأساسي Base",{exact:true}).fill("900");
     const open=()=>button(product,"اختيار المكونات من المكتبة").click();
     const choice=()=>product.locator(".library-dialog .library-choice").filter({hasText:renamed});
-    await open();await choice().click();await open();assert.equal(await choice().count(),0);
+    await open();await choice().waitFor();
+    await product.screenshot({path:path.join(out,"app-component-picker.png")});
+    await choice().click();await open();assert.equal(await choice().count(),0);
     await button(product,"إغلاق المكتبة").click();
     await button(product,"إزالة "+renamed+" من الصنف").click();await open();await choice().click();
+    await button(product,"اختيار تفاصيل الوجبة من المكتبة").click();
+    const availableDetail=product.locator(".library-dialog .library-choice").first();
+    await availableDetail.waitFor();
+    await product.screenshot({path:path.join(out,"app-detail-picker.png")});
+    await availableDetail.click();
+    const valueField=product.locator(".library-value").last();
+    if (await valueField.count()) await valueField.fill("200 g");
+    await product.locator(".library-section").first().scrollIntoViewIfNeeded();
+    await product.screenshot({path:path.join(out,"app-selected.png")});
     const write=product.waitForResponse(r=>r.request().method()==="PUT" && r.url().endsWith("/editor"));
     await button(product,"حفظ المنتج").click();assert.equal((await write).status(),200);
     const saved=(await (await write).json()).data;
@@ -105,16 +131,12 @@ async function main(){
       })});
       assert.equal(response.status,200,await response.text());
     }
-    await page.getByLabel("سوق المكتبة").selectOption("market-b");
-    await card(page,"Foreign-only").waitFor();
-    assert.equal(await card(page,renamed).count(),0);
-    await page.getByLabel("سوق المكتبة").selectOption("market-a");
-    await card(page,renamed).waitFor();
-    await page.screenshot({path:path.join(out,"market-before.png")});
+    assert.equal(await page.getByLabel("سوق المكتبة").count(),0);
+    assert.equal(await card(page,"Foreign-only").count(),0);
     const latest="جبنة الموزاريلا الطازجة";
     await button(card(page,renamed),"تعديل").click();
-    await dialog.getByLabel("الاسم الظاهر للزبون").fill(latest);
-    await dialog.getByLabel("صورة المكوّن").setInputFiles({name:"demo-pizza-margherita.jpg",mimeType:"image/jpeg",
+    await dialog.getByLabel("الاسم الظاهري (عربي)").fill(latest);
+    await dialog.getByLabel("الصورة / الأيقونة (1:1 مربع)").setInputFiles({name:"demo-pizza-margherita.jpg",mimeType:"image/jpeg",
       buffer:fs.readFileSync(path.join(root,"apps/web/public/assets/public/demo-pizza-margherita.jpg"))});
     await button(dialog,"حفظ").click(); await card(page,latest).waitFor();
     await page.screenshot({path:path.join(out,"market-after.png")});
@@ -130,6 +152,7 @@ async function main(){
     }
     await button(card(page,latest),"أرشفة").click();await button(dialog,"أرشفة").click();
     await button(card(page,latest),"استعادة").waitFor();
+    await page.screenshot({path:path.join(out,"app-archive.png")});
     const opts=async()=>{const r=await fetch(api+"/dashboard/media/ingredients",{headers});return (await r.json()).data;};
     const items=await opts();assert.ok(!(items.data || items).some(i=>i.displayName===latest));
     await product.goto(origin+"/dashboard/products/"+saved.id+"/edit");
@@ -149,30 +172,19 @@ async function main(){
       await button(card(page,name),"تعديل").click();assert.equal(await dialog.getByLabel("نوع التفصيل").inputValue(),value);
       assert.ok(await dialog.getByLabel("نوع التفصيل").isDisabled());await button(dialog,"إلغاء").click();
     }
+    await page.screenshot({path:path.join(out,"app-details.png")});
     const mobile=await session("SUPER_ADMIN",390),phone=await mobile.newPage();await phone.goto(origin+"/dashboard/media");
     await button(phone,"تفاصيل الوجبات").click();await card(phone,"وجبة نباتية").waitFor();
     assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth));
     assert.equal(await phone.getByRole("region",{name:"مكتبة الأصناف"}).getAttribute("dir"),"rtl");
     await phone.screenshot({path:path.join(out,"library-mobile.png")});
     note("VALUE and PRESENCE persisted after reopening; 390px RTL cards and 1280px desktop verified");
-    await page.getByText("إضافة سوق",{exact:true}).click();
-    await page.getByLabel("اسم السوق",{exact:true}).fill("السوق الثالث");
-    await page.getByLabel("رمز السوق",{exact:true}).fill("CC");
-    await button(page,"حفظ السوق").click();
-    await page.getByRole("option",{name:"السوق الثالث (CC)"}).waitFor({state:"attached"});
-    const createdMarket=await page.getByLabel("سوق المكتبة").inputValue();
     const restaurants=await admin.newPage(); await restaurants.goto(origin+"/admin/restaurants");
-    const assignment=restaurants.getByRole("combobox",{name:"سوق Unassigned",exact:true});
-    await assignment.waitFor(); assert.equal(await assignment.inputValue(),"market-b");
-    const changed=restaurants.waitForResponse(r=>r.request().method()==="PATCH" && r.url().endsWith("/market"));
-    await assignment.selectOption(createdMarket);assert.equal((await changed).status(),200);
-    await restaurants.reload(); await assignment.waitFor();assert.equal(await assignment.inputValue(),createdMarket);
-    const protectedMarket=restaurants.getByRole("combobox",{name:"سوق Synthetic one",exact:true});
-    const rejected=restaurants.waitForResponse(r=>r.request().method()==="PATCH" && r.url().endsWith("/market"));
-    await protectedMarket.selectOption(createdMarket);assert.equal((await rejected).status(),409);
-    assert.equal(await protectedMarket.inputValue(),"market-a");
-    await restaurants.screenshot({path:path.join(out,"market-assignment.png")});
-    note("Super admin creates and assigns a market; linked restaurant change rejected and selection retained after reload");
+    await restaurants.getByRole("table").first().waitFor();
+    assert.equal(await restaurants.getByRole("columnheader",{name:"السوق"}).count(),0);
+    assert.equal(await restaurants.getByRole("combobox",{name:/^سوق /}).count(),0);
+    assert.equal(await page.getByText("إضافة سوق",{exact:true}).count(),0);
+    note("Restaurant table and global library have no market controls");
     console.log("V62_BROWSER_PASS");
   }finally{await browser?.close(); proxy.closeAllConnections(); await new Promise(r=>proxy.close(r)); if(next.exitCode===null){next.kill();await new Promise(r=>next.once("exit",r));}}
 }

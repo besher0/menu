@@ -12,7 +12,6 @@ type Restaurant = {
   id: string;
   name: string;
   slug: string;
-  marketId: string | null;
   city?: string | null;
   type?: string | null;
   isActive: boolean;
@@ -34,8 +33,6 @@ type Plan = {
 
 export function RestaurantsClient() {
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
-  const [markets,setMarkets] = useState<{id:string;name:string}[]>([]);
-  const [savingMarket,setSavingMarket] = useState<string | null>(null);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
@@ -52,16 +49,14 @@ export function RestaurantsClient() {
       setMessage("");
 
       try {
-        const [restaurantsData, plansData, marketsData] = await Promise.all([
+        const [restaurantsData, plansData] = await Promise.all([
           apiFetch<Restaurant[]>("/admin/restaurants"),
-          apiFetch<Plan[]>("/admin/subscriptions").catch(() => []),
-          apiFetch<{id:string;name:string}[]>("/admin/markets")
+          apiFetch<Plan[]>("/admin/subscriptions").catch(() => [])
         ]);
 
         if (mounted) {
           setRestaurants(restaurantsData);
           setPlans(plansData);
-          setMarkets(marketsData);
           setStatus("ready");
         }
       } catch (error) {
@@ -97,18 +92,6 @@ export function RestaurantsClient() {
     });
 
     return `/dashboard?${params.toString()}`;
-  }
-
-  async function assignMarket(restaurant:Restaurant, next:string) {
-    setSavingMarket(restaurant.id); setMessage("");
-    try {
-      const result = await apiFetch<{marketId:string|null}>(`/admin/restaurants/${restaurant.id}/market`, {
-        method:"PATCH", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({marketId:next || null,expectedMarketId:restaurant.marketId})
-      });
-      setRestaurants(rows => rows.map(r => r.id === restaurant.id ? {...r,marketId:result.marketId} : r));
-    } catch (e) {setMessage(e instanceof Error ? e.message : "تعذّر تعيين السوق.");}
-    finally {setSavingMarket(null);}
   }
 
   async function updatePlan(restaurant: Restaurant, planKey: string) {
@@ -231,7 +214,6 @@ export function RestaurantsClient() {
                 <th>المطعم</th>
                 <th>المدينة</th>
                 <th>الباقة</th>
-                <th>السوق</th>
                 <th>المنتجات</th>
                 <th>الحالة</th>
                 <th>الرابط</th>
@@ -261,10 +243,6 @@ export function RestaurantsClient() {
                       ))}
                     </select>
                   </td>
-                  <td><select aria-label={"سوق " + restaurant.name} value={restaurant.marketId ?? ""} disabled={savingMarket !== null}
-                    onChange={e => void assignMarket(restaurant,e.target.value)}>
-                    <option value="">غير معيّن</option>{markets.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
-                  </select></td>
                   <td>{restaurant.counts?.products ?? 0}</td>
                   <td>
                     <span className={restaurant.isActive ? "status-pill on" : "status-pill off"}>
