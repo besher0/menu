@@ -143,6 +143,7 @@ export class MediaStorageService {
   }
 
   async storeBuffer(input: {
+    identifyContent?: boolean;
     buffer: Buffer;
     originalFilename: string;
     mimeType?: string;
@@ -155,12 +156,14 @@ export class MediaStorageService {
     const mimeType = detected?.mime ?? input.mimeType ?? this.mimeFromFilename(input.originalFilename);
     const extension = `.${detected?.ext ?? extname(input.originalFilename).replace(/^\./, "")}`.toLowerCase();
 
-    if (!detected || !importImageExtensions.has(extension) || !importImageMimeTypes.has(mimeType) || input.mimeType && input.mimeType !== mimeType) {
+    const libraryGif = input.identifyContent && extension === ".gif" && mimeType === "image/gif";
+    if (!detected || (!libraryGif && (!importImageExtensions.has(extension) || !importImageMimeTypes.has(mimeType))) || input.mimeType && input.mimeType !== mimeType) {
       throw new BadRequestException("Unsupported Excel image type");
     }
 
-    const filename = this.safeFilename(input.originalFilename, extension);
-    const cloudinary = await this.uploadToCloudinaryIfConfigured(input.buffer, input.originalFilename, mimeType, type);
+    const digest = input.identifyContent ? createHash("sha256").update(input.buffer).digest("hex") : undefined;
+    const filename = digest ? randomUUID() + "-sha256-" + digest + extension : this.safeFilename(input.originalFilename, extension);
+    const cloudinary = await this.uploadToCloudinaryIfConfigured(input.buffer, input.originalFilename, mimeType, type, digest);
 
     if (cloudinary) {
       return {
@@ -205,7 +208,7 @@ export class MediaStorageService {
     }
   }
 
-  private async detectFileType(buffer: Buffer) {
+  async detectFileType(buffer: Buffer) {
     const dynamicImport = new Function("specifier", "return import(specifier)") as <T>(specifier: string) => Promise<T>;
     const module = await dynamicImport<typeof import("file-type")>("file-type");
     return module.fileTypeFromBuffer(buffer);
@@ -215,7 +218,8 @@ export class MediaStorageService {
     buffer: Buffer,
     originalFilename: string,
     mimeType: string,
-    type?: "IMAGE" | "MODEL_3D" | "VR_PANORAMA" | "SVG_ICON" | "PNG_ICON"
+    type?: "IMAGE" | "MODEL_3D" | "VR_PANORAMA" | "SVG_ICON" | "PNG_ICON",
+    digest?: string
   ) {
     const cloudName = this.config.get<string>("CLOUDINARY_CLOUD_NAME");
     const apiKey = this.config.get<string>("CLOUDINARY_API_KEY");
@@ -229,7 +233,7 @@ export class MediaStorageService {
     const timestamp = Math.floor(Date.now() / 1000);
     const folder = this.config.get<string>("CLOUDINARY_FOLDER") ?? "menu-builder";
     const resourceType = type === "IMAGE" || type === "SVG_ICON" || type === "PNG_ICON" ? "image" : "raw";
-    const publicId = randomUUID() + (resourceType === "raw" ? extname(originalFilename).toLowerCase() : "");
+    const publicId = randomUUID() + (digest ? "-sha256-" + digest : "") + (resourceType === "raw" ? extname(originalFilename).toLowerCase() : "");
     const signature = createHash("sha1")
       .update(`folder=${folder}&overwrite=false&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`)
       .digest("hex");

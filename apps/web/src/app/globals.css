@@ -11965,6 +11965,10 @@ body {
     align-items: stretch;
     flex-direction: column;
   }
+
+  .ingredient-import-modal .import-dropzone {
+    flex-basis: auto;
+  }
 }
 
 /* Public theme color mapping */

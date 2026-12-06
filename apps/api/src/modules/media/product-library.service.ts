@@ -320,7 +320,7 @@ export class ProductLibraryService {
     return item;
   }
 
-  private adminName(value?: string) {
+  adminName(value?: string) {
     const name = this.requiredName(value, "الاسم الإداري مطلوب");
     if (![...name].some(char => /\p{Script=Arabic}/u.test(char) && /\p{Letter}/u.test(char)))
       throw new BadRequestException("يجب أن يتضمن الاسم الإداري حرفاً عربياً.");

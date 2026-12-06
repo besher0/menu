@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Plus, Utensils, Scale, Heart, Flame, Wheat, Drumstick, Beef, Clock3, Star, Sparkles } from "lucide-react";
 import { dashboardFetch, authHeaders, getBrowserSession } from "@/lib/session";
+import { WorkbookImportModal } from "./workbook-import-modal";
 import styles from "./media-library.module.css";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
@@ -122,6 +123,8 @@ function DefinitionDialog({ editing, marketId, close, saved }: { marketId:string
 
 function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
   const [kind, setKind] = useState<Kind>("ingredients");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importNotice, setImportNotice] = useState("");
   const [active, setActive] = useState(true);
   const [query, setQuery] = useState("");
   const [catalog, setCatalog] = useState<Partial<Record<Kind, Item[]>>>({});
@@ -161,6 +164,7 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
       </button>
     )}</div>
     <div className={styles.toolbar}><label className={styles.search}><input aria-label="البحث في المكتبة" placeholder="ابحث عن اسم العنصر..." value={query} onChange={e=>setQuery(e.target.value)}/></label>
+      {admin && kind === "ingredients" && <button onClick={()=>{setImportNotice("");setImportOpen(true);}}>استيراد من Excel</button>}
       {admin && <button onClick={()=>setActive(!active)}>{active ? "العناصر المؤرشفة" : "العناصر النشطة"}</button>}</div>
     {loading ? <p role="status">جارٍ تحميل المكتبة…</p> : error ? <p role="alert">{error} <button onClick={()=>refresh(r=>r+1)}>إعادة المحاولة</button></p> : visible.length ? <div className={styles.grid}>{visible.map(item=><article key={item.id} data-archived={!item.isActive}>
       <Picture item={item} kind={kind}/><h3>{item.displayName}</h3>
@@ -168,6 +172,9 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
       {kind === "meal-details" && item.valueType === "PRESENCE" && <small className={styles.tag}>صفة وجودية</small>}
       {admin && <footer><button onClick={()=>setEditing({kind,item,action:"edit"})}>تعديل</button><button onClick={()=>setEditing({kind,item,action:"status"})}>{active ? "أرشفة" : "استعادة"}</button></footer>}
     </article>)}</div> : <p role="status">{search ? "لا توجد نتائج مطابقة." : active ? "لا توجد عناصر نشطة." : "لا توجد عناصر مؤرشفة."}</p>}
+    {admin && kind === "ingredients" && importNotice && <p role="status">{importNotice}</p>}
+    {admin && kind === "ingredients" && importOpen && <WorkbookImportModal ingredientMarket={marketId}
+      onClose={()=>setImportOpen(false)} onImported={count=>{setImportOpen(false);setImportNotice(count ? "تمت إضافة "+count+" مكون." : "لا توجد مكونات جديدة.");refresh(r=>r+1);}}/>}
     {editing && <DefinitionDialog marketId={marketId} editing={editing} close={close} saved={()=>{setActive(editing.action === "status" ? !editing.item?.isActive : editing.item?.isActive ?? true);close();}}/>}
   </section>;
 }

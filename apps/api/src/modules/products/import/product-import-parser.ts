@@ -90,8 +90,7 @@ type NormalizedMoodOption = {
   label: string;
 };
 
-export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOptions: ProductImportMoodOption[] = []): Promise<ProductImportParseResult> {
-  const globalErrors: string[] = [];
+export async function loadImportWorkbook(buffer: Buffer) {
   await checkWorkbookBudget(buffer);
   const workbook = new ExcelJS.Workbook();
 
@@ -110,6 +109,12 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
     }
   }
 
+  return workbook;
+}
+
+export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOptions: ProductImportMoodOption[] = []): Promise<ProductImportParseResult> {
+  const globalErrors: string[] = [];
+  const workbook = await loadImportWorkbook(buffer);
   const worksheet = workbook.getWorksheet("Products") ?? workbook.worksheets.find((sheet) => sheet.name !== "__meta");
   if (!worksheet) {
     return { sheet: "Products", columns: [], issues: [], globalErrors: ["لا يوجد sheet قابل للاستيراد داخل ملف Excel"], rows: [], moodOptions: [], totalImages: 0 };
@@ -413,7 +418,7 @@ async function repairNamespacedXlsx(buffer: Buffer) {
   }
 }
 
-function normalizeHeader(value: string) {
+export function normalizeHeader(value: string) {
   return value
     .trim()
     .replace(/\s+/g, " ")
@@ -474,7 +479,7 @@ function readMoodOptions(workbook: ExcelJS.Workbook): NormalizedMoodOption[] {
   return moods.sort((left, right) => left.index - right.index).map((item) => ({ key: item.key, label: item.label }));
 }
 
-function mapWorksheetImages(workbook: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet) {
+export function mapWorksheetImages(workbook: ExcelJS.Workbook, worksheet: ExcelJS.Worksheet) {
   const byRow = new Map<number, ProductImportParsedImage[]>();
   const worksheetWithImages = worksheet as ExcelJS.Worksheet & {
     getImages?: () => Array<{ imageId: number; range: any }>;
@@ -566,7 +571,7 @@ function previewValue(cell: ExcelJS.Cell) {
   return cell.text;
 }
 
-function cellText(cell: ExcelJS.Cell) {
+export function cellText(cell: ExcelJS.Cell) {
   const value = cell.value;
   if (value === null || value === undefined) return "";
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
@@ -588,5 +593,6 @@ function mimeFromExtension(extension: string) {
   const normalized = extension.replace(/^\./, "").toLocaleLowerCase();
   if (normalized === "png") return "image/png";
   if (normalized === "webp") return "image/webp";
+  if (normalized === "gif") return "image/gif";
   return "image/jpeg";
 }
