@@ -45,6 +45,8 @@ for name,folder in [('shared','packages/shared'),('api-unit','apps/api'),('web',
  if data['numFailedTests'] or data['numPendingTests'] or not data['numPassedTests']:raise RuntimeError('Unit failure/skip: '+name)
 # Preserve startup, schema drift, populated ordinary upgrade, restore, API benchmark and readiness checks.
 run('operations',[sys.executable,s/'scripts/test-isolated.py','--operations-only'])
+# The unified gate runs the retained FC history benchmarks on its disposable PostgreSQL fixture.
+env.update(I1_OPERATIONS_BENCHMARK="1", LIBRARY_A4_FULL_BENCHMARK="1")
 env.update(UNIFIED_V62_BROWSER_SCRIPT=str(s/'apps/web/scripts/test-product-editor-fields.cjs'),UNIFIED_V62_BROWSER_OUTPUT=str(b/'editor-browser'),ORDERING_BROWSER_OUTPUT=str(b/'ordering-browser'))
 run('editor',[sys.executable,s/'apps/api/prisma/test-unified-product-editor.py','--postgres-bin',pg])
 env.update(UNIFIED_V62_BROWSER_SCRIPT=str(s/'apps/web/scripts/test-product-management.cjs'),UNIFIED_V62_BROWSER_OUTPUT=str(b/'management-browser'))
