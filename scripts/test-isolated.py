@@ -60,6 +60,8 @@ try:
  app_db='ordersawa_credential_probe'
  sql('postgres','create database '+app_db+' template '+template);check(app_db)
  sql('postgres',"CREATE ROLE credential_probe LOGIN PASSWORD '"+pw+"'")
+ sql(app_db, 'GRANT USAGE ON SCHEMA public TO credential_probe')
+ sql(app_db, 'GRANT SELECT ON "_prisma_migrations", "Product", "BranchProduct", "Order", "RevokedSession", "RestaurantCollection" TO credential_probe')
  runtime_uri=f'postgresql://credential_probe:{pw}@127.0.0.1:{port}/{app_db}'
  boot=verify(s,env,runtime_uri,run)
  (d/'production-startup.json').write_text(json.dumps(boot,indent=2),encoding='utf8')
