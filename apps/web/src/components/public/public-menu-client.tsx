@@ -541,30 +541,32 @@ function getRelatedProducts(products: PublicProduct[], product: PublicProduct) {
 // Retain one visited menu, never a collection of hidden product/configuration trees.
 // The parser installs this on the SSR menu before its buttons are parsed. Only
 // this list owns the captured clicks, until its restored cart is ready.
-const menuIncreaseBootstrap = `(() => {
+const menuActionBootstrap = `(() => {
   const menu = document.currentScript.parentElement;
   const pending = [];
+  let opening = false;
   function capture(event) {
-    if (!menu.isConnected) { menu.takePendingIncreases(); return; }
-    const button = event.target.closest?.("button[data-menu-increase]");
+    if (!menu.isConnected) { menu.takePendingActions(); return; }
+    const button = event.target.closest?.("button[data-menu-increase],button[data-menu-open]");
     if (!event.isTrusted || event.defaultPrevented || !button || !menu.contains(button) || button.disabled || menu.hidden) return;
     event.stopPropagation();
-    pending.push(button);
+    if (!opening) pending.push(button);
+    if (button.hasAttribute("data-menu-open")) opening = true;
   }
   const clear = () => { pending.length = 0; };
   // React delegates at the document root and may intercept a discrete event
   // during hydration. Take ownership before it, only for this menu's buttons.
   window.addEventListener("click", capture, true);
   window.addEventListener("pagehide", clear);
-  menu.takePendingIncreases = () => {
+  menu.takePendingActions = () => {
     window.removeEventListener("click", capture, true);
     window.removeEventListener("pagehide", clear);
-    delete menu.takePendingIncreases;
+    delete menu.takePendingActions;
     return pending;
   };
 })();`;
 
-type EarlyMenuElement = HTMLElement & { takePendingIncreases?: () => HTMLButtonElement[] };
+type EarlyMenuElement = HTMLElement & { takePendingActions?: () => HTMLButtonElement[] };
 
 const PersistentMenuView = memo(MenuView, (previous, next) => !previous.active && !next.active);
 
@@ -1683,7 +1685,7 @@ const MenuProductCard = memo(function MenuProductCard({
       <article key={`${product.id}-${product.slug}`} className={productClassName} data-cart-mode={isNetworkProduct(product) ? "NETWORK" : "LEGACY"}
         onPointerEnter={(event) => { if (event.pointerType === "mouse") prefetchConfiguration(product); }}
         onFocus={() => prefetchConfiguration(product)}>
-        <button type="button" className="menu-product-open" onClick={() => openProduct(product)}>
+        <button type="button" className="menu-product-open" data-menu-open={product.slug} onClick={() => openProduct(product)}>
           {productContent}
         </button>
         {showRowQuantityControls && showNetworkControl ? (
@@ -2316,12 +2318,19 @@ function MenuView({
 
   useLayoutEffect(() => {
     const menu = menuElement.current;
-    if (!menu?.takePendingIncreases || !cartLoaded) return;
-    const buttons = menu.takePendingIncreases();
-    if (!active || !whatsappOrderingEnabled || !buttons.length) return;
+    if (!menu?.takePendingActions || !cartLoaded) return;
+    const buttons = menu.takePendingActions();
+    if (!active || !buttons.length) return;
     let count = menuCartCount;
     for (const button of buttons) {
-      if (!menu.contains(button) || button.disabled) continue;
+      const slug = button.dataset.menuOpen;
+      if (slug !== undefined) {
+        // The first requested navigation uses the hydrated card's normal handler, including its thumbnail.
+        const target = menu.contains(button) ? button : menu.querySelector<HTMLButtonElement>(`button[data-menu-open="${CSS.escape(slug)}"]`);
+        target?.click();
+        break;
+      }
+      if (!whatsappOrderingEnabled || !menu.contains(button) || button.disabled) continue;
       const product = visibleProducts.find(item => item.slug === button.dataset.menuIncrease);
       if (!product) continue;
       if (isNetworkProduct(product)) {
@@ -2355,7 +2364,7 @@ function MenuView({
   }
   return (
     <main ref={menuElement} className="public-content" hidden={!active} style={active ? undefined : { display: "none" }}>
-      {whatsappOrderingEnabled && <script dangerouslySetInnerHTML={{ __html: menuIncreaseBootstrap }} />}
+      <script dangerouslySetInnerHTML={{ __html: menuActionBootstrap }} />
       {!selectedCategorySlug && showCategoryLanding ? renderCategoryLanding() : (
         <>
           {contextTitle && contextProducts.length ? (

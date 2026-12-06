@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, Store } from "lucide-react";
 import type { PublicBranchesData } from "@/lib/api";
 import { PublicImage } from "./public-image";
@@ -11,6 +11,7 @@ type Restaurant = PublicBranchesData["restaurant"];
 
 export function BranchSelectorClient({ restaurant, destination }: { restaurant: Restaurant; destination: string }) {
   const router = useRouter();
+  const search = useSearchParams();
   const branches = restaurant.branches ?? [];
   const [openingBranch, setOpeningBranch] = useState<string | null>(null);
 
@@ -47,16 +48,23 @@ export function BranchSelectorClient({ restaurant, destination }: { restaurant: 
           <h1>أهلاً وسهلاً في <bdi>{restaurant.name}</bdi></h1>
           <p>اختر الفرع الأقرب إليك لتصفح القائمة</p>
         </div>
-        <section className={styles.branches} aria-label="اختر فرع المطعم">
+        <form className={styles.branches} aria-label="اختر فرع المطعم" action={destination} method="get"
+          onSubmit={event => {
+            const button = (event.nativeEvent as SubmitEvent).submitter;
+            if (!(button instanceof HTMLButtonElement)) return;
+            event.preventDefault();
+            selectBranch(button.value);
+          }}>
+          {Array.from(search.entries()).filter(([key]) => key !== "branch" && key !== "selectedBranch").map(([key, value], index) =>
+            <input key={index} type="hidden" name={key} value={value} />)}
           {branches.length === 0 ? (
             <p className={styles.empty}>لا توجد فروع متاحة حالياً.</p>
           ) : branches.map((branch) => (
             <button
               key={branch.id}
-              type="button"
+              type="submit" name="selectedBranch" value={branch.id}
               className={styles.card}
               disabled={openingBranch !== null}
-              onClick={() => selectBranch(branch.id)}
               aria-label={`تصفح منيو ${branch.name}`}
             >
               <div className={styles.photo} aria-hidden="true">
@@ -76,7 +84,7 @@ export function BranchSelectorClient({ restaurant, destination }: { restaurant: 
               </div>
             </button>
           ))}
-        </section>
+        </form>
       </div>
     </main>
   );

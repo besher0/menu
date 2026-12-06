@@ -169,7 +169,7 @@ export class PublicMenuService {
   }
 
   async menu(restaurantSlug: string, _userAgent?: string | string[], _trackView = false, branchId?: string) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
+    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId, { iconUsages: { select: iconUsageSelect } });
 
     // Reads (including metadata/prefetch/legacy track=1) never record a view.
     // The visible client sends an independently acknowledged, idempotent event.
@@ -261,7 +261,7 @@ export class PublicMenuService {
   }
 
   async products(restaurantSlug: string, branchId?: string) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
+    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId, {});
     const [features, configurationCapabilityEnabled] = await Promise.all([
       this.featureFlags.listFeatures(restaurant.id),
       this.catalogConfigurationEnabled(restaurant)
@@ -739,9 +739,10 @@ export class PublicMenuService {
     }
   }
 
-  private async findPublicRestaurant(
+  private async findPublicRestaurant<T extends Prisma.CategoryInclude>(
     restaurantSlug: string,
-    branchId?: string
+    branchId: string | undefined,
+    categoryInclude: T
   ) {
     if (branchId !== undefined && (typeof branchId !== "string" || !branchId.trim() || branchId.length > 128)) {
       throw new NotFoundException("Branch not found");
@@ -759,7 +760,7 @@ export class PublicMenuService {
         },
         categories: {
           where: { isActive: true, deletedAt: null },
-          include: { iconUsages: { select: iconUsageSelect } },
+          include: categoryInclude,
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
         },
         products: {
@@ -798,7 +799,7 @@ export class PublicMenuService {
     if (!restaurant.categories.some(row => row.slug === "all" && row.name === "الكل" && row.sortOrder === 0)) {
       await this.ensureAllCategory(restaurant.id);
       restaurant.categories = await this.prisma.category.findMany({
-        include: { iconUsages: { select: iconUsageSelect } },
+        include: categoryInclude,
         where: { restaurantId: restaurant.id, isActive: true, deletedAt: null },
         orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
       });

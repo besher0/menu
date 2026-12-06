@@ -6622,6 +6622,9 @@ body:has(.public-page)::-webkit-scrollbar {
 }
 
 .menu-product-row {
+  /* Retain the measured row height when Chrome skips offscreen list contents. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 94px;
   align-items: center;
   background: white;
   border: 1px solid color-mix(in srgb, var(--color-secondary) 16%, #f0f2f5);
@@ -6771,6 +6774,7 @@ body:has(.public-page)::-webkit-scrollbar {
 }
 
 .menu-product-row.card-horizontal-contained {
+  contain-intrinsic-block-size: auto 96px;
   border: 1px solid #f0f1f4;
   border-radius: 22px;
   box-shadow: 0 8px 22px rgb(16 24 40 / 7%);
