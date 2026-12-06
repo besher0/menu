@@ -8,7 +8,6 @@ const rows=[];function note(flow,details={}){rows.push({flow,status:'PASS',...de
 let next,proxy,browser,log,currentPage;
 async function listen(s){for(let i=0;i<30;i++)try{await new Promise((r,j)=>{s.once('error',j);s.listen(randomInt(20000,60000),'127.0.0.1',r)});s.removeAllListeners('error');return s.address().port}catch{s.removeAllListeners('error')}throw Error('No available isolated port')}
 async function request(p,body){const r=await fetch(api+p,{method:body?'PUT':'GET',headers:{'content-type':'application/json',authorization:'Bearer '+token,'x-restaurant-id':'ordering-restaurant'},...(body?{body:JSON.stringify(body)}:{})});const raw=await r.json();assert(r.ok,JSON.stringify(raw));return raw.data??raw;}
-const cartKey='cart:ordering-restaurant:main';
 async function main(){
  const demo=Number(process.env.ORDERING_DEMO_SECONDS||0);assert(Number.isInteger(demo)&&demo>=0&&demo<=900);
  const reservation=http.createServer(),webPort=await listen(reservation);await new Promise(r=>reservation.close(r));log=fs.openSync(path.join(out,'next-production.log'),'w');
@@ -19,9 +18,13 @@ async function main(){
  const origin='http://127.0.0.1:'+await listen(proxy);const menu=await request('/public/menus/ordering-restaurant');
  const product=id=>{const p=menu.products.find(p=>p.id===id);assert(p,'Public fixture '+id);return p;};
  const executable=process.env.V62_BROWSER_EXECUTABLE;assert(executable&&fs.existsSync(executable),'Reviewed QA browser required');
+ const branchData=await request('/public/menus/ordering-restaurant/branches');
+ assert.equal(branchData.restaurant.branches.length,1,'Expected the single active ordering fixture branch');
+ const branchId=branchData.restaurant.branches[0].id;
+ const cartKey='cart:ordering-restaurant:'+branchId;
  if(!demo)await require('./test-validation-summary.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-product-gallery.cjs')({origin,api,token,out,executable,note});
- if(!demo)await require('./test-validation-header.cjs')({origin,api,token,out,executable,note});
+ if(!demo)await require('./test-validation-header.cjs')({origin,api,token,out,executable,note,cartKey});
  if(!demo)await require('./test-public-feedback.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-about-maps.cjs')({origin,api,token,out,executable,note});
  if(!demo)await require('./test-settings-sidebar.cjs')({origin,api,token,out,executable:process.env.V62_BROWSER_EXECUTABLE,note});
@@ -50,7 +53,7 @@ async function main(){
   const newText=await page.locator('.new-grid').innerText();
   for(const i of [3,5,6])assert(newText.includes('Mood Case '+i),'New independent of Featured '+i);
   for(const i of [0,1,2,4])assert(!newText.includes('Mood Case '+i),'No false New from Mood/Popular '+i);
-  await tap(page.locator('.mood-strip').getByRole('link',{name:'عشاق الجبنة',exact:true}));await page.waitForURL('**/menu?mood=cheese-lovers');
+  await tap(page.locator('.mood-strip').getByRole('link',{name:'عشاق الجبنة',exact:true}));await page.waitForURL(url=>url.pathname.endsWith('/menu')&&url.searchParams.get('mood')==='cheese-lovers'&&url.searchParams.get('selectedBranch')===branchId);
   const moodRail=page.locator('.menu-context-products');await moodRail.getByRole('heading',{name:'عشاق الجبنة',exact:true}).waitFor();
   for(const i of [0,1,4,6])await moodRail.getByText('Mood Case '+i,{exact:true}).first().waitFor();
   for(const i of [2,3,5])assert.equal(await moodRail.getByText('Mood Case '+i,{exact:true}).count(),0);
@@ -87,23 +90,23 @@ async function main(){
 
   await page.goto(menuUrl,{waitUntil:'domcontentloaded'});await page.getByRole('button',{name:'+ بيتزا V2',exact:true}).waitFor();await tap(page.getByRole('button',{name:'+ بيتزا V2',exact:true}));
   let dialog=page.locator('.menu-network-modal-new');await dialog.locator('[data-group-id="pizza-size"]').waitFor();
-  const add=()=>dialog.getByRole('button',{name:'إضافة إلى السلة',exact:true});assert(await add().isEnabled(),'Incomplete add remains actionable for guidance');assert.equal(await dialog.locator('[data-validation-highlight]').count(),0);assert.equal(await dialog.locator('[data-testid="incomplete-choices"]').count(),1);const noQuote=requests.filter(r=>r.url.endsWith('/quote')).length;await tap(add());assert.equal(await dialog.locator('[data-validation-highlight]').count(),1);assert.equal(requests.filter(r=>r.url.endsWith('/quote')).length,noQuote,'Invalid attempt makes no quote');
+  const add=()=>dialog.getByRole('button',{name:'إضافة إلى السلة',exact:true});assert(await add().isEnabled(),'Incomplete add remains actionable for guidance');assert.equal(await dialog.locator('[data-validation-highlight]').count(),0);assert.equal(await dialog.locator('[data-testid="incomplete-choices"]').count(),1);const noQuote=requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length;await tap(add());assert.equal(await dialog.locator('[data-validation-highlight]').count(),1);assert.equal(requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length,noQuote,'Invalid attempt makes no quote');
   const initialDocuments=requests.filter(r=>r.document).length;
-  const initialReads=requests.filter(r=>r.url.endsWith('/configuration')).length,initialQuotes=requests.filter(r=>r.url.endsWith('/quote')).length;
+  const initialReads=requests.filter(r=>new URL(r.url).pathname.endsWith('/configuration')).length,initialQuotes=requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length;
   await tap(dialog.locator('[data-group-id="pizza-size"]').getByRole('radio',{name:/وسط/}));await tap(dialog.getByRole('button',{name:'زيادة جبنة Mozzarella',exact:true}));await tap(dialog.getByRole('button',{name:'عرض الخيارات الناقصة',exact:true}));assert.equal(await dialog.locator('[data-validation-highlight]').getAttribute('data-group-id'),'cheese-finish');assert.equal(await dialog.locator('[data-validation-highlight]').count(),1);
   await tap(dialog.locator('[data-group-id="cheese-finish"]').getByRole('radio',{name:/ثوم/}));assert.equal(await dialog.locator('[data-validation-highlight]').count(),0);await tap(dialog.getByRole('button',{name:'زيادة فطر',exact:true}));await tap(dialog.locator('[data-group-id="bake"]').getByRole('checkbox',{name:/تحمير إضافي/}));
   await tap(dialog.locator('[data-group-id="pizza-size"]').getByRole('radio',{name:/كبير/}));assert.equal(await dialog.locator('[data-group-id="cheese-finish"]').getByRole('radio',{name:/ثوم/}).getAttribute('aria-checked'),'true');
   await tap(dialog.locator('[data-option-id="olive"]').getByRole('checkbox'));
   assert(await dialog.getByRole('button',{name:'زيادة فطر',exact:true}).isDisabled(),'Group maximum enforced');
-  await tap(dialog.locator('[data-option-id="olive"]').getByRole('checkbox'));assert.equal(requests.filter(r=>r.url.endsWith('/configuration')).length,initialReads,'No configuration reload on choice');assert.equal(requests.filter(r=>r.url.endsWith('/quote')).length,initialQuotes,'No HTTP repricing per choice');
+  await tap(dialog.locator('[data-option-id="olive"]').getByRole('checkbox'));assert.equal(requests.filter(r=>new URL(r.url).pathname.endsWith('/configuration')).length,initialReads,'No configuration reload on choice');assert.equal(requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length,initialQuotes,'No HTTP repricing per choice');
   assert.equal(requests.filter(r=>r.document).length,initialDocuments,'Choices do not trigger document reloads');
   await page.keyboard.press('Tab');assert(await dialog.evaluate(d=>d.contains(document.activeElement)),'Focus remains within dialog');
   await tap(add());await waitCart(1);assert.equal((await cart())[0].acceptedQuote.total,'21750');assert.equal((await cart())[0].configurationSnapshot.snapshotVersion,2);
-  note(width+' menu → V2 modal, size update, private/shared branch, included pick, max/availability and no per-click requests',{configurationReads:initialReads,quotePosts:requests.filter(r=>r.url.endsWith('/quote')).length,browser:browser.version(),mobileEmulation:width<600});
-  await dialog.waitFor({state:'hidden'});const listenerBefore=await page.evaluate(()=>window.__orderingKeydownCount()),cycleQuotes=requests.filter(r=>r.url.endsWith('/quote')).length,cycleReads=requests.filter(r=>r.url.endsWith('/configuration')).length,cycleTimes=[];
+  note(width+' menu → V2 modal, size update, private/shared branch, included pick, max/availability and no per-click requests',{configurationReads:initialReads,quotePosts:requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length,browser:browser.version(),mobileEmulation:width<600});
+  await dialog.waitFor({state:'hidden'});const listenerBefore=await page.evaluate(()=>window.__orderingKeydownCount()),cycleQuotes=requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length,cycleReads=requests.filter(r=>new URL(r.url).pathname.endsWith('/configuration')).length,cycleTimes=[];
   for(let cycle=0;cycle<3;cycle++){const started=performance.now();await tap(page.getByRole('button',{name:'+ بيتزا V2',exact:true}));const repeated=page.locator('.menu-network-modal-new');await repeated.locator('[data-group-id="pizza-size"]').waitFor();cycleTimes.push(performance.now()-started);await tap(repeated.getByRole('button',{name:'إغلاق',exact:true}));await repeated.waitFor({state:'hidden'});assert.equal(await page.evaluate(()=>window.__orderingKeydownCount()),listenerBefore,'Document keydown subscription cleaned up after close');}
-  assert.equal(requests.filter(r=>r.url.endsWith('/quote')).length,cycleQuotes,'Open/close does not POST quotes');assert(requests.filter(r=>r.url.endsWith('/configuration')).length-cycleReads<=3,'At most one configuration request per open');
-  note(width+' repeated modal open/close cleans keydown subscriptions without quote storms',{cycles:3,keydownBefore:listenerBefore,keydownAfter:await page.evaluate(()=>window.__orderingKeydownCount()),configurationReads:requests.filter(r=>r.url.endsWith('/configuration')).length-cycleReads,quotePosts:0,openVisibleMs:cycleTimes});
+  assert.equal(requests.filter(r=>new URL(r.url).pathname.endsWith('/quote')).length,cycleQuotes,'Open/close does not POST quotes');assert(requests.filter(r=>new URL(r.url).pathname.endsWith('/configuration')).length-cycleReads<=3,'At most one configuration request per open');
+  note(width+' repeated modal open/close cleans keydown subscriptions without quote storms',{cycles:3,keydownBefore:listenerBefore,keydownAfter:await page.evaluate(()=>window.__orderingKeydownCount()),configurationReads:requests.filter(r=>new URL(r.url).pathname.endsWith('/configuration')).length-cycleReads,quotePosts:0,openVisibleMs:cycleTimes});
   await page.goto(origin+'/m/ordering-restaurant/cart',{waitUntil:'domcontentloaded'});await tap(page.getByRole('button',{name:'تعديل تكوين بيتزا V2',exact:true}));dialog=page.locator('.network-cart-editor');
   await dialog.locator('[data-group-id="pizza-size"]').waitFor();assert.equal(await dialog.locator('[data-group-id="cheese-finish"]').getByRole('radio',{name:/ثوم/}).getAttribute('aria-checked'),'true');
   await tap(dialog.locator('[data-group-id="pizza-size"]').getByRole('radio',{name:/وسط/}));await tap(dialog.getByRole('button',{name:'حفظ التكوين في السلة',exact:true}));await waitCart(1);await page.waitForFunction(k=>JSON.parse(localStorage.getItem(k)).items[0].acceptedQuote.total==='17250',cartKey);

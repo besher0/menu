@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict'),path=require('node:path');
-module.exports=async function({origin,api,out,executable,note}){
+module.exports=async function({origin,api,out,executable,note,cartKey}){
  const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');const browser=await chromium.launch({executablePath:executable,args:['--no-proxy-server']});
  try{for(const width of [1440,1280,430,390,360]){
   const context=await browser.newContext({viewport:{width,height:950},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'}),page=await context.newPage(),errors=[];
@@ -28,9 +28,9 @@ module.exports=async function({origin,api,out,executable,note}){
     const a=await control.boundingBox(),l=await logo.boundingBox();assert.equal(a.width,route===''?44:42);assert.equal(a.height,route===''?44:42);assert.equal(l.width,44);assert.equal(l.height,44);assert(Math.abs(a.y+a.height/2-l.y-l.height/2)<1);const screen=await page.locator('.public-screen').boundingBox();assert.equal(a.y-screen.y,route===''?12:13);assert.equal(l.y-screen.y,12);
     const shell=await page.locator('.public-screen').getAttribute('dir');assert.equal(shell,lang==='ar'?'rtl':'ltr');assert(lang==='ar'?a.x>l.x:a.x<l.x);
     if(route!=='')assert.equal(await control.locator('.public-back-icon').evaluate(e=>getComputedStyle(e).display),'block');
-    const saved=await page.evaluate(()=>({cart:localStorage.getItem('cart:ordering-restaurant:main'),language:localStorage.getItem('language:ordering-restaurant')}));
+    const saved=await page.evaluate(key=>({cart:localStorage.getItem(key),language:localStorage.getItem('language:ordering-restaurant')}),cartKey);
     await page.evaluate(()=>window.__headerNavigationMarker='retained');await logo.click();await page.waitForURL(home);assert.equal(await page.evaluate(()=>window.__headerNavigationMarker),'retained');
-    assert.deepEqual(await page.evaluate(()=>({cart:localStorage.getItem('cart:ordering-restaurant:main'),language:localStorage.getItem('language:ordering-restaurant')})),saved);
+    assert.deepEqual(await page.evaluate(key=>({cart:localStorage.getItem(key),language:localStorage.getItem('language:ordering-restaurant')}),cartKey),saved);
     measurements.push({route,control:a,logo:l});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    }
    await page.screenshot({path:path.join(out,'header-home-'+lang+'-'+width+'.png')});note(width+' '+lang+' shared header geometry across home/menu/Legacy/Network/cart and logo SPA navigation preserves storage',{measurements});
