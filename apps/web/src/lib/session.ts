@@ -62,9 +62,10 @@ export function saveBrowserSession(session: BrowserSession, remember: boolean) {
   sessionStorage.removeItem(RESTAURANT_KEY);
   sessionStorage.setItem(SESSION_KEY, raw);
   sessionStorage.setItem(MODE_KEY, remember ? "remembered" : "tab");
-  localStorage.removeItem(RESTAURANT_KEY);
-  if (remember) localStorage.setItem(SESSION_KEY, raw);
-  else clearRemembered();
+  if (remember) {
+    localStorage.removeItem(RESTAURANT_KEY);
+    localStorage.setItem(SESSION_KEY, raw);
+  }
   const first = session.memberships[0]?.restaurant;
   if (first) setStoredRestaurant(first);
 }
@@ -171,8 +172,8 @@ export function canUseRestaurant(restaurant: StoredRestaurant | null | undefined
   return session.memberships.some((membership) => {
     const membershipRestaurant = membership.restaurant;
     return (
-      (restaurant.id && membershipRestaurant.id === restaurant.id) ||
-      (restaurant.slug && membershipRestaurant.slug === restaurant.slug)
+      (!restaurant.id || membershipRestaurant.id === restaurant.id) &&
+      (!restaurant.slug || membershipRestaurant.slug === restaurant.slug)
     );
   });
 }

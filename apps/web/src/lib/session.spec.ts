@@ -35,6 +35,22 @@ describe("dashboard session", () => {
     expect(getBrowserSession()).toBeNull();
     expect(localStorage.getItem(SESSION_KEY)).toBeNull();
   });
+  it.each(["logout", "expired"] as const)("preserves the remembered restaurant on temporary %s", reason => {
+    saveBrowserSession(session("a"), true);
+    saveBrowserSession(session("b"), false);
+    expect(authHeaders()["x-restaurant-id"]).toBe("b");
+    endBrowserSession(reason);
+    expect(getBrowserSession()).toBeNull();
+    expect(JSON.parse(localStorage.getItem(SESSION_KEY)!)).toEqual(session("a"));
+    expect(JSON.parse(localStorage.getItem("menu-builder-restaurant")!).id).toBe("a");
+  });
+
+  it("resolves a mismatched stored ID and slug to the authenticated membership", () => {
+    saveBrowserSession(session("a"), false);
+    sessionStorage.setItem("menu-builder-restaurant", JSON.stringify({id:"b", slug:"a"}));
+    expect(authHeaders()["x-restaurant-id"]).toBe("a");
+  });
+
   it("adopts a legacy remembered session but does not adopt a different account in an open tab", () => {
     localStorage.setItem(SESSION_KEY, JSON.stringify(session("a")));
     expect(getBrowserSession()?.user.id).toBe("a");

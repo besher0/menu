@@ -1,12 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ArrowLeft, LoaderCircle, Utensils } from "lucide-react";
+import { ArrowLeft, LoaderCircle, LockKeyhole, Mail, Utensils } from "lucide-react";
 import { saveBrowserSession, type BrowserSession } from "@/lib/session";
 import { API_URL } from "@/lib/client-api";
 import styles from "./login-form.module.css";
 
-export function LoginForm() {
+export function LoginForm({ adminPortal }: { adminPortal: boolean }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -59,16 +59,17 @@ export function LoginForm() {
   }
 
   return <main className={styles.page} dir="rtl" lang="ar">
+    <div className={styles.setting} aria-hidden="true" />
     <section className={styles.card} aria-labelledby="login-title">
       <div className={styles.brand}><Utensils size={23} strokeWidth={2} aria-hidden="true" /><bdi>OrderSawa</bdi></div>
-      <h1 id="login-title">الدخول إلى لوحة التحكم</h1>
+      <h1 id="login-title">{adminPortal ? "دخول الإدارة" : "دخول صاحب المطعم"}</h1>
       {notice && <p className={styles.notice} role="status">{notice}</p>}
       <form onSubmit={submit} aria-busy={busy}>
         <label className={styles.field}>البريد الإلكتروني
-          <input name="email" type="email" autoComplete="username" dir="ltr" autoCapitalize="none" spellCheck={false} required />
+          <span className={styles.control}><Mail aria-hidden size={18}/><input name="email" type="email" autoComplete="username" dir="ltr" autoCapitalize="none" spellCheck={false} required /></span>
         </label>
         <label className={styles.field}>كلمة المرور
-          <input name="password" type="password" autoComplete="current-password" dir="auto" required />
+          <span className={styles.control}><LockKeyhole aria-hidden size={18}/><input name="password" type="password" autoComplete="current-password" dir="auto" required /></span>
         </label>
         <label className={styles.remember}><input name="remember" type="checkbox" />أبقني مسجّل الدخول</label>
         {error && <p className={styles.error} role="alert">{error}</p>}
