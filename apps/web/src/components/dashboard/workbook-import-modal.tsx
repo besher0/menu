@@ -1,6 +1,7 @@
 "use client";
-import {useMemo,useRef,useState} from "react";
-import {FileSpreadsheet,Loader2,Save,Upload} from "lucide-react";
+import {useEffect,useMemo,useRef,useState} from "react";
+import {createPortal} from "react-dom";
+import {FileSpreadsheet,Loader2,Save,Upload,X} from "lucide-react";
 import {API_URL} from "@/lib/client-api";
 import {authHeaders,dashboardFetch} from "@/lib/session";
 import styles from "./workbook-import-modal.module.css";
@@ -43,6 +44,9 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
   const endpoint = ingredients ? "/admin/library/ingredients/import" : "/dashboard/products/import";
   const scope = ingredients ? "?marketId=" + encodeURIComponent(ingredientMarket!) : "";
   const selectedFile = useRef<File | null>(null);
+  const pending = useRef(false);
+  const ingredientDialog = useRef<HTMLDialogElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [filter, setFilter] = useState<IngredientFilter>("all");
@@ -55,6 +59,14 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
     const located = new Set(preview?.issues.map(issue => issue.message));
     return [...new Set(preview?.globalErrors)].filter(message => !located.has(message));
   }, [preview]);
+  const ingredientBusy = ingredients && (status === "previewing" || status === "importing");
+
+  useEffect(() => {
+    const dialog = ingredientDialog.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => dialog.close();
+  }, [ingredients]);
 
   async function downloadTemplate() {
     setMessage("");
@@ -85,6 +97,7 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
       return;
     }
 
+    if (ingredients) pending.current = true;
     setStatus("previewing");
     setMessage("");
     const formData = new FormData();
@@ -107,16 +120,20 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
       setStatus("error");
       setPreview(null);
       setMessage(error instanceof Error ? error.message : "تعذر قراءة ملف Excel.");
+    } finally {
+      if (ingredients) pending.current = false;
     }
   }
 
   async function importFile() {
+    if (pending.current) return;
     if (!file || !preview || !canImport) {
       setStatus("error");
       setMessage(importBlockReason || "اختر ملف Excel صالح قبل الاستيراد.");
       return;
     }
 
+    pending.current = true;
     setStatus("importing");
     setMessage("");
     const formData = new FormData();
@@ -139,11 +156,13 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
     } catch (error) {
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "تعذر استيراد المنتجات.");
+    } finally {
+      pending.current = false;
     }
   }
 
   function selectFile(nextFile: File | null) {
-    if (status === "importing") return;
+    if (status === "importing" || pending.current) return;
     selectedFile.current = nextFile;
     setFile(nextFile);
     setPreview(null);
@@ -152,18 +171,71 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
     if (nextFile) void previewFile(nextFile);
   }
 
+  if (ingredients) return typeof document === "undefined" ? null : createPortal(
+    <dialog ref={ingredientDialog} className={styles.dialog} dir="rtl"
+      aria-labelledby="ingredient-import-title" data-preview={Boolean(file || preview)}
+      onCancel={event => {event.preventDefault(); if (status !== "importing") onClose();}}>
+      <header className={styles.header}>
+        <div className={styles.title}>
+          <h2 id="ingredient-import-title">استيراد المكونات من Excel</h2>
+          <button type="button" className={styles.close} disabled={status === "importing"} onClick={onClose} aria-label="إغلاق"><X size={20}/></button>
+        </div>
+        <div className={styles.fileBar} onDragOver={event => event.preventDefault()} onDrop={event => {
+          event.preventDefault();
+          if (event.dataTransfer.files[0]) selectFile(event.dataTransfer.files[0]);
+        }}>
+          <input ref={fileInput} hidden accept=".xlsx" type="file" disabled={ingredientBusy} onChange={event => {
+            const next = event.target.files?.[0];
+            event.target.value = "";
+            if (next) selectFile(next);
+          }}/>
+          <FileSpreadsheet size={22} aria-hidden="true"/>
+          <div className={styles.fileName} role="status">
+            {file ? <bdi>{file.name}</bdi> : "ملف Excel ‏(.xlsx)"}
+            {status === "previewing" && <span>جارٍ تحليل الملف…</span>}
+          </div>
+          <button type="button" className={styles.fileButton} disabled={ingredientBusy} onClick={() => fileInput.current?.click()}>
+            {status === "previewing" ? <Loader2 className={styles.spinner} size={16}/> : <Upload size={16}/>}
+            {file ? "تغيير الملف" : "اختيار ملف"}
+          </button>
+        </div>
+        {preview && <IngredientPreviewFilters summary={preview.summary} filter={filter} onFilter={setFilter} />}
+      </header>
+
+      <div className={styles.body} aria-busy={status === "previewing"}>
+        {message && <p className={styles.notice} role="alert">{message}</p>}
+        {preview && <WorkbookPreviewGrid key={filter} preview={preview} ingredientFilter={filter}
+          workbookErrors={workbookErrors} />}
+      </div>
+
+      <footer className={styles.footer}>
+        {preview && <p role="status" className={importBlockReason ? styles.notice : styles.importCount}>
+          {importBlockReason || <>سيُستورد من الملف <strong>{preview.summary.wouldImport}</strong> مكوّنًا جديدًا</>}
+        </p>}
+        <div className={styles.actions}>
+          <button type="button" disabled={status === "importing"} onClick={onClose}>إلغاء</button>
+          <button type="button" className={styles.submit} disabled={!canImport || ingredientBusy} onClick={() => void importFile()}>
+            {status === "importing" && <Loader2 className={styles.spinner} size={16}/>}
+            {status === "importing" ? "جارٍ الاستيراد…" : "استيراد المكونات"}
+          </button>
+        </div>
+      </footer>
+    </dialog>,
+    document.body
+  );
+
   return (
     <div className="modal-backdrop" onMouseDown={status === "importing" ? undefined : onClose}>
-      <section className={"confirm-dialog product-import-modal" + (ingredients ? " ingredient-import-modal" : "")} role="dialog" aria-label={ingredients ? "استيراد المكونات من Excel" : "استيراد منتجات Excel"} aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
+      <section className="confirm-dialog product-import-modal" role="dialog" aria-label="استيراد منتجات Excel" aria-modal="true" onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-title-row">
-          <h2>{ingredients ? "استيراد المكونات من Excel" : "استيراد منتجات Excel"}</h2>
+          <h2>استيراد منتجات Excel</h2>
           <button className="icon-button" type="button" disabled={status === "importing"} onClick={onClose} aria-label="إغلاق">×</button>
         </div>
         <div className="import-actions">
-          {!ingredients && <button className="secondary-action" type="button" onClick={() => void downloadTemplate()}>
+          <button className="secondary-action" type="button" onClick={() => void downloadTemplate()}>
             <FileSpreadsheet size={18} />
             تحميل نموذج Excel
-          </button>}
+          </button>
           <label
             className="import-dropzone"
             tabIndex={0}
@@ -189,22 +261,20 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
         {message ? <p className="form-message">{message}</p> : null}
         {preview ? (
           <div className="import-preview">
-            {ingredients ? <IngredientPreviewFilters summary={preview.summary} filter={filter} onFilter={setFilter} /> : (
-              <div className="restaurant-panel-meta">
-                <span>عرض {preview.summary.totalRows} صف</span>
-                <span>صالح: {preview.summary.validRows}</span>
-                <span>غير صالح: {preview.summary.invalidRows}</span>
-                <span>الصور: {preview.summary.imagesCount}</span>
-                <span dir="auto">{preview.sheet}</span>
-              </div>
-            )}
+            <div className="restaurant-panel-meta">
+              <span>عرض {preview.summary.totalRows} صف</span>
+              <span>صالح: {preview.summary.validRows}</span>
+              <span>غير صالح: {preview.summary.invalidRows}</span>
+              <span>الصور: {preview.summary.imagesCount}</span>
+              <span dir="auto">{preview.sheet}</span>
+            </div>
             {importBlockReason ? <p className="form-message import-block-message">{importBlockReason}</p> : null}
             {workbookErrors.length ? (
               <ul className="import-error-list">
                 {workbookErrors.map((error) => <li key={error}>{error}</li>)}
               </ul>
             ) : null}
-            <WorkbookPreviewGrid key={ingredients ? filter : file?.name} preview={preview} ingredientFilter={ingredients ? filter : undefined} />
+            <WorkbookPreviewGrid key={file?.name} preview={preview} />
           </div>
         ) : null}
 
@@ -212,7 +282,7 @@ export function WorkbookImportModal({ onClose, onImported, ingredientMarket }: {
           <button className="secondary-action" type="button" disabled={status === "importing"} onClick={onClose}>إلغاء</button>
           <button className="primary-action" type="button" disabled={!canImport || status === "importing"} onClick={() => void importFile()}>
             {status === "importing" || status === "previewing" ? <Loader2 className="spin" size={18} /> : <Save size={18} />}
-            {ingredients ? "استيراد المكونات" : "استيراد المنتجات"}
+            استيراد المنتجات
           </button>
         </div>
       </section>
@@ -256,8 +326,16 @@ function getImportBlockReason(file: File | null, preview: ImportPreview | null, 
 }
 
 const rowActions: Record<string,string> = { UPDATE:"تحديث", CREATE:"إضافة", EXISTS:"موجود مسبقًا — سيتم تجاوزه", DIFFERENT:"موجود — البيانات مختلفة أو تعذّر مطابقة الصورة؛ سيُتجاوز", ARCHIVED:"مؤرشف — سيتم تجاوزه", DUPLICATE:"مكرر داخل الملف — سيتم تجاوزه", INVALID:"خطأ يحتاج تصحيحًا" };
+const ingredientSkipReasons: Record<string, string> = {
+  EXISTS: "موجود مسبقًا",
+  DIFFERENT: "موجود ببيانات مختلفة أو تعذّر مطابقة صورته",
+  ARCHIVED: "مؤرشف",
+  DUPLICATE: "مكرر داخل الملف"
+};
 
-function WorkbookPreviewGrid({ preview, ingredientFilter }: { preview: ImportPreview; ingredientFilter?: IngredientFilter }) {
+function WorkbookPreviewGrid({ preview, ingredientFilter, workbookErrors = [] }: {
+  preview: ImportPreview; ingredientFilter?: IngredientFilter; workbookErrors?: string[];
+}) {
   const [position, setPosition] = useState(0);
   const grid = useRef<HTMLDivElement>(null);
   const { sheet, columns } = preview;
@@ -288,8 +366,7 @@ function WorkbookPreviewGrid({ preview, ingredientFilter }: { preview: ImportPre
     if (address) grid.current?.querySelector<HTMLElement>(`[data-excel-cell="${address}"]`)
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
-  return <>
-    {current && <div className="excel-issue" aria-live="polite">
+  const issuePanel = current && <div className={ingredientFilter ? styles.issue : "excel-issue"} aria-live="polite">
       <div className="excel-issue-controls">
         <strong>الخطأ {index+1} من {issues.length}</strong>
         <button type="button" disabled={!index} onClick={() => reveal(index-1)}>السابق</button>
@@ -299,17 +376,19 @@ function WorkbookPreviewGrid({ preview, ingredientFilter }: { preview: ImportPre
       <div><bdi dir="ltr">{current.sheet} · {current.cell}</bdi> — القيمة <bdi>{current.value || "فارغة"}</bdi>
         {current.sheet !== sheet && current.productRow && <> · صف الصنف {current.productRow}</>}</div>
       <div>{current.message} {current.fix}</div>
-    </div>}
-    {rows.length === 0 && emptyFilter && "empty" in emptyFilter && (
-      <p className={styles.empty} role="status">{emptyFilter.empty}</p>
-    )}
-    <div className="excel-preview-scroll" ref={grid} role="region" aria-label="معاينة خلايا Excel" tabIndex={0}>
-      <table className="excel-preview-grid">
+    </div>;
+  return <>
+    {!ingredientFilter && issuePanel}
+    <div className={ingredientFilter ? styles.scroll : "excel-preview-scroll"} ref={grid} role="region" aria-label="معاينة خلايا Excel" tabIndex={0}>
+      {ingredientFilter && issuePanel}
+      {workbookErrors.length > 0 && <ul className={styles.issue}>{workbookErrors.map(error => <li key={error}>{error}</li>)}</ul>}
+      <table className={ingredientFilter ? styles.table : "excel-preview-grid"}>
+        {ingredientFilter && <colgroup><col/><col/><col/><col/><col/></colgroup>}
         <thead><tr><th scope="col">{ingredientFilter ? "الرقم" : "الصف"}</th>{columns.map((label,i) => {
           const column = String.fromCharCode(65+i);
           return <th key={column} scope="col" data-excel-cell={column+"1"} data-invalid={cells.has(column+"1") || undefined}>
-            <bdi>{column}</bdi> · {label}</th>;
-        })}<th scope="col">العملية</th></tr></thead>
+            {ingredientFilter ? <>{label} <bdi className={styles.columnLetter}>{column}</bdi></> : <><bdi>{column}</bdi> · {label}</>}</th>;
+        })}<th scope="col">{ingredientFilter ? "الحالة" : "العملية"}</th></tr></thead>
         <tbody>{rows.map(({ row, number }) => <tr key={row.rowNumber}>
           <th scope="row" className={ingredientFilter ? styles.number : undefined}>{number}</th>
           {row.cells.map((value,i) => {
@@ -320,11 +399,21 @@ function WorkbookPreviewGrid({ preview, ingredientFilter }: { preview: ImportPre
               {i === 0 && !row.thumbnail && row.imagesCount > 0 && <span>صور مضمّنة ({row.imagesCount})</span>}
               {problems?.map((issue,n) => <small key={n}><bdi>{cell}</bdi> · {issue.message} {issue.fix}</small>)}</td>;
           })}
-          <td>{rowActions[row.action] ?? "إضافة"}</td>
+          <td>{ingredientFilter ? <IngredientRowStatus action={row.action}/> : rowActions[row.action] ?? "إضافة"}</td>
         </tr>)}</tbody>
       </table>
+      {rows.length === 0 && emptyFilter && "empty" in emptyFilter && <p className={styles.empty} role="status">{emptyFilter.empty}</p>}
     </div>
   </>;
+}
+
+function IngredientRowStatus({action}: {action: string}) {
+  const state = ingredientRowFilter(action);
+  const reason = ingredientSkipReasons[action];
+  return <div className={styles.rowStatus}>
+    <span data-state={state}>{state === "new" ? "إضافة" : state === "invalid" ? "غير صالح" : "تجاوز"}</span>
+    {reason && <small>{reason}</small>}
+  </div>;
 }
 
 function readApiErrorMessage(payload: unknown, fallback: string) {

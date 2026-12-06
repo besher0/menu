@@ -10,6 +10,12 @@ import { UpsertMealDetailLibraryItemDto } from "./dto/upsert-meal-detail-library
 import { permanentLibraryDelete } from "./library-permanent-delete";
 import { isLibraryIconTransform } from "@menu/shared";
 
+const libraryNames = new Intl.Collator(["ar", "en"], { sensitivity: "accent", numeric: true });
+
+function compareLibraryIds(a: {id: string}, b: {id: string}) {
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
 export type IngredientSnapshot = {
   libraryId: string;
   adminName: string;
@@ -82,11 +88,12 @@ export class ProductLibraryService {
     throw new BadRequestException("نوع الأيقونة غير صالح.");
   }
 
-  listIcons(marketId: string | null, kind: string, admin = false) {
+  async listIcons(marketId: string | null, kind: string, admin = false) {
     const scope = admin ? this.iconScope(marketId ?? "") : marketId;
     if (!scope) return [];
-    return this.prisma.libraryIcon.findMany({where:{marketId:scope,kind:this.iconKind(kind),...(!admin && {isActive:true})},
-      select:{id:true,name:true,imageUrl:true,imageTransform:true,isActive:true,updatedAt:true},orderBy:[{name:"asc"},{id:"asc"}]});
+    const icons = await this.prisma.libraryIcon.findMany({where:{marketId:scope,kind:this.iconKind(kind),...(!admin && {isActive:true})},
+      select:{id:true,name:true,imageUrl:true,imageTransform:true,isActive:true,updatedAt:true}});
+    return icons.sort((a,b) => libraryNames.compare(a.name, b.name) || compareLibraryIds(a,b));
   }
 
   async saveIcon(expectedMarket: string, type: string, dto: LibraryIconDto, id?: string, uploadedUrl?:string) {
@@ -135,9 +142,10 @@ export class ProductLibraryService {
     if (!marketId) return {data:[]};
     try {
       const data = await this.prisma.ingredientLibraryItem.findMany({
-        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})},
-        orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
+        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})}
       });
+      data.sort((a,b) => libraryNames.compare(a.displayName,b.displayName)
+        || libraryNames.compare(a.adminName,b.adminName) || compareLibraryIds(a,b));
       return { data };
     } catch (error) {
       this.handleDatabaseError(error);
@@ -210,9 +218,9 @@ export class ProductLibraryService {
     if (!marketId) return {data:[]};
     try {
       const data = await this.prisma.mealDetailLibraryItem.findMany({
-        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})},
-        orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
+        where: {marketId, ...(options.includeInactive ? {} : {isActive:true})}
       });
+      data.sort((a,b) => libraryNames.compare(a.displayName,b.displayName) || compareLibraryIds(a,b));
       return { data: options.includeInactive ? data : data.map(item => ({...item,value:null})) };
     } catch (error) {
       this.handleDatabaseError(error);

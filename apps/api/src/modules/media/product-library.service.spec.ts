@@ -19,8 +19,7 @@ describe("ProductLibraryService market library", () => {
     await service.listIngredients("market-a");
 
     expect(prisma.ingredientLibraryItem.findMany).toHaveBeenCalledWith({
-      where: { marketId:"market-a", isActive: true },
-      orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
+      where: { marketId:"market-a", isActive: true }
     });
   });
 
@@ -35,9 +34,37 @@ describe("ProductLibraryService market library", () => {
     await service.listIngredients("market-a", { includeInactive: true });
 
     expect(prisma.ingredientLibraryItem.findMany).toHaveBeenCalledWith({
-      where: {marketId:"market-a"},
-      orderBy: [{ isActive: "desc" }, { adminName: "asc" }]
+      where: {marketId:"market-a"}
     });
+  });
+
+  it("groups ingredients by display name and sorts mixed names by admin name inside each group", async () => {
+    const ingredient = (id: string, displayName: string, adminName: string, isActive = true) => ({id,displayName,adminName,isActive});
+    const service = createService({ingredientLibraryItem:{findMany:vi.fn().mockResolvedValue([
+      ingredient("p3","باستا","باستا spaghetti"),
+      ingredient("p2","باستا","باستا penne",false),
+      ingredient("t","تمر","Dried dates"),
+      ingredient("p1","باستا","باستا Fettuccini"),
+      ingredient("b","Apple 2","Sweet apple"),
+      ingredient("a","apple 2","Sweet apple"),
+      ingredient("c","apple 10","Tart apple")
+    ])}});
+    expect((await service.listIngredients("market-a",{includeInactive:true})).data.map(item=>item.id))
+      .toEqual(["p1","p2","p3","t","a","b","c"]);
+  });
+
+  it.each(["category","mood"])("sorts %s icons by name and breaks ties by id", async kind => {
+    const service = createService({libraryIcon:{findMany:vi.fn().mockResolvedValue([
+      {id:"c",name:"zebra"}, {id:"b",name:"Apple"}, {id:"a",name:"apple"}, {id:"d",name:"بصل"}
+    ])}});
+    expect((await service.listIcons("market-a",kind)).map(item=>item.id)).toEqual(["d","a","b","c"]);
+  });
+
+  it("sorts meal details by their displayed name", async () => {
+    const service = createService({mealDetailLibraryItem:{findMany:vi.fn().mockResolvedValue([
+      {id:"b",displayName:"zebra",adminName:"a"}, {id:"a",displayName:"Apple",adminName:"z"}
+    ])}});
+    expect((await service.listMealDetails("market-a")).data.map(item=>item.id)).toEqual(["a","b"]);
   });
 
   it("creates an ingredient without restaurant ownership", async () => {
