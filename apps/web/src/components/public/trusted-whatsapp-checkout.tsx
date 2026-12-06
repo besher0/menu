@@ -115,8 +115,8 @@ export function compareTrustedDraft(draft: PublicWhatsappCheckoutDraft, checkout
 }
 
 /** Checkout behavior only. CartView owns the two-step visual shell. */
-export function useTrustedWhatsappCheckout({ cart, restaurantSlug, locale, details, disabledReason, displayedFee }: {
-  cart: readonly CartItem[]; restaurantSlug: string; locale: Locale; details: Details; disabledReason?: string;
+export function useTrustedWhatsappCheckout({ cart, restaurantSlug, branchSlug, locale, details, disabledReason, displayedFee }: {
+  cart: readonly CartItem[]; restaurantSlug: string; branchSlug?: string; locale: Locale; details: Details; disabledReason?: string;
   displayedFee: string | null;
 }) {
   const [pendingPrice, setPendingPrice] = useState<PendingPrice | null>(null);
@@ -132,6 +132,10 @@ export function useTrustedWhatsappCheckout({ cart, restaurantSlug, locale, detai
   const attemptRef = useRef<{ requestJson: string; idempotencyKey: string; acceptanceToken: string } | null>(null);
   const ar = locale === "ar";
 
+  useEffect(() => () => {
+    editVersion.current += 1;
+  }, []);
+
   useEffect(() => {
     editVersion.current += 1;
     attemptRef.current = null;
@@ -140,7 +144,7 @@ export function useTrustedWhatsappCheckout({ cart, restaurantSlug, locale, detai
     setError(null);
     setFailureCode(null);
     setFailureField(null);
-  }, [cart, locale, details.customerName, details.customerPhone, details.fulfillmentType,
+  }, [cart, branchSlug, locale, details.customerName, details.customerPhone, details.fulfillmentType,
     details.deliveryArea, details.deliveryNear, details.pickupTime, details.orderNote]);
 
   useEffect(() => { setReviewIssue(null); }, [cart]);
@@ -161,7 +165,10 @@ export function useTrustedWhatsappCheckout({ cart, restaurantSlug, locale, detai
   }
 
   function request(): PublicWhatsappCheckoutRequest {
-    return buildTrustedCheckoutRequest(cart, locale, details);
+    return {
+      ...buildTrustedCheckoutRequest(cart, locale, details),
+      ...(branchSlug ? { branchSlug } : {})
+    };
   }
 
   async function preview() {

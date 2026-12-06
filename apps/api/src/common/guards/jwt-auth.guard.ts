@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, Inject, Injectable, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaService } from "../../modules/prisma/prisma.service";
+import { createHash } from "node:crypto";
 import { matchesCredentialVersion } from "../security/session-credential";
 import { AppRequest } from "../app-request";
 
@@ -28,10 +29,13 @@ export class JwtAuthGuard implements CanActivate {
     }
     const subject = claims.sub;
     if (typeof subject !== "string" || !subject || !Number.isSafeInteger(claims.exp)) throw new UnauthorizedException("Invalid token");
+    // Hash the authenticated signing input, independent of the signature encoding.
+    const digest = createHash("sha256").update(token.slice(0, token.lastIndexOf("."))).digest("hex");
     const user = await this.prisma.user.findUnique({
-      where: { id: subject }, select: { id: true, email: true, role: true, passwordHash: true }
+      where: { id: subject, revokedSessions: { none: { digest } } }, select: { id: true, email: true, role: true, passwordHash: true }
     });
     if (!user || !matchesCredentialVersion(claims.cv, user.passwordHash)) throw new UnauthorizedException("Invalid token");
+    request.session = { digest, expiresAt: new Date(claims.exp! * 1000) };
     request.user = { sub: user.id, email: user.email, role: user.role };
     return true;
   }

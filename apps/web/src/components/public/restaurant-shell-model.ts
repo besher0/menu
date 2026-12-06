@@ -29,10 +29,9 @@ export function findSnapshotProduct(data: PublicMenuData, key?: string) {
   return data.products.find(p => [p.id, p.slug].some(value => value && normalize(value) === normalize(key)));
 }
 
-// The current public contract is restaurant-scoped and carries both UI languages.
-// It does not implement an outlet differential or a catalog-wide revision.
+// Each provider owns one restaurant and branch in both UI languages.
 export function snapshotScope(data: PublicMenuData) {
-  return JSON.stringify(["public-menu-v1", data.restaurant.slug, "RESTAURANT", "ar+en", data.restaurant.currency ?? "ل.س"]);
+  return JSON.stringify(["public-menu-v1", data.restaurant.slug, data.selectedBranchId ?? null, "RESTAURANT", "ar+en", data.restaurant.currency ?? "ل.س"]);
 }
 export function validSnapshot(value: PublicMenuData, slug: string) {
   return value?.restaurant?.slug === slug && typeof value.restaurant.name === "string"

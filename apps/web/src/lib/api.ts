@@ -158,6 +158,7 @@ export class PublicProductQuoteError extends Error {
 }
 
 export type PublicMenuData = {
+  selectedBranchId?: string | null;
   networkWhatsappCheckoutEnabled?: boolean;
   restaurant: {
     slug: string;
@@ -191,6 +192,8 @@ export type PublicMenuData = {
     productOpenMode?: "MODAL" | "PAGE";
     branches?: Array<{
       id: string;
+      slug?: string;
+      imageUrl?: string | null;
       name: string;
       address?: string | null;
       latitude?: number | null;
@@ -369,11 +372,9 @@ interface Revalidation<T> {
 async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length: string | null) => void,
   revalidation?: Revalidation<T>): Promise<T> {
   try {
-    // Preview-only server rendering can use the loopback API while browsers use
-    // the same-origin /api proxy behind an authenticated external preview.
-    const apiUrl = typeof window === "undefined" && process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
-      ? process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
-      : API_URL;
+    const internalOrigin = typeof window === "undefined"
+      ? process.env.ORDERSAWA_INTERNAL_API_URL ?? process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL : undefined;
+    const apiUrl = internalOrigin || API_URL;
     const url = `${apiUrl}${path}`;
     // Custom request headers on a cross-origin API would add a CORS preflight.
     const sameOrigin = revalidation && typeof window !== "undefined"
@@ -412,18 +413,57 @@ async function apiGet<T>(path: string, signal?: AbortSignal, received?: (length:
 }
 
 export async function getPublicMenu(slug: string, signal?: AbortSignal, received?: (length: string | null) => void,
-  revalidation?: Revalidation<PublicMenuData>): Promise<PublicMenuData> {
-  // One canonical read URL. Keep track=0 during rolling updates with older APIs.
-  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?track=0`, signal, received, revalidation);
+  revalidation?: Revalidation<PublicMenuData>, branchId?: string): Promise<PublicMenuData> {
+  const query = new URLSearchParams({ track: "0" });
+  if (branchId) query.set("branchId", branchId);
+  return apiGet<PublicMenuData>(
+    `/public/menus/${encodeURIComponent(slug)}?${query}`, signal, received, revalidation
+  );
+}
+
+function branchQuery(branchId?: string) {
+  return branchId ? `?branchId=${encodeURIComponent(branchId)}` : "";
+}
+
+export type PublicCollection = { slug: string; name: string; logoUrl?: string | null; heroImageUrl?: string | null; members: Array<{ branchId: string; branchName: string; restaurantSlug: string; restaurantName: string; type?: string | null; imageUrl?: string | null; logoUrl?: string | null }> };
+
+export function getCollectionLink(slug: string) {
+  return apiGet<{ slug: string }>(`/public/collections/${encodeURIComponent(slug)}/link`);
+}
+
+export function getPublicCollection(slug: string) {
+  return apiGet<PublicCollection>(`/public/collections/${encodeURIComponent(slug)}`);
+}
+
+export type PublicBranchesData = {
+  restaurant: Pick<PublicMenuData["restaurant"], "slug" | "name" | "logoUrl" | "heroImageUrl" | "branches">;
+};
+
+export type PublicEntry =
+  | { kind: "restaurant"; menu: PublicMenuData }
+  | { kind: "picker"; restaurant: PublicBranchesData["restaurant"] }
+  | { kind: "collection"; collection: PublicCollection };
+
+export function getMenuEntry(slug: string, selected: string | undefined, legacy: string | undefined, home: boolean) {
+  const query = new URLSearchParams();
+  if (selected !== undefined) query.set("selectedBranch", selected);
+  if (legacy !== undefined) query.set("branch", legacy);
+  if (home) query.set("collection", "1");
+  return apiGet<PublicEntry>(`/public/menus/${encodeURIComponent(slug)}/entry?${query}`);
+}
+
+export async function getPublicBranches(slug: string): Promise<PublicBranchesData> {
+  return apiGet<PublicBranchesData>(`/public/menus/${encodeURIComponent(slug)}/branches`);
 }
 
 export async function getPublicProductConfiguration(
   restaurantSlug: string,
   productId: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  branchId?: string
 ): Promise<PublicProductConfigurationResponse> {
   return apiGet<PublicProductConfigurationResponse>(
-    `/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/configuration`, signal
+    `/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/configuration${branchQuery(branchId)}`, signal
   );
 }
 
@@ -431,12 +471,13 @@ export async function getPublicProductQuote(
   restaurantSlug: string,
   productId: string,
   selection: ProductSelectionV2,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  branchId?: string
 ): Promise<PublicProductQuoteResponse> {
   let response: Response;
   try {
     response = await fetch(
-      `${API_URL}/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/quote`,
+      `${API_URL}/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/quote${branchQuery(branchId)}`,
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }), cache: "no-store", signal }
     );
   } catch (error) {

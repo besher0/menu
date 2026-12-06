@@ -159,6 +159,11 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
     validateHeaders(worksheet, (index, message) => reportCell(worksheet, worksheet.getRow(1).getCell(index).address, message,
       `راجع عنوان العمود «${PRODUCT_IMPORT_COLUMNS[index-1]}» وترتيبه.`));
   }
+  const emptyMoodTemplate = !fallbackMoodOptionRecords.length && meta?.actualRowCount === 1
+    && meta.getCell("A1").text === "templateVersion" && meta.getCell("B1").text === "1";
+  if (!v2 && meta && !workbookMoodOptions.length && !emptyMoodTemplate) {
+    globalErrors.push("بيانات المزاج داخل النموذج غير موجودة. حمّل النموذج من الداشبورد واستخدمه للاستيراد.");
+  }
 
   const exportedImages = new Map<string,string>();
   if (v2) meta?.eachRow(row => {

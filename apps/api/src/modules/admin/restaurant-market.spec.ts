@@ -12,6 +12,8 @@ describe("market assigned when creating a restaurant", () => {
     vi.stubEnv("ORDERSAWA_LIBRARY_MARKET_ID", configured);
     const stop = new Error("captured restaurant creation");
     const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ locked: "" }]),
+      restaurantCollection: { findUnique: vi.fn().mockResolvedValue(null) },
       market:{findUnique:vi.fn().mockResolvedValue(market)},
       user:{upsert:vi.fn().mockResolvedValue({id:"owner"})},
       restaurant:{create:vi.fn().mockRejectedValue(stop)}

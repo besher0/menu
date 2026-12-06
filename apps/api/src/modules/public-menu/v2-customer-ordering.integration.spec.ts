@@ -86,6 +86,27 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
   await save('ordering-ordinary',undefined,'منتج عادي');ordinary.productSlug=(await prisma.product.findUniqueOrThrow({where:{id:'ordering-ordinary'}})).slug;await save(f.drink.productId,f.drink,'مشروب مستقل');await save(f.pizza.productId,f.pizza,'بيتزا V2');await save(f.combo.productId,f.combo,'عرض Combo V2');
  },30000);
  afterAll(async()=>{await app?.close();await prisma.$disconnect();if(oldFlag===undefined)delete process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT;else process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT=oldFlag;if(oldKey===undefined)delete process.env.PUBLIC_WHATSAPP_CHECKOUT_HMAC_KEY;else process.env.PUBLIC_WHATSAPP_CHECKOUT_HMAC_KEY=oldKey;});
+ it("limits a nested CUSTOM quote to branches that offer its linked source", async () => {
+   const restaurantId = "ordering-restaurant";
+   const ids = ["ordering-east", "ordering-west"];
+   const endpoint = "/public/menus/ordering-restaurant/products/ordering-combo/quote?branchId=";
+   await prisma.branch.createMany({data:ids.map(id => ({id,restaurantId,slug:id,name:id}))});
+   try {
+     await prisma.product.update({where:{id:"ordering-ordinary"},data:{
+       allBranches:false, branchProducts:{create:{branchId:ids[0]}}
+     }});
+     const selection = comboSelection();
+     const east = await http(endpoint + ids[0], {selection});
+     expect(east.status).toBe(200);
+     expect(east.body.trustedTotal).toBe("2550");
+     const west = await http(endpoint + ids[1], {selection});
+     expect([400,404,409]).toContain(west.status);
+     expect(west.body.trustedTotal).toBeUndefined();
+   } finally {
+     await prisma.product.update({where:{id:"ordering-ordinary"},data:{allBranches:true}});
+     await prisma.branch.deleteMany({where:{id:{in:ids},restaurantId}});
+   }
+ });
  it('creates V2 and dependency edges via OWNER Unified Editor, keeping ordinary product unchanged',async()=>{expect(await prisma.productConfigurationDependency.count({where:{productId:'ordering-combo'}})).toBe(2);expect((await prisma.product.findUniqueOrThrow({where:{id:'ordering-ordinary'}})).configurationTree).toBeNull();});
  it('returns 410 for standalone configuration writes without changing product/configuration versions',async()=>{const before=(await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body;const r=await http('/dashboard/products/ordering-pizza/configuration',{expectedVersion:before.configurationVersion,configuration:{...before.configuration,revision:before.configurationVersion+1}},'PUT',true);expect(r.status).toBe(410);expect(r.body.error).toBe('UNIFIED_PRODUCT_EDITOR_REQUIRED');expect((await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body).toEqual(before);});
  it('persists an unpriced V2 draft but prevents the existing availability toggle from publishing it',async()=>{const c={schemaVersion:2,productId:'ordering-unpriced',revision:1,basePrice:null,groups:[]};const r=await http('/dashboard/products/ordering-unpriced/editor',{create:true,expectedProductVersion:0,expectedConfigurationVersion:0,product:{name:'DEMO unpriced',categoryId:'ordering-category',description:'Incomplete synthetic fixture',basePrice:null,isNew:false,isPopular:false,isFeatured:false,moodKeys:[],images:[],ingredients:[],mealDetails:[]},configuration:c},'PUT',true);expect(r.status,JSON.stringify(r.body)).toBe(200);const toggle=await http('/dashboard/products/ordering-unpriced/toggle-availability',{},'PATCH',true);expect(toggle.status).toBe(409);expect((await prisma.product.findUniqueOrThrow({where:{id:'ordering-unpriced'}})).isAvailable).toBe(false);});
@@ -219,7 +240,7 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
     await prisma.user.create({data:{id:'closure-login',email,passwordHash:await bcrypt.hash(password,10)}});
     await prisma.restaurantMember.create({data:{userId:'closure-login',restaurantId:'ordering-restaurant',role:'OWNER'}});
     const login=(value:string,address=email)=>fetch(origin+'/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:address,password:value})});
-    const response=await login(password);expect(response.status).toBe(201);expect(response.headers.get('cache-control')).toBe('no-store');const before=(await response.json()).data;expect(before.user).not.toHaveProperty('passwordHash');
+    const response=await login(password);expect(response.status).toBe(201);expect(response.headers.get('cache-control')).toBe('private, no-store');const before=(await response.json()).data;expect(before.user).not.toHaveProperty('passwordHash');
     await prisma.user.update({where:{id:'closure-login'},data:{passwordHash:await bcrypt.hash(replacement,10)}});
     expect((await fetch(origin+'/dashboard/products',{headers:{authorization:'Bearer '+before.accessToken,'x-restaurant-id':'ordering-restaurant'}})).status).toBe(401);
     const wrong=await login(password),unknown=await login(password,'missing@ordering.invalid');expect(wrong.status).toBe(401);expect(unknown.status).toBe(401);expect((await wrong.json()).message).toEqual((await unknown.json()).message);expect((await login(replacement)).status).toBe(201);

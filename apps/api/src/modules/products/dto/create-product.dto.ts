@@ -11,6 +11,15 @@ type ProductImageInput = {
 };
 
 export class CreateProductDto {
+  @IsOptional()
+  @IsBoolean()
+  allBranches?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  branchIds?: string[];
+
   @IsOptional() @IsInt() @Min(0)
   expectedProductVersion?: number;
   // POST-only intent. The product remains a hidden Legacy shell until its tree is saved.

@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isDemoPreviewRoute } from "@/lib/demo-preview-routes";
 import {
-  hostnameFromHostHeader,
   INTERNAL_RESTAURANT_REWRITE_HEADER,
   INTERNAL_RESTAURANT_SLUG_HEADER,
   restaurantSlugFromHost
@@ -19,7 +18,7 @@ export function middleware(request: NextRequest) {
   const incomingInternalSlug = requestHeaders.get(INTERNAL_RESTAURANT_SLUG_HEADER);
   requestHeaders.delete(INTERNAL_RESTAURANT_REWRITE_HEADER);
   requestHeaders.delete(INTERNAL_RESTAURANT_SLUG_HEADER);
-  const { pathname, search } = request.nextUrl;
+  const { pathname } = request.nextUrl;
 
   if (isDemoPreviewRoute(process.env.ORDERSAWA_DEMO_PREVIEW,
     request.headers.get("x-forwarded-host") ?? request.headers.get("host"), pathname)) {
@@ -56,12 +55,6 @@ export function middleware(request: NextRequest) {
     request.headers.get("x-forwarded-host") ??
     request.headers.get("host") ??
     "";
-  const publicHostname = hostnameFromHostHeader(host);
-  const protocol =
-    request.headers.get("x-forwarded-proto") ??
-    request.nextUrl.protocol.replace(":", "") ??
-    "https";
-
   const restaurantSlug = restaurantSlugFromHost(host);
 
   if (!restaurantSlug) {
@@ -80,26 +73,10 @@ export function middleware(request: NextRequest) {
     });
   }
 
-  const internalPath =
-    pathname === "/"
-      ? `/m/${restaurantSlug}`
-      : `/m/${restaurantSlug}${pathname}`;
-
-  const rewriteUrl = request.nextUrl.clone();
-  rewriteUrl.protocol = protocol;
-  rewriteUrl.hostname = publicHostname;
-  rewriteUrl.port = process.env.NODE_ENV === "production" ? "" : request.nextUrl.port;
-  rewriteUrl.pathname = internalPath;
-  rewriteUrl.search = search;
-
-  requestHeaders.set(INTERNAL_RESTAURANT_REWRITE_HEADER, INTERNAL_RESTAURANT_REWRITE_TOKEN);
+  // The host resolver supplies this value after removing all client routing headers.
+  // Next applies the configured filesystem rewrite in-process, after middleware.
   requestHeaders.set(INTERNAL_RESTAURANT_SLUG_HEADER, restaurantSlug);
-
-  return NextResponse.rewrite(rewriteUrl, {
-    request: {
-      headers: requestHeaders
-    }
-  });
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 function restaurantSlugFromInternalPath(pathname: string) {

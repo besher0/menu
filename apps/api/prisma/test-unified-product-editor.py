@@ -66,7 +66,7 @@ try:
  migrations=s/'apps/api/prisma/migrations'
  target=schema/'migrations';target.mkdir(exist_ok=True)
  for f in migrations.iterdir():
-  if f.name.startswith(('20261114000000','20261203000000')):continue
+  if f.name in ('20261114000000_unified_product_editor','20261203000000_market_library','20261206000000_central_library_icons','20261206010000_library_icon_transform'):continue
   if f.is_dir():shutil.copytree(f,target/f.name,dirs_exist_ok=True)
   else:shutil.copy2(f,target/f.name)
  prisma=[node,s/'node_modules/prisma/build/index.js']
@@ -100,7 +100,8 @@ INSERT INTO "MealDetailLibraryItem" ("id","adminName","adminNameNormalized","dis
  if call('migrate-through-a1',prisma+['migrate','deploy','--schema',schema/'schema.prisma']):sys.exit(1)
  from i1_market_upgrade import rehearse
  rehearse(base,pgexe,env,dbname,b,migrations/'20261203000000_market_library/migration.sql')
- shutil.copytree(migrations/'20261203000000_market_library',target/'20261203000000_market_library')
+ for name in ('20261203000000_market_library','20261206000000_central_library_icons','20261206010000_library_icon_transform'):
+  shutil.copytree(migrations/name,target/name)
  if call('migrate-after',prisma+['migrate','deploy','--schema',schema/'schema.prisma']):sys.exit(1)
  after={table:sql_value(f'''SELECT md5(string_agg((to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text,'|' ORDER BY (to_jsonb(t)-'editVersion'-'valueType'-'marketId')::text)) FROM "{table}" t;''') for table in before}
  assert sql_value('SELECT count(*) FROM "Market"')=='0'

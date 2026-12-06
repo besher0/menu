@@ -28,9 +28,12 @@ import { RestaurantContextSync } from "@/components/dashboard/restaurant-context
 import { DashboardRestaurantSwitcher } from "@/components/dashboard/dashboard-restaurant-switcher";
 import { endBrowserSession, getBrowserSession, goToLogin, resolveStoredRestaurant, SESSION_KEY, tokenExpiry } from "@/lib/session";
 
+import { API_URL } from "@/lib/client-api";
+
 const adminBaseNavItems = [
   { href: "/admin", label: "الرئيسية", icon: LayoutDashboard },
   { href: "/admin/restaurants", label: "المطاعم", icon: Store },
+  { href: "/admin/collections", label: "تجميعات المطاعم", icon: Store },
   { href: "/admin/subscriptions", label: "الباقات", icon: BadgeDollarSign }
 ];
 
@@ -75,6 +78,35 @@ export function AdminShell({
   const [authChecked, setAuthChecked] = useState(false);
   const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [canViewFeedback, setCanViewFeedback] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
+  const [logoutError, setLogoutError] = useState(false);
+
+  async function logout() {
+    if (logoutBusy) return;
+    const token = getBrowserSession()?.accessToken;
+    setLogoutBusy(true);
+    setLogoutError(false);
+    try {
+      if (token) {
+        const response = await fetch(`${API_URL}/auth/logout`, {
+          method: "POST", cache: "no-store", headers: { Authorization: `Bearer ${token}` }
+        });
+        if (!response.ok && response.status !== 401) throw new Error();
+      }
+      const current = getBrowserSession();
+      if (current && current.accessToken !== token) {
+        setLogoutBusy(false);
+        return;
+      }
+      endBrowserSession("logout");
+      setAuthChecked(false);
+      goToLogin();
+    } catch {
+      setLogoutError(true);
+      setLogoutBusy(false);
+    }
+  }
+
   const isDashboard = active.startsWith("/dashboard");
   const ownerNavItems = restaurantOwnerNavItems.filter((item) => item.href !== "/dashboard/categories" && (item.href !== "/dashboard/feedback" || canViewFeedback));
   const navItems = active.startsWith("/admin")
@@ -145,13 +177,10 @@ export function AdminShell({
             );
           })}
         </nav>
-        <button type="button" className="dashboard-signout" onClick={() => {
-          setAuthChecked(false);
-          endBrowserSession("logout");
-          goToLogin();
-        }}>
+        <button type="button" className="dashboard-signout" disabled={logoutBusy} onClick={logout}>
           <LogOut size={18} aria-hidden="true" /> تسجيل الخروج
         </button>
+        {logoutError && <p role="alert">تعذّر إنهاء الجلسة. تحقق من الاتصال وأعد المحاولة.</p>}
       </aside>
       <main className="admin-main restaurant-admin-main">
         <RestaurantContextSync />

@@ -1,0 +1,112 @@
+{
+  "historical_names": [
+    "20260719000000_add_category_visual_settings",
+    "20260721000000_add_product_mood_key",
+    "20260721001000_add_category_icon_dimensions",
+    "20260807000000_add_product_libraries",
+    "20260815000000_global_product_libraries",
+    "20261026000000_add_analytics_dedupe_fields",
+    "20261123000000_add_branch_image_url"
+  ],
+  "structures": {
+    "historic": {
+      "columns": "3fb8885b320b22a9691c09bd7e27569b54a2304c795dddce2b655a551c22d789",
+      "constraints": "ef1feb52e6d26695bee0689576387c579ac786f73b4e83867ae1bd528cc58282",
+      "indexes": "3560c4af997318a8fc54698d8d3bbaad901de36aa3b912da712fd22a73e12bfb",
+      "enums": "9250fcc9f8c20bcb41c101219f20309e43e1a02fcfd10cc72d683db6c1c672a2",
+      "triggers": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "R": {
+      "columns": "820b85b6cda348305a13621c6cdc522b5b71d59870bba5faca6801a31ea51069",
+      "constraints": "148432aeceb3427ac285e528e03b8c30dda99e68af429ea9f16af02ffe317f61",
+      "indexes": "29fc14ac7c366eca9127ca97103ac0aeb9d3b873955d536b1b53f99e818fb9f0",
+      "enums": "e869a7bdba2d84d0650b4ffe6ce87c9ccdc45f5c95621f801c3db378d79c6ff0",
+      "triggers": "bfe45137567b22960567db44c84493bdcb58302b6dde4540b0bb08494562a622"
+    },
+    "MF5": {
+      "columns": "672f4e191fcf2142c7f39df090f62645dbed71ade92069af0fbdbc635c48e551",
+      "constraints": "2fefbc27bc33feb5532d1c0ae873eb21ebfc5bdad0e199b7c54dbad2d313193c",
+      "indexes": "7350901fed71c1d3887077645448121d28b37aa815c39a5bb272799723eb1601",
+      "enums": "e869a7bdba2d84d0650b4ffe6ce87c9ccdc45f5c95621f801c3db378d79c6ff0",
+      "triggers": "bfe45137567b22960567db44c84493bdcb58302b6dde4540b0bb08494562a622"
+    },
+    "empty": {
+      "columns": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "constraints": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "indexes": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "enums": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "triggers": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "FC081": {
+      "columns": "0e91b38356802158eaccb27eb9288a066e053790b6b40743f6ccf014067e9bf7",
+      "constraints": "dec8ad4df95f2b1dc947d4676029d535dd444cf6864eb352bdd38d643706f1d4",
+      "indexes": "266cbf9260b83df604304414cb6d6f64246ed707b574342606f58983eaf4b9b5",
+      "enums": "9c13d24b58a08dea926b53b43f38f78539b08bbb412d8207eb7cd35618e101a7",
+      "triggers": "7ec733bd9fae8d08bd734cfb32a741a4a0b8b3458f216dbc9ae9f3e14424c3a5"
+    },
+    "U1": {
+      "columns": "5c6bd8062799c1439a3dcd999acf9075ae27bd7314d24816736266ec35ac9f0f",
+      "constraints": "0136bbd79ff2e9651c995a25c9af9688c0c1724c713e70e107b613ae37fc35af",
+      "indexes": "30fbcb7d940fe7d4dcc418980fdc765f77e2909bef2dff969e9a3a288a8c08ba",
+      "enums": "9c13d24b58a08dea926b53b43f38f78539b08bbb412d8207eb7cd35618e101a7",
+      "triggers": "7ec733bd9fae8d08bd734cfb32a741a4a0b8b3458f216dbc9ae9f3e14424c3a5"
+    }
+  },
+  "stage_migrations": {
+    "R": [
+      "20260718000000_initial_legacy_baseline",
+      "20260719000000_add_category_visual_settings",
+      "20260721000000_add_product_mood_key",
+      "20260721001000_add_category_icon_dimensions",
+      "20260807000000_add_product_libraries",
+      "20260815000000_global_product_libraries",
+      "20261012000000_product_configuration_network",
+      "20261013000000_network_order_test_snapshot",
+      "20261026000000_add_analytics_dedupe_fields",
+      "20261109000000_media_validation_provenance",
+      "20261112000000_rolling_menu_visits",
+      "20261114000000_unified_product_editor",
+      "20261115000000_restaurant_feedback",
+      "20261115010000_feedback_rolling_quotas",
+      "20261123000000_add_branch_image_url",
+      "20261203000000_branch_products_collections"
+    ],
+    "MF5": [
+      "20260718000000_initial_legacy_baseline",
+      "20260719000000_add_category_visual_settings",
+      "20260721000000_add_product_mood_key",
+      "20260721001000_add_category_icon_dimensions",
+      "20260807000000_add_product_libraries",
+      "20260815000000_global_product_libraries",
+      "20261012000000_product_configuration_network",
+      "20261013000000_network_order_test_snapshot",
+      "20261026000000_add_analytics_dedupe_fields",
+      "20261109000000_media_validation_provenance",
+      "20261112000000_rolling_menu_visits",
+      "20261114000000_unified_product_editor",
+      "20261115000000_restaurant_feedback",
+      "20261115010000_feedback_rolling_quotas",
+      "20261123000000_add_branch_image_url",
+      "20261203000000_branch_products_collections",
+      "20261206000000_revoked_sessions"
+    ],
+    "FC081": [
+      "20260718000000_initial_legacy_baseline",
+      "20260719000000_add_category_visual_settings",
+      "20260721000000_add_product_mood_key",
+      "20260721001000_add_category_icon_dimensions",
+      "20260807000000_add_product_libraries",
+      "20260815000000_global_product_libraries",
+      "20261012000000_product_configuration_network",
+      "20261013000000_network_order_test_snapshot",
+      "20261109000000_media_validation_provenance",
+      "20261112000000_rolling_menu_visits",
+      "20261114000000_unified_product_editor",
+      "20261115000000_restaurant_feedback",
+      "20261115010000_feedback_rolling_quotas",
+      "20261203000000_market_library",
+      "20261206000000_central_library_icons",
+      "20261206010000_library_icon_transform"
+    ]
+  }
+}

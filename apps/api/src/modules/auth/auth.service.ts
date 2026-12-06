@@ -1,7 +1,7 @@
 import { Inject, Injectable, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { credentialVersion } from "../../common/security/session-credential";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { PrismaService } from "../prisma/prisma.service";
 import { LoginDto } from "./dto/login.dto";
@@ -14,6 +14,13 @@ export class AuthService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(JwtService) private readonly jwtService: JwtService
   ) {}
+
+  async logout(userId: string, session: { digest: string; expiresAt: Date }) {
+    await this.prisma.$transaction([
+      this.prisma.revokedSession.deleteMany({ where: { expiresAt: { lt: new Date() } } }),
+      this.prisma.revokedSession.createMany({ data: [{ ...session, userId }], skipDuplicates: true })
+    ]);
+  }
 
   async login(dto: LoginDto) {
     let user;
@@ -39,6 +46,7 @@ export class AuthService {
     }
 
     const accessToken = await this.jwtService.signAsync({
+      jti: randomUUID(),
       sub: user.id,
       cv: credentialVersion(user.passwordHash)
     });

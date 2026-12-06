@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptLegacyCatalogPrice, cartCatalogReview, putLegacyCartItem, restoreCartStorage, serializeCartStorage } from "./cart-model";
+import { canAssignRestaurantCart, acceptLegacyCatalogPrice, cartCatalogReview, putLegacyCartItem, restoreCartStorage, serializeCartStorage } from "./cart-model";
 import type { PublicProduct } from "@/lib/api";
 const product: PublicProduct = {id:"current-id",slug:"pizza",name:"Pizza",currency:"SYP",basePrice:200,basePriceExact:"200"};
 const cart=()=>putLegacyCartItem([],product,200,null,1);
@@ -25,4 +25,14 @@ describe("ordinary price acceptance",()=>{
  it("never rebinds a replaced ID through price acceptance",()=>{
   const items=cart();expect(acceptLegacyCatalogPrice(items,items[0].lineId,[{...product,id:"replacement",basePrice:300}])).toEqual(items);
  });
+});
+
+it("only assigns an unscoped cart when every saved line matches the branch catalog", () => {
+  const product = { id: "p", slug: "water", name: "Water", currency: "SYP", basePrice: 12 };
+  const old = [{ productId: "p", slug: "water", price: 10, quantity: 2, currency: "SYP" }];
+  expect(canAssignRestaurantCart(JSON.stringify(old), "cafe", "SYP", [product])).toBe(true);
+  for (const raw of [JSON.stringify([...old, { ...old[0], productId: "missing" }]),
+    JSON.stringify([...old, {}]), JSON.stringify([{ ...old[0], currency: "USD" }]), "invalid"]) {
+    expect(canAssignRestaurantCart(raw, "cafe", "SYP", [product])).toBe(false);
+  }
 });

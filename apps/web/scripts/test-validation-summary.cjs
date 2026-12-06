@@ -8,7 +8,7 @@ module.exports=async function({origin,api,token,out,executable,note}){
  }
  const browser=await chromium.launch({executablePath:executable,args:['--no-proxy-server']});
  try{for(const width of [360,390,430,1280,1440]){
-  const ctx=await browser.newContext({viewport:{width,height:950},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'}),p=await ctx.newPage();let quotes=0;p.on('request',r=>{if(r.url().endsWith('/quote'))quotes++});
+  const ctx=await browser.newContext({viewport:{width,height:950},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'}),p=await ctx.newPage();let quotes=0;p.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/quote'))quotes++});
   await ctx.route('**/*',r=>[origin,api].includes(new URL(r.request().url()).origin)?r.continue():r.abort());
   for(const count of [1,2,5]){
    await p.goto(origin+'/m/ordering-restaurant/product/ordering-missing-'+count,{waitUntil:'domcontentloaded'});const notice=p.locator('[data-testid="incomplete-choices"]');await notice.waitFor();assert.equal(await notice.count(),1);assert.equal(await p.locator('[data-validation-highlight]').count(),0);assert.equal(await p.locator('[data-missing-choice]').count(),count);

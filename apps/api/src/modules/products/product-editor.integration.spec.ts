@@ -98,7 +98,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
         "menu-products.png", "product-detail.png", "categories-shawarma.png"].map((file, sortOrder) => ({ url: "/assets/public/" + file, sortOrder })) }
     } });
     await prisma.subscriptionPlan.create({ data: { id: "editor-plan", name: "Synthetic", key: "editor-test",
-      features: { create: ["PRODUCT_CONFIGURATION", "PRODUCT_IMAGES", "PRODUCT_3D_VIEWER", "PRODUCT_VR_VIEWER", "WHATSAPP_ORDERING"].map(key => ({ key, enabled: true })) } } });
+      features: { create: ["PRODUCT_CONFIGURATION", "PRODUCT_IMAGES", "PRODUCT_3D_VIEWER", "PRODUCT_VR_VIEWER", "CART_ORDERING", "WHATSAPP_ORDERING"].map(key => ({ key, enabled: true })) } } });
     await prisma.restaurantSubscription.create({ data: { restaurantId: "editor-r1", planId: "editor-plan", status: "ACTIVE", startsAt: new Date() } });
     await prisma.ingredientLibraryItem.create({ data: { marketId:"market-a", id: "editor-ingredient", adminName: "cheese", adminNameNormalized: "editor-cheese", displayName: "جبن" } });
     await prisma.mealDetailLibraryItem.createMany({ data: [
@@ -793,7 +793,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     const exported=await fetch(origin+"/dashboard/products/export",{headers:headers(admin)});expect(exported.status).toBe(200);expect(exported.headers.get("content-type")).toContain("spreadsheetml");
     const output=new ExcelJS.Workbook();await output.xlsx.load(Buffer.from(await exported.arrayBuffer()) as never);expect(output.getWorksheet("Products")!.getRow(1).values).toEqual([undefined,...PRODUCT_V2_COLUMNS]);
     expect(JSON.stringify(output.getWorksheet("Products")!.getSheetValues())).toContain("QA Existing Import");
-    expect((await fetch(origin+"/dashboard/products/export",{headers:headers(owner)})).status).toBe(200);
+    expect((await fetch(origin+"/dashboard/products/export",{headers:headers(owner)})).status).toBe(403);
     expect((await fetch(origin+"/dashboard/products/import/preview",{method:"POST",headers:headers(employee),body:form()})).status).toBe(403);
   });
   it("exposes Base editability for empty/optional Network without changing pricing or tenant scoping",async()=>{
@@ -1101,7 +1101,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
   });
 
   it("round-trips XLSX v2 through owner HTTP, PostgreSQL, editor and public projections", async () => {
-    await verifyExcelRoundTrip(prisma, origin, owner, editor, new PublicMenuService(prisma as never, flags, { get: () => undefined } as never));
+    await verifyExcelRoundTrip(prisma, origin, admin, editor, new PublicMenuService(prisma as never, flags, { get: () => undefined } as never));
   }, 90000);
 
   it("permanently deletes only the confirmed library definition and its recognized links", async () => {
@@ -1167,7 +1167,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
       const before = await readProduct();
       const beforeForeign = await readProduct(p3);
       const staleEditor = await existing(p1);
-      const excelHeaders = { authorization: "Bearer " + owner, "x-restaurant-id": "editor-r1" };
+      const excelHeaders = { authorization: "Bearer " + admin, "x-restaurant-id": "editor-r1" };
       const template = await fetch(origin + "/dashboard/products/import/template", { headers: excelHeaders });
       expect(template.status).toBe(200);
       const oldWorkbook = new ExcelJS.Workbook();
@@ -1320,12 +1320,12 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
 
 });
 
-async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, owner: string,
+async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, admin: string,
   editor: ProductEditorService, publicMenu: PublicMenuService) {
   const tenant = "excel-qa";
   const dir = join(dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY!), "xlsx");
   await mkdir(dir, { recursive: true });
-  const headers = { authorization: "Bearer " + owner, "x-restaurant-id": tenant };
+  const headers = { authorization: "Bearer " + admin, "x-restaurant-id": tenant };
   await prisma.restaurant.create({ data: { marketId:"market-a", id: tenant, name: "Excel QA", slug: tenant, currency: "SYP",
     members: { create: { userId: "editor-owner", role: "OWNER" } },
     categories: { create: { id: "excel-cat", name: "وجبات", slug: "meals" } } } });

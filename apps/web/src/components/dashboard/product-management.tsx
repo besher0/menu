@@ -36,7 +36,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  const snapshot=useRef({products,meta,query,loading,error});snapshot.current={products,meta,query,loading,error};
  const session=getBrowserSession(),restaurant=resolveStoredRestaurant(session),admin=session?.user.role==='SUPER_ADMIN';
  const role=session?.memberships.find(x=>x.restaurant.id===restaurant?.id)?.role;
- const canUseExcel=admin||role==='OWNER';
+ const canUseExcel=admin;
  const canEdit=admin||!!role&&roleHasPermission(role as Parameters<typeof roleHasPermission>[0],'product.update');
  const canOrder=canReorderCatalog()&&!review&&!search&&!query&&!loading&&!busy.size&&!ordering;
  const tenantKey=JSON.stringify([session?.user.id,restaurant?.id]);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { getPublicMenu, getPublicProductConfiguration, isPublicMenuNotFoundError, type PublicMenuData } from "@/lib/api";
@@ -14,9 +14,14 @@ import { beginSnapshot } from "./snapshot-performance";
 
 const freshnessMs = 60_000;
 
-export function RestaurantShell({ initialData, shortRoutes, testEnabled, children }: {
-  initialData: PublicMenuData; shortRoutes: boolean; testEnabled: boolean; children: ReactNode;
-}) {
+type ShellProps = {
+  initialData: PublicMenuData;
+  shortRoutes: boolean;
+  testEnabled: boolean;
+};
+
+export function RestaurantShell({ initialData, shortRoutes, testEnabled }: ShellProps) {
+  const branchId = initialData.selectedBranchId ?? undefined;
   const pathname = usePathname();
   const tenant = initialData.restaurant.slug;
   const route = restaurantRoute(pathname, tenant, shortRoutes);
@@ -26,7 +31,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
   const [configurations] = useState(() => new RestaurantConfigurationCache(tenant, async (slug, id) => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10_000);
-    try { return await getPublicProductConfiguration(slug, id, controller.signal); }
+    try { return await getPublicProductConfiguration(slug, id, controller.signal, branchId); }
     finally { clearTimeout(timer); }
   }));
   const held = useRef(0);
@@ -74,9 +79,16 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
         let etag = validated?.snapshot === current ? validated.etag : undefined;
         const value = await getPublicMenu(tenant, controller.signal, observation?.received, {
           current, etag, remember: tag => { etag = tag ?? undefined; }
-        });
+        }, branchId);
         if (cancelled) return;
-        if (!validSnapshot(value, tenant)) throw new Error("Public snapshot scope mismatch");
+        if (!validSnapshot(value, tenant) ||
+            (value.selectedBranchId ?? undefined) !== branchId) {
+          throw new Error("Public snapshot scope mismatch");
+        }
+        const branches = value.restaurant.branches ?? [];
+        if (branchId ? !branches.some(branch => branch.id === branchId) : branches.length > 0) {
+          deferred.current = null; configurations.clear(); setStatus("scope-changed"); return;
+        }
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
         // configuration caches are invalidated even when summaries are identical.
@@ -111,7 +123,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
       window.removeEventListener("focus", refresh); window.removeEventListener("online", refresh);
       window.removeEventListener("offline", offline); document.removeEventListener("visibilitychange", refresh);
     };
-  }, [tenant, configurations, applySnapshot]);
+  }, [tenant, configurations, applySnapshot, branchId]);
 
   const navigate = useCallback((href: string, replace = false) => {
     if (!href.startsWith("/") || href.startsWith("//") || /[\\\u0000-\u001f]/.test(href)) return false;
@@ -122,9 +134,18 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
     // Unknown products keep the server route's not-available behavior and read.
     if (target.view === "product" && !findSnapshotProduct(snapshotRef.current, target.productSlug)) return false;
     if (current.view === "menu") lastMenu.current = { href: location.pathname + location.search, scroll: scrollY };
+    const explicitBranch = url.searchParams.get("selectedBranch");
+
+    if (explicitBranch !== null && explicitBranch !== branchId) return false;
+    if (url.searchParams.has("branch")) return false;
+
+    const originallyHadQuery = Boolean(url.search);
+
+    if (branchId) url.searchParams.set("selectedBranch", branchId);
+
     let targetHref = url.pathname + url.search;
     let restoreScroll: number | undefined;
-    if (target.view === "menu" && !url.search && current.view !== "menu" && lastMenu.current) {
+    if (target.view === "menu" && !originallyHadQuery && current.view !== "menu" && lastMenu.current) {
       targetHref = lastMenu.current.href; restoreScroll = lastMenu.current.scroll;
     }
     if (targetHref === location.pathname + location.search) return true;
@@ -134,8 +155,11 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
     if (replace) window.history.replaceState(null, "", targetHref);
     else window.history.pushState(null, "", targetHref);
     return true;
-  }, [tenant, shortRoutes]);
-  const context = useMemo(() => ({ navigate, configurations, holdSnapshot }), [navigate, configurations, holdSnapshot]);
+  }, [tenant, shortRoutes, branchId]);
+  const context = useMemo(
+    () => ({ navigate, configurations, holdSnapshot, branchId }),
+    [navigate, configurations, holdSnapshot, branchId]
+  );
 
   useLayoutEffect(() => {
     if (previousPath.current === pathname) return;
@@ -170,10 +194,10 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled, childre
 
   // Other Next pages (including the guarded isolated order-test page) remain
   // server-routed. A foreign tenant is never rendered from this snapshot.
-  if (!route) return children;
+  if (!route) return null;
   if (status === "unavailable") return <main role="alert">المنيو غير متاحة حاليًا / Menu currently unavailable</main>;
   if (status === "scope-changed") return <main role="alert">
-    <p>تغيرت عملة المطعم. أعد تحميل المنيو وراجع السلة قبل الطلب. / Restaurant currency changed. Reload and review the cart before ordering.</p>
+    <p>تغيرت بيانات المطعم أو الفرع. أعد تحميل المنيو وراجع السلة قبل الطلب. / Restaurant or branch details changed. Reload and review the cart before ordering.</p>
     <button type="button" onClick={() => window.location.reload()}>إعادة تحميل المنيو / Reload menu</button>
   </main>;
   return <RestaurantShellContext.Provider value={context}>

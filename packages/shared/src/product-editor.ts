@@ -2,6 +2,8 @@ import type { ProductConfigurationV2 } from "./product-configuration/v2-types";
 
 /** Editor-owned fields only. Availability, currency and public orderability are server-owned. */
 export type ProductEditorFields = {
+  allBranches?: boolean;
+  branchIds?: string[];
   name: string;
   description: string;
   categoryId: string | null;
