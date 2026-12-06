@@ -187,8 +187,13 @@ export class AdminService {
           }
         });
 
+        const configuredMarket = process.env.ORDERSAWA_LIBRARY_MARKET_ID?.trim();
+        const market = configuredMarket
+          ? await tx.market.findUnique({ where: { id: configuredMarket }, select: { id: true } })
+          : null;
         const restaurant = await tx.restaurant.create({
           data: {
+            marketId: market?.id,
             name: dto.name,
             slug,
             type: dto.type ?? "مطعم",
