@@ -24,10 +24,15 @@ fixture = {
 
 class Fixture(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.split("?")[0] != "/public/menus/preview-ordersawa":
+        route = self.path.split("?")[0]
+        if route == "/public/menus/preview-ordersawa/entry":
+            result = {"kind": "restaurant", "menu": fixture}
+        elif route == "/public/menus/preview-ordersawa":
+            result = fixture
+        else:
             self.send_error(404)
             return
-        body = json.dumps({"data":fixture}).encode()
+        body = json.dumps({"data":result}).encode()
         self.send_response(200)
         self.send_header("Content-Type","application/json")
         self.end_headers()
