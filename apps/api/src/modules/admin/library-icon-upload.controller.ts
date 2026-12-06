@@ -5,7 +5,7 @@ import { JwtAuthGuard } from "../../common/guards/jwt-auth.guard";
 import { mediaUploadInterceptor } from "../media/media-upload-interceptor";
 import { MediaStorageService } from "../media/media-storage.service";
 import { ProductLibraryService } from "../media/product-library.service";
-import { isLibraryIconTransform } from "@menu/shared";
+import { isLibraryIconImageTransform } from "@menu/shared";
 
 @Controller("admin/library/icons")
 @UseGuards(JwtAuthGuard, GlobalRoleGuard)
@@ -25,9 +25,9 @@ export class LibraryIconUploadController {
     let imageTransform: unknown;
     if (body.imageTransform !== undefined) {
       try {
-        if (typeof body.imageTransform !== "string" || body.imageTransform.length > 256) throw new Error();
+        if (typeof body.imageTransform !== "string" || body.imageTransform.length > 512) throw new Error();
         imageTransform = JSON.parse(body.imageTransform);
-        if (!isLibraryIconTransform(imageTransform)) throw new Error();
+        if (!isLibraryIconImageTransform(imageTransform, kind === "category")) throw new Error();
       } catch {
         throw new BadRequestException("موضع الأيقونة أو مقياسها غير صالح.");
       }

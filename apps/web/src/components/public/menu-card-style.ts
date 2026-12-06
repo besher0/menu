@@ -1,15 +1,16 @@
 import type { CSSProperties } from "react";
 import type { PublicCategory } from "@/lib/api";
-import { isLibraryIconTransform } from "@menu/shared";
+import { libraryIconTransformForFrame, type LibraryIconFrameKind } from "@menu/shared";
 
 type Background = Pick<PublicCategory, "backgroundType" | "backgroundValue" | "backgroundCss" | "color">;
 type CategoryVisual = Background & Pick<PublicCategory, "imagePosition" | "imageWidth" | "imageHeight" | "backgroundOverlay" | "libraryImageTransform">;
 type MoodVisual = Background & Pick<PublicCategory, "libraryImageTransform"> & { iconX?: number; iconY?: number; iconWidth?: number; iconHeight?: number };
 
-export function libraryIconTransformStyle(value: unknown) {
-  return isLibraryIconTransform(value) ? {
-    "--library-icon-scale": String(value.scale),
-    "--library-icon-pan": `translate(${value.offsetX * 100}%, ${value.offsetY * 100}%)`
+export function libraryIconTransformStyle(value: unknown, frame: LibraryIconFrameKind) {
+  const transform = libraryIconTransformForFrame(value, frame);
+  return transform ? {
+    "--library-icon-scale": String(transform.scale),
+    "--library-icon-pan": `translate(${transform.offsetX * 100}%, ${transform.offsetY * 100}%)`
   } : undefined;
 }
 
@@ -53,7 +54,7 @@ export function categoryCardStyle(category: CategoryVisual, layout: "strip" | "b
   const banner = layout === "banner";
   return {
     ...visualBackgroundStyle(category),
-    ...libraryIconTransformStyle(category.libraryImageTransform),
+    ...libraryIconTransformStyle(category.libraryImageTransform, layout),
     ...(banner && { "--category-overlay": category.backgroundOverlay ?? undefined }),
     "--category-image-x": `${position.x}%`,
     "--category-image-y": `${position.y}%`,
@@ -65,7 +66,7 @@ export function categoryCardStyle(category: CategoryVisual, layout: "strip" | "b
 export function moodCardStyle(item: MoodVisual): CSSProperties {
   return {
     ...visualBackgroundStyle(item),
-    ...libraryIconTransformStyle(item.libraryImageTransform),
+    ...libraryIconTransformStyle(item.libraryImageTransform, "mood"),
     "--icon-x": `${item.iconX ?? 78}%`,
     "--icon-y": `${item.iconY ?? 50}%`,
     "--icon-width": `${item.iconWidth ?? 34}px`,

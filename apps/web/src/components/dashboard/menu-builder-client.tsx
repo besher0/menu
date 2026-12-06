@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import {
   BUILDER_SECTION_TYPES,
+  libraryIconTransformForFrame,
   BuilderSection,
   BuilderSectionSettings,
   BuilderSectionType,
@@ -1001,7 +1002,7 @@ export function MenuBuilderClient() {
                           className={`builder-mood-item-preview ${item.visualScrollEnabled ? "visual-scroll" : ""}`}
                           style={{
                             ...moodBackgroundStyle(item),
-                            ...libraryIconTransformStyle(item.libraryImageTransform),
+                            ...libraryIconTransformStyle(item.libraryImageTransform, "mood"),
                             "--icon-x": `${item.iconX ?? 78}%`,
                             "--icon-y": `${item.iconY ?? 50}%`,
                             "--icon-width": `${item.iconWidth ?? 34}px`,
@@ -1022,7 +1023,7 @@ export function MenuBuilderClient() {
                         </label>
                         <LibraryIconPicker kind="icons/mood" selected={item.libraryIconId} headers={selectedRestaurantHeaders} onSelect={icon=>{
                           const moodItems = [...(selected.settings.moodItems ?? [])];
-                          moodItems[index] = {...item,libraryCardKey:item.libraryCardKey ?? clientUuid(),libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl,libraryImageTransform:icon?.imageTransform};
+                          moodItems[index] = {...item,libraryCardKey:item.libraryCardKey ?? clientUuid(),libraryIconId:icon?.id ?? null,libraryImageUrl:icon?.imageUrl,libraryImageTransform:libraryIconTransformForFrame(icon?.imageTransform, "mood")};
                           updateSelected({settings:{...selected.settings,moodItems}},{moodItems});
                         }}/>
                         <label>

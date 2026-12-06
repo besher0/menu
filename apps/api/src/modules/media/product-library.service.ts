@@ -8,7 +8,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { UpsertIngredientLibraryItemDto } from "./dto/upsert-ingredient-library-item.dto";
 import { UpsertMealDetailLibraryItemDto } from "./dto/upsert-meal-detail-library-item.dto";
 import { permanentLibraryDelete } from "./library-permanent-delete";
-import { isLibraryIconTransform } from "@menu/shared";
+import { isLibraryIconImageTransform, isLibraryIconTransform, type LibraryIconTransform } from "@menu/shared";
+
+function iconTransformJson({scale, offsetX, offsetY}: LibraryIconTransform): Prisma.InputJsonObject {
+  return {scale, offsetX, offsetY};
+}
 
 const libraryNames = new Intl.Collator(["ar", "en"], { sensitivity: "accent", numeric: true });
 
@@ -103,9 +107,12 @@ export class ProductLibraryService {
     const imageUrl = uploadedUrl ?? (dto.imageUrl === undefined ? undefined : this.requiredName(dto.imageUrl,"صورة الأيقونة مطلوبة."));
     let imageTransform: Prisma.InputJsonObject | undefined;
     if (dto.imageTransform !== undefined) {
-      if (!isLibraryIconTransform(dto.imageTransform)) throw new BadRequestException("موضع الأيقونة أو مقياسها غير صالح.");
-      const {scale, offsetX, offsetY} = dto.imageTransform;
-      imageTransform = {scale, offsetX, offsetY};
+      if (!isLibraryIconImageTransform(dto.imageTransform, kind === "CATEGORY"))
+        throw new BadRequestException("موضع الأيقونة أو مقياسها غير صالح.");
+      const transform = dto.imageTransform;
+      imageTransform = isLibraryIconTransform(transform)
+        ? iconTransformJson(transform)
+        : {strip: iconTransformJson(transform.strip), banner: iconTransformJson(transform.banner)};
     }
     try {
       if (!id) {

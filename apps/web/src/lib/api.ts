@@ -4,6 +4,7 @@ import {
   type ConfigurationSnapshotV2,
   type ConfigurationIssue,
   type LibraryIconTransform,
+  type LibraryIconImageTransform,
   type PriceLine,
   type ProductConfigurationV2,
   type ProductSelectionV2,
@@ -16,7 +17,7 @@ export type PublicCategory = {
   name: string;
   description?: string | null;
   imageUrl?: string | null;
-  libraryImageTransform?: LibraryIconTransform | null;
+  libraryImageTransform?: LibraryIconImageTransform | null;
   imagePosition?: string | null;
   imageWidth?: number | null;
   imageHeight?: number | null;

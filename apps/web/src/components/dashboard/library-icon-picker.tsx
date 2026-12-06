@@ -1,12 +1,12 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import type { LibraryIconTransform } from "@menu/shared";
+import type { LibraryIconImageTransform } from "@menu/shared";
 import { dashboardFetch } from "@/lib/session";
 import { LibraryIconVisual, type IconKind } from "./library-icon-visual";
 import styles from "./media-library.module.css";
 
-type Icon = {id:string;name:string;imageUrl:string;imageTransform?:LibraryIconTransform|null};
+type Icon = {id:string;name:string;imageUrl:string;imageTransform?:LibraryIconImageTransform|null};
 export function LibraryIconPicker({kind,selected,headers,onSelect}: {
   kind:IconKind;selected?:string|null;headers:()=>HeadersInit;onSelect:(icon:Icon|null)=>void;
 }) {

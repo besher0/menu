@@ -1,6 +1,6 @@
 "use client";
 import { LibraryIconPicker } from "./library-icon-picker";
-import type { LibraryIconTransform } from "@menu/shared";
+import type { LibraryIconImageTransform } from "@menu/shared";
 import { libraryIconImageStyle, libraryIconTransformStyle } from "../public/menu-card-style";
 
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
@@ -17,7 +17,7 @@ type BackgroundType = "COLOR" | "IMAGE" | "TEXTURE" | "PATTERN" | "GRADIENT";
 type FormState = {
   libraryIconId?: string|null;
   libraryImageUrl?: string;
-  libraryImageTransform?: LibraryIconTransform | null;
+  libraryImageTransform?: LibraryIconImageTransform | null;
   name: string;
   slug: string;
   description: string;
@@ -290,7 +290,7 @@ export function CategoryForm({ categoryId }: { categoryId?: string }) {
             className="logo-preview category-form-preview"
             style={{
               ...previewStyle(form),
-              ...libraryIconTransformStyle(form.libraryImageTransform),
+              ...libraryIconTransformStyle(form.libraryImageTransform, "strip"),
               "--category-preview-x": `${form.imageX}%`,
               "--category-preview-y": `${form.imageY}%`,
               "--category-preview-icon-width": `${form.imageWidth}px`,

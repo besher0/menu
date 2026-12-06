@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultLibraryIconTransform, isLibraryIconTransform } from "@menu/shared";
+import { defaultLibraryIconTransform, isLibraryIconImageTransform, isLibraryIconTransform, libraryIconTransformForFrame } from "@menu/shared";
 import { keepLibraryIconVisible } from "./library-icon-geometry";
 
 describe("central icon transform", () => {
@@ -11,14 +11,28 @@ describe("central icon transform", () => {
     expect(keepLibraryIconVisible([{x: normal, y: normal}], request, defaultLibraryIconTransform)).toEqual(request);
   });
 
-  it("keeps thin artwork visible in every preview", () => {
+  it("keeps thin artwork visible in its preview", () => {
     const request = { scale: 1.3, offsetX: 0.2, offsetY: 0.4 };
     const result = keepLibraryIconVisible([
-      {x: normal, y: normal}, {x: normal, y: shortArt}
+      {x: normal, y: shortArt}
     ], request, defaultLibraryIconTransform);
     expect(result.offsetX).toBe(request.offsetX);
     expect(result.offsetY).toBeLessThan(0);
     expect(result.scale).toBe(request.scale);
+  });
+
+  it("reads independent category transforms and falls back to one legacy transform", () => {
+    const strip = {scale:1.2,offsetX:0.1,offsetY:-0.1};
+    const banner = {scale:0.92,offsetX:-0.03,offsetY:0.05};
+    const saved = {strip,banner};
+    expect(isLibraryIconImageTransform(saved,true)).toBe(true);
+    expect(isLibraryIconImageTransform(saved,false)).toBe(false);
+    expect(isLibraryIconImageTransform({strip},true)).toBe(false);
+    expect(isLibraryIconImageTransform({strip,banner:{...banner,scale:3}},true)).toBe(false);
+    expect(libraryIconTransformForFrame(saved,"strip")).toBe(strip);
+    expect(libraryIconTransformForFrame(saved,"banner")).toBe(banner);
+    expect(libraryIconTransformForFrame(strip,"strip")).toBe(strip);
+    expect(libraryIconTransformForFrame(strip,"banner")).toBe(strip);
   });
 
   it("rejects out-of-range or nonnumeric settings", () => {

@@ -3,7 +3,8 @@
 import { ImagePlus, RotateCcw, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import {
-  defaultLibraryIconTransform, libraryIconOffsetLimit, libraryIconScale, type LibraryIconTransform
+  defaultLibraryIconTransform, libraryIconOffsetLimit, libraryIconScale, libraryIconTransformForFrame,
+  type LibraryIconFrameKind, type LibraryIconImageTransform, type LibraryIconTransform
 } from "@menu/shared";
 import { libraryIconTransformStyle } from "../public/menu-card-style";
 import { LibraryIconFrame, libraryIconFrames, type IconKind } from "./library-icon-visual";
@@ -13,9 +14,9 @@ import styles from "./library-icon-editor.module.css";
 
 type Props = {
   kind: IconKind;
-  initial?: {name: string; imageUrl?: string | null; imageTransform?: LibraryIconTransform | null};
+  initial?: {name: string; imageUrl?: string | null; imageTransform?: LibraryIconImageTransform | null};
   close: () => void;
-  save: (name: string, file: File | null, transform: LibraryIconTransform) => Promise<void>;
+  save: (name: string, file: File | null, transform: LibraryIconImageTransform) => Promise<void>;
 };
 
 const clampOffset = (value: number) => Math.min(libraryIconOffsetLimit, Math.max(-libraryIconOffsetLimit, value));
@@ -31,9 +32,14 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const previews = useRef<HTMLDivElement>(null);
-  const transform = useRef(initial?.imageTransform ?? defaultLibraryIconTransform);
-  const painted = useRef(transform.current);
-  const dragging = useRef<{ id: number; x: number; y: number; width: number; height: number } | null>(null);
+  const surfaces = useRef<Partial<Record<LibraryIconFrameKind, HTMLDivElement | null>>>({});
+  const transforms = useRef({
+    strip: libraryIconTransformForFrame(initial?.imageTransform, "strip") ?? defaultLibraryIconTransform,
+    banner: libraryIconTransformForFrame(initial?.imageTransform, "banner") ?? defaultLibraryIconTransform,
+    mood: libraryIconTransformForFrame(initial?.imageTransform, "mood") ?? defaultLibraryIconTransform
+  });
+  const painted = useRef<Partial<Record<LibraryIconFrameKind, LibraryIconTransform>>>({});
+  const dragging = useRef<{ id: number; frame: LibraryIconFrameKind; x: number; y: number; width: number; height: number } | null>(null);
   const saving = useRef(false);
   const scheduledPaint = useRef(0);
   const frames = kind === "icons/category" ? ["strip", "banner"] as const : ["mood"] as const;
@@ -41,17 +47,23 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
 
   function paint() {
     scheduledPaint.current = 0;
-    if (previews.current && transform.current !== defaultLibraryIconTransform && painted.current !== transform.current) {
-      const geometry = readLibraryIconGeometry(previews.current, painted.current);
-      transform.current = keepLibraryIconVisible(geometry, transform.current, painted.current);
+    for (const frame of frames) {
+      const surface = surfaces.current[frame];
+      let next = transforms.current[frame];
+      const previous = painted.current[frame];
+      if (!surface || previous === next) continue;
+      if (previous && next !== defaultLibraryIconTransform) {
+        next = keepLibraryIconVisible(readLibraryIconGeometry(surface, previous), next, previous);
+      }
+      const rules = libraryIconTransformStyle(next, frame);
+      if (rules) for (const [property, value] of Object.entries(rules)) surface.style.setProperty(property, value);
+      painted.current[frame] = next;
+      transforms.current[frame] = next;
     }
-    const rules = libraryIconTransformStyle(transform.current);
-    if (rules) for (const [property, value] of Object.entries(rules)) previews.current?.style.setProperty(property, value);
-    painted.current = transform.current;
   }
 
-  function update(next: LibraryIconTransform) {
-    transform.current = next;
+  function update(frame: LibraryIconFrameKind, next: LibraryIconTransform) {
+    transforms.current[frame] = next;
     if (!scheduledPaint.current) scheduledPaint.current = requestAnimationFrame(paint);
   }
 
@@ -76,44 +88,48 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
   useEffect(() => {
     const stage = previews.current!;
     function zoom(event: WheelEvent) {
-      if (!event.shiftKey || event.ctrlKey || event.metaKey || saving.current || !src ||
-          !(event.target instanceof Element) || !event.target.closest("[data-icon-edit-frame]")) return;
-      const { deltaX, deltaY, deltaMode } = event;
+      if (!event.shiftKey || event.ctrlKey || event.metaKey || saving.current || !src || !(event.target instanceof Element)) return;
+      const surface = event.target.closest("[data-icon-edit-frame]");
+      const frame = frames.find(candidate => surfaces.current[candidate] === surface);
+      if (!frame) return;
+      const { deltaMode, deltaX, deltaY } = event;
       // Some Shift + wheel devices report the vertical movement on the horizontal axis.
       const delta = Math.abs(deltaY) >= Math.abs(deltaX) ? deltaY : deltaX;
       if (!delta) return;
       event.preventDefault();
       const unit = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : deltaMode === WheelEvent.DOM_DELTA_PAGE ? 120 : 1;
-      const step = Math.max(-120, Math.min(120, delta * unit));
-      update({ ...transform.current, scale: clampScale(transform.current.scale * Math.exp(-step / 320)) });
+      const step = Math.max(-64, Math.min(64, delta * unit));
+      const current = transforms.current[frame];
+      update(frame, { ...current, scale: clampScale(current.scale * Math.exp(-step / 1400)) });
     }
     stage.addEventListener("wheel", zoom, { passive: false });
     return () => stage.removeEventListener("wheel", zoom);
-  }, [src]);
+  }, [src, kind]);
 
-  function startDrag(event: PointerEvent<HTMLDivElement>) {
+  function startDrag(event: PointerEvent<HTMLDivElement>, frame: LibraryIconFrameKind) {
     if (!src || saving.current || dragging.current || event.button !== 0) return;
-    const frame = event.currentTarget;
-    const image = frame.querySelector("img");
+    const surface = event.currentTarget;
+    const image = surface.querySelector("img");
     if (!image?.naturalWidth) return;
     // Measure the rendered, possibly enlarged preview without including the user's zoom.
     const box = image.getBoundingClientRect();
-    const scale = Number(previews.current?.style.getPropertyValue("--library-icon-scale")) || transform.current.scale;
+    const scale = painted.current[frame]?.scale ?? transforms.current[frame].scale;
     if (!box.width || !box.height) return;
     event.preventDefault();
-    frame.setPointerCapture(event.pointerId);
-    frame.dataset.dragging = "true";
-    dragging.current = { id: event.pointerId, x: event.clientX, y: event.clientY, width: box.width / scale, height: box.height / scale };
+    surface.setPointerCapture(event.pointerId);
+    surface.dataset.dragging = "true";
+    dragging.current = { id: event.pointerId, frame, x: event.clientX, y: event.clientY, width: box.width / scale, height: box.height / scale };
   }
 
   function moveDrag(event: PointerEvent<HTMLDivElement>) {
     const drag = dragging.current;
     if (!drag || drag.id !== event.pointerId) return;
-    const offsetX = clampOffset(transform.current.offsetX + (event.clientX - drag.x) / drag.width);
-    const offsetY = clampOffset(transform.current.offsetY + (event.clientY - drag.y) / drag.height);
+    const current = transforms.current[drag.frame];
+    const offsetX = clampOffset(current.offsetX + (event.clientX - drag.x) / drag.width);
+    const offsetY = clampOffset(current.offsetY + (event.clientY - drag.y) / drag.height);
     drag.x = event.clientX;
     drag.y = event.clientY;
-    update({ ...transform.current, offsetX, offsetY });
+    update(drag.frame, { ...current, offsetX, offsetY });
   }
 
   function endDrag(event: PointerEvent<HTMLDivElement>) {
@@ -126,7 +142,7 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
     setFile(null);
     setSource("");
     if (input.current) input.current.value = "";
-    update(defaultLibraryIconTransform);
+    for (const frame of frames) update(frame, defaultLibraryIconTransform);
   }
 
   async function submit(event: FormEvent) {
@@ -137,7 +153,8 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
     setError("");
     cancelAnimationFrame(scheduledPaint.current);
     paint();
-    try { await save(name.trim(), file, transform.current); }
+    const { mood, banner, strip } = transforms.current;
+    try { await save(name.trim(), file, kind === "icons/category" ? {strip, banner} : mood); }
     catch (failure) { setError(failure instanceof Error ? failure.message : "تعذّر حفظ الأيقونة."); }
     finally { saving.current = false; setBusy(false); }
   }
@@ -154,23 +171,28 @@ export function LibraryIconEditor({ kind, initial, close, save }: Props) {
         <section className={styles.workspace} aria-labelledby="icon-preview-title">
           <div className={styles.previewHeader}>
             <h3 id="icon-preview-title">معاينة الأيقونة</h3>
-            <button type="button" onClick={() => update(defaultLibraryIconTransform)} disabled={!src}>
-              <RotateCcw size={15}/> إعادة الضبط
-            </button>
           </div>
           <div ref={previews} data-icon-previews className={styles.previews}>
             {frames.map(frame => {
               const { width, height, label } = libraryIconFrames[frame];
               return <figure key={frame} data-frame-kind={frame}>
-                <div data-icon-edit-frame={frame} data-has-image={Boolean(src)} className={styles.frame} role="group" aria-label={label}
+                <div ref={surface => { surfaces.current[frame] = surface; }} data-icon-edit-frame={frame}
+                  data-has-image={Boolean(src)} className={styles.frame} role="group" aria-label={label}
                   title={src ? "اسحب للتحريك · Shift + Scroll للتكبير والتصغير" : undefined}
-                  onPointerDown={startDrag} onPointerMove={moveDrag} onLostPointerCapture={endDrag} onPointerCancel={endDrag}>
+                  onPointerDown={event => startDrag(event, frame)} onPointerMove={moveDrag}
+                  onLostPointerCapture={endDrag} onPointerCancel={endDrag}>
                   <svg viewBox={`0 0 ${width} ${height}`} width="100%" aria-hidden="true">
                     <foreignObject width={width} height={height}><LibraryIconFrame frame={frame} src={src} name={name}/></foreignObject>
                   </svg>
                   {!src && <ImagePlus className={styles.blank} size={22} aria-hidden="true"/>}
                 </div>
-                <figcaption>{label}</figcaption>
+                <figcaption>
+                  {label}
+                  <button type="button" className={styles.reset} aria-label={`إعادة ضبط ${label}`}
+                    onClick={() => update(frame, defaultLibraryIconTransform)} disabled={!src}>
+                    <RotateCcw size={14} aria-hidden="true"/> إعادة الضبط
+                  </button>
+                </figcaption>
               </figure>;
             })}
           </div>

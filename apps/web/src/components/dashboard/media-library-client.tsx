@@ -5,7 +5,7 @@ import { Plus, Utensils, Scale, Heart, Flame, Wheat, Drumstick, Beef, Clock3, St
 import { dashboardFetch, authHeaders, getBrowserSession } from "@/lib/session";
 import { LibraryIconVisual, isIconKind } from "./library-icon-visual";
 import { LibraryIconEditor } from "./library-icon-editor";
-import type { LibraryIconTransform } from "@menu/shared";
+import type { LibraryIconImageTransform } from "@menu/shared";
 import { WorkbookImportModal } from "./workbook-import-modal";
 import styles from "./media-library.module.css";
 
@@ -14,7 +14,7 @@ const kinds = { "icons/category":"أيقونات الأقسام", "icons/mood":"
 const icons = { utensils: [Utensils, "أدوات الطعام"], scale: [Scale, "ميزان"], heart: [Heart, "قلب"], flame: [Flame, "لهب"], wheat: [Wheat, "قمح"], drumstick: [Drumstick, "دجاج"], beef: [Beef, "لحم"], clock: [Clock3, "وقت"], star: [Star, "نجمة"], sparkles: [Sparkles, "لمعة"] } as const;
 type Kind = keyof typeof kinds;
 type Item = { id: string; adminName: string; displayName: string; isActive: boolean; updatedAt: string;
-  imageUrl?: string | null; imageTransform?: LibraryIconTransform | null; iconUrl?: string | null; icon?: string; valueType?: "VALUE" | "PRESENCE" };
+  imageUrl?: string | null; imageTransform?: LibraryIconImageTransform | null; iconUrl?: string | null; icon?: string; valueType?: "VALUE" | "PRESENCE" };
 type Editing = { kind: Kind; item?: Item; action: "edit" | "status" };
 type Deleting = { kind: Kind; item: Item; trigger: HTMLButtonElement };
 type UsageGroup = { id:string; name:string; branches:{id:string;name:string}[]; links:{id:string;name:string;branch:{id:string;name:string}|null}[] };
