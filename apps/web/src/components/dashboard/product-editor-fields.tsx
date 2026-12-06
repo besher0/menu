@@ -130,6 +130,7 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
   const [activeImage, setActiveImage] = useState(0), [picker, setPicker] = useState<"ingredients" | "details" | null>(null);
   const [touchTip, setTouchTip] = useState(false);
   const [ingredientQuery, setIngredientQuery] = useState("");
+  const searchInput = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null), opener = useRef<HTMLElement | null>(null);
   useEffect(() => { if (picker) { dialog.current?.showModal(); } else if (dialog.current?.open) dialog.current.close(); }, [picker]);
   const close = () => { dialog.current?.close(); setPicker(null); opener.current?.focus(); };
@@ -213,8 +214,8 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
         <h3 id="product-library-heading">اختيار {picker === "ingredients" ? "مكونات" : "تفاصيل وجبة"} من المكتبة</h3>
         <button type="button" className="icon-button" aria-label="إغلاق المكتبة" onClick={close}><X size={16} /></button>
         {picker === "ingredients" && <div className="library-search">
-          <Search size={16} aria-hidden="true" />
-          <input type="search" dir="auto" aria-label="ابحث عن مكوّن..." placeholder="ابحث عن مكوّن..."
+          <Search size={17} aria-hidden="true" />
+          <input ref={searchInput} type="search" dir={ingredientQuery ? "auto" : "rtl"} aria-label="ابحث عن مكوّن..." placeholder="ابحث عن مكوّن..."
             value={ingredientQuery} onChange={event => setIngredientQuery(event.target.value)}
             onKeyDown={event => {
               if (event.nativeEvent.isComposing) return;
@@ -225,6 +226,10 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
                 close();
               }
             }} />
+          {ingredientQuery && <button type="button" className="library-search-clear" aria-label="مسح البحث"
+            onClick={() => { setIngredientQuery(""); searchInput.current?.focus(); }}>
+            <X size={14} aria-hidden="true" />
+          </button>}
         </div>}
       </div>
       <div className="library-body">

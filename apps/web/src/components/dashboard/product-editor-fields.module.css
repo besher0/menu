@@ -140,10 +140,26 @@
 .fields :global(.library-head-searchable){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,190px) auto;grid-template-areas:"title search close";gap:10px}
 .fields :global(.library-head-searchable h3){grid-area:title}
 .fields :global(.library-head-searchable .icon-button){grid-area:close}
-.fields :global(.library-search){grid-area:search;display:flex;align-items:center;gap:7px;min-width:0;padding-inline:9px;border:1px solid var(--border);border-radius:8px;color:#627174;background:#fff}
-.fields :global(.library-search:focus-within){outline:2px solid #3d7a7c;outline-offset:1px}
-.fields :global(.library-search input){min-width:0;width:100%;height:36px;border:0;padding:0;outline:0;background:transparent;font:inherit;font-size:16px}
+.fields :global(.library-search){
+  grid-area:search;display:flex;align-items:center;gap:8px;min-width:0;height:40px;
+  padding-inline:12px 4px;border-radius:12px;background:var(--subtle);color:#58686a;
+}
+.fields :global(.library-search:focus-within){outline:2px solid var(--brand);outline-offset:-2px}
+.fields :global(.library-search input[type=search]){
+  appearance:none;flex:1;min-width:0;height:100%;margin:0;padding:0;border:0;border-radius:0;
+  background:transparent;box-shadow:none;outline:0;font:inherit;font-size:16px;line-height:1.6;
+}
+.fields :global(.library-search input::placeholder){color:#58686a;opacity:1}
+.fields :global(.library-search input::-webkit-search-cancel-button){appearance:none}
 .fields :global(.library-search svg){flex:none}
+.fields :global(.library-search-clear){
+  display:grid;place-items:center;flex:none;width:32px;height:32px;padding:0;border:0;
+  border-radius:8px;color:inherit;background:transparent;cursor:pointer;
+}
+.fields :global(.library-search-clear:focus-visible){outline-offset:-3px}
+@media (hover:hover) and (pointer:fine){
+  .fields :global(.library-search-clear:hover){background:#e2e8e8}
+}
 @media (max-width:480px){
   .fields :global(.library-head-searchable){grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title close" "search search"}
 }
