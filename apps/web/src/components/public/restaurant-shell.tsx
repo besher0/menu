@@ -1,8 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
-import { restaurantPath } from "@/lib/public-routes";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { getPublicMenu, getPublicProductConfiguration, isPublicMenuNotFoundError, type PublicMenuData } from "@/lib/api";
 import { publicMenuMetadata } from "@/lib/public-menu-metadata";
@@ -17,108 +16,10 @@ type ShellProps = {
   initialData: PublicMenuData;
   shortRoutes: boolean;
   testEnabled: boolean;
-  children: ReactNode;
 };
 
-export function RestaurantShell(props: ShellProps) {
-  const { initialData, shortRoutes, children } = props;
-  const pathname = usePathname();
-  const search = useSearchParams();
-  const tenant = initialData.restaurant.slug;
-  const route = restaurantRoute(pathname, tenant, shortRoutes);
-  const isMenuRoute = Boolean(route);
-  const branches = initialData.restaurant.branches ?? [];
-  const selected = search.get("selectedBranch");
-  const legacy = search.get("branch");
-
-  const resolved = selected !== null
-    ? branches.find(branch => branch.id === selected)
-    : legacy !== null
-      ? branches.find(branch => branch.slug === legacy)
-      : branches.length === 1 ? branches[0] : undefined;
-
-  const branchId = resolved?.id;
-  const selectorHref = restaurantPath(tenant, "/branches", shortRoutes);
-  let redirectHref: string | null = null;
-
-  if (isMenuRoute) {
-    if (resolved && (selected !== resolved.id || legacy !== null)) {
-      const query = new URLSearchParams(search.toString());
-      query.delete("branch");
-      query.set("selectedBranch", resolved.id);
-      redirectHref = pathname + "?" + query.toString();
-    } else if (!resolved && (branches.length > 0 ||
-        selected !== null || legacy !== null)) {
-      redirectHref = selectorHref;
-    }
-  }
-
-  const [loaded, setLoaded] = useState<{
-    branchId: string; data: PublicMenuData
-  } | null>(null);
-
-  const [failed, setFailed] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (redirectHref) window.location.replace(redirectHref);
-  }, [redirectHref]);
-
-  useEffect(() => {
-    if (!isMenuRoute || !branchId || redirectHref) return;
-
-    const controller = new AbortController();
-    setFailed(null);
-
-    getPublicMenu(tenant, controller.signal, branchId)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        if (!validSnapshot(data, tenant) ||
-            data.selectedBranchId !== branchId ||
-            !data.restaurant.branches?.some(
-              branch => branch.id === branchId && branch.slug
-            )) {
-          throw new Error("Branch snapshot mismatch");
-        }
-        setLoaded({ branchId, data });
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(branchId);
-      });
-
-    return () => controller.abort();
-  }, [tenant, branchId, isMenuRoute, redirectHref]);
-
-  if (!route) return children;
-
-  if (redirectHref) {
-    return <main role="status">جاري فتح الفرع...</main>;
-  }
-
-  if (branchId && failed === branchId) {
-    return <main role="alert">
-      <p>تعذر تحميل قائمة الفرع.</p>
-      <a href={selectorHref}>اختيار الفرع</a>
-      <button onClick={() => window.location.reload()}>
-        إعادة المحاولة
-      </button>
-    </main>;
-  }
-
-  if (branchId && loaded?.branchId !== branchId) {
-    return <main role="status">جاري تحميل المنيو...</main>;
-  }
-
-  return <ScopedRestaurantShell
-    key={tenant + ":" + (branchId ?? "shared")}
-    {...props}
-    initialData={branchId && loaded ? loaded.data : initialData}
-    branchId={branchId}
-  />;
-}
-
-function ScopedRestaurantShell({
-  initialData, shortRoutes, testEnabled, children, branchId
-}: ShellProps & { branchId?: string }) {
+export function RestaurantShell({ initialData, shortRoutes, testEnabled }: ShellProps) {
+  const branchId = initialData.selectedBranchId ?? undefined;
   const pathname = usePathname();
   const tenant = initialData.restaurant.slug;
   const route = restaurantRoute(pathname, tenant, shortRoutes);
@@ -175,6 +76,10 @@ function ScopedRestaurantShell({
         if (!validSnapshot(value, tenant) ||
             (value.selectedBranchId ?? undefined) !== branchId) {
           throw new Error("Public snapshot scope mismatch");
+        }
+        const branches = value.restaurant.branches ?? [];
+        if (branchId ? !branches.some(branch => branch.id === branchId) : branches.length > 0) {
+          deferred.current = null; configurations.clear(); setStatus("scope-changed"); return;
         }
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
@@ -273,10 +178,10 @@ function ScopedRestaurantShell({
 
   // Other Next pages (including the guarded isolated order-test page) remain
   // server-routed. A foreign tenant is never rendered from this snapshot.
-  if (!route) return children;
+  if (!route) return null;
   if (status === "unavailable") return <main role="alert">المنيو غير متاحة حاليًا / Menu currently unavailable</main>;
   if (status === "scope-changed") return <main role="alert">
-    <p>تغيرت عملة المطعم. أعد تحميل المنيو وراجع السلة قبل الطلب. / Restaurant currency changed. Reload and review the cart before ordering.</p>
+    <p>تغيرت بيانات المطعم أو الفرع. أعد تحميل المنيو وراجع السلة قبل الطلب. / Restaurant or branch details changed. Reload and review the cart before ordering.</p>
     <button type="button" onClick={() => window.location.reload()}>إعادة تحميل المنيو / Reload menu</button>
   </main>;
   return <RestaurantShellContext.Provider value={context}>

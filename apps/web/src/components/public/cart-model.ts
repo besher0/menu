@@ -410,6 +410,26 @@ export function cartCatalogReview(items: readonly CartItem[], products: readonly
   return issues;
 }
 
+/** A restaurant-wide cart has no branch identity. Only adopt intact lines that
+ * can be matched to the sole active branch's server snapshot. Price changes
+ * still go through the normal review, and Network lines still require a quote. */
+export function canAssignRestaurantCart(raw: string, tenant: string, currency: string, products: readonly PublicProduct[]) {
+  try {
+    const saved = JSON.parse(raw);
+    const lines = Array.isArray(saved) ? saved : saved?.items;
+    if (!Array.isArray(lines) || !lines.length) return false;
+    const items = restoreCartStorage(raw, tenant, currency);
+    if (items.length !== lines.length) return false;
+    const byId = new Map(products.map(product => [product.id, product]));
+    return items.every(item => {
+      const current = item.productId ? byId.get(item.productId) : undefined;
+      return current?.slug === item.slug && current.currency === item.currency
+        && (item.mode === "NETWORK" ? current.productConfiguration?.mode === "NETWORK"
+          : !current.productConfiguration && current.basePrice !== null);
+    });
+  } catch { return false; }
+}
+
 /** Explicit acceptance only. Quantity edits must not accept a changed price or rebind identity. */
 export function acceptLegacyCatalogPrice(items: readonly CartItem[], lineId: string, products: readonly PublicProduct[]): CartItem[] {
   if (cartCatalogReview(items, products).get(lineId) !== "PRICE_CHANGED") return [...items];

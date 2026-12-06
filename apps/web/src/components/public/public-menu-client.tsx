@@ -7,6 +7,7 @@ import Link from "./restaurant-link";
 import { withSelectedBranch } from "./branch-aware-link";
 import { sidebarSocialLinks } from "./sidebar-social-links";
 import { PublicBackButton, PublicHeaderLogo } from "./public-header-controls";
+import { readScopedStorage } from "./branch-storage";
 import { PublicImage } from "./public-image";
 import { useRestaurantShell } from "./restaurant-shell-context";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -17,7 +18,7 @@ import { getPublicProductConfiguration, getPublicProductQuote, PublicProductQuot
 import { clientUuid } from "@/lib/client-uuid";
 import { bannerSection, compareMoney, currencyDisplayLabel, multiplyMoney, sumMoney } from "@menu/shared";
 import { displayCurrencyAmount } from "@/lib/currency-display";
-import { isRestaurantSubdomainHost, restaurantPath } from "@/lib/public-routes";
+import { restaurantPath } from "@/lib/public-routes";
 import { ProductConfigurator, preloadProductConfigurator } from "./lazy-product-configurator";
 import { rebaseSelectionRevisions } from "./product-configurator-model";
 import { networkCartChoiceLabels, networkCartHeading } from "./cart-presentation";
@@ -28,6 +29,7 @@ import {
   applyRebasedNetworkRecheck,
   cartNeedsPreviewGate,
   cartCatalogReview,
+  canAssignRestaurantCart,
   acceptLegacyCatalogPrice,
   createNetworkCartLineId,
   networkCartItemFromQuote,
@@ -617,7 +619,7 @@ export function PublicMenuClient({
   data,
   view,
   productSlug,
-  initialUseSubdomainRoutes = true
+  initialUseSubdomainRoutes: useSubdomainRoutes = true
 }: {
   data: PublicMenuData;
   view: "home" | "menu" | "product" | "cart";
@@ -655,8 +657,8 @@ export function PublicMenuClient({
   const [homeVisited, setHomeVisited] = useState(view === "home");
   useEffect(() => { if (view === "home") setHomeVisited(true); }, [view]);
   const [menuVisited, setMenuVisited] = useState(view === "menu");
-  const [useSubdomainRoutes, setUseSubdomainRoutes] = useState(initialUseSubdomainRoutes);
   const branchId = data.selectedBranchId ?? undefined;
+  const soleBranch = data.restaurant.branches?.length === 1;
   const storageKey = `cart:${data.restaurant.slug}:${branchId ?? "main"}`;
   const languageStorageKey = `language:${data.restaurant.slug}`;
   const products = data.products;
@@ -780,10 +782,6 @@ export function PublicMenuClient({
   const bottomNavVariant = footerVariant(data);
 
   useEffect(() => {
-    setUseSubdomainRoutes(isRestaurantSubdomainHost(window.location.host, data.restaurant.slug));
-  }, [data.restaurant.slug]);
-
-  useEffect(() => {
     setCartLoaded(false);
     if (!whatsappOrderingEnabled) {
       setCart([]);
@@ -791,10 +789,13 @@ export function PublicMenuClient({
       setCartLoaded(true);
       return;
     }
-    const stored = window.localStorage.getItem(storageKey);
+    const prefix = `cart:${data.restaurant.slug}`;
+    const previousKeys = branchId ? [`${prefix}:branch:${branchId}`, ...(soleBranch ? [prefix + ":main"] : [])] : [];
+    const stored = readScopedStorage(window.localStorage, storageKey, previousKeys, (raw, key) =>
+      key !== prefix + ":main" || canAssignRestaurantCart(raw, data.restaurant.slug, data.restaurant.currency ?? "ل.س", data.products));
     setCart(restoreCartStorage(stored, data.restaurant.slug, data.restaurant.currency ?? "ل.س"));
     setCartLoaded(true);
-  }, [data.restaurant.currency, data.restaurant.slug, storageKey, whatsappOrderingEnabled]);
+  }, [data.restaurant.currency, data.restaurant.slug, storageKey, whatsappOrderingEnabled, branchId, soleBranch]);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(languageStorageKey);
@@ -850,7 +851,7 @@ export function PublicMenuClient({
       name: `${data.restaurant.name} Menu`,
       short_name: data.restaurant.name || "Menu",
       start_url: publicPath(),
-      scope: publicPath(),
+      scope: restaurantPath(data.restaurant.slug, "/", useSubdomainRoutes),
       display: "standalone",
       background_color: "#ffffff",
       theme_color: data.theme?.colors?.primary ?? "#e51f2a",
@@ -2248,13 +2249,10 @@ function MenuView({
       return;
     }
 
-    // The /m/[slug] route is also used by subdomain rewrites. On a direct /m
-    // visit, the initial server prop can precede the host-derived state update.
-    const hostUsesSubdomainRoutes = isRestaurantSubdomainHost(window.location.host, data.restaurant.slug);
     const returnQuery = menuReturnQueryRef.current;
-    const returnHref = `${restaurantPath(data.restaurant.slug, "/menu", hostUsesSubdomainRoutes)}${returnQuery ? `?${returnQuery}` : ""}`;
-    navigateTo(productHref(data.restaurant.slug, product, returnHref, hostUsesSubdomainRoutes));
-  }, [productListLayout, data.restaurant.slug, navigateTo]);
+    const returnHref = `${restaurantPath(data.restaurant.slug, "/menu", useSubdomainRoutes)}${returnQuery ? `?${returnQuery}` : ""}`;
+    navigateTo(productHref(data.restaurant.slug, product, returnHref, useSubdomainRoutes));
+  }, [productListLayout, data.restaurant.slug, navigateTo, useSubdomainRoutes]);
 
   function handleSpotlightTouchStart(event: TouchEvent<HTMLElement>) {
     spotlightTouchStartX.current = event.touches[0]?.clientX ?? null;
@@ -2902,7 +2900,12 @@ function CartView({
     setOrderNote("");
     setPickupTime("");
     try {
-      const saved = window.sessionStorage.getItem(`ordersawa:checkout-draft:${data.restaurant.slug}:${data.selectedBranchId ?? "main"}`);
+      const prefix = `ordersawa:checkout-draft:${data.restaurant.slug}`;
+      const target = `${prefix}:${data.selectedBranchId ?? "main"}`;
+      const previousKeys = data.selectedBranchId
+        ? data.restaurant.branches?.length === 1 ? [prefix + ":main", prefix] : []
+        : [prefix];
+      const saved = readScopedStorage(window.sessionStorage, target, previousKeys);
       const draft = saved ? JSON.parse(saved) as Record<string, unknown> : null;
       if (draft?.version === 1) {
         if (draft.fulfillment === "pickup" || draft.fulfillment === "delivery") setFulfillment(draft.fulfillment);

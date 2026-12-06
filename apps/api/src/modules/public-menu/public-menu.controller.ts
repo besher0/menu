@@ -23,6 +23,13 @@ export class PublicMenuController {
     return this.publicMenuService.menu(restaurantSlug, request.headers["user-agent"], track !== "0", branchId);
   }
 
+  @Get(":restaurantSlug/entry")
+  @Header("Cache-Control", "no-store")
+  entry(@Param("restaurantSlug") slug: string, @Query("selectedBranch") selected?: string,
+    @Query("branch") legacy?: string, @Query("collection") collection?: string) {
+    return this.publicMenuService.entry(slug, selected, legacy, collection === "1");
+  }
+
   @Get(":restaurantSlug/branches")
   @Header("Cache-Control", "no-store")
   branchOptions(@Param("restaurantSlug") restaurantSlug: string) {
@@ -108,6 +115,10 @@ export class PublicMenuController {
 @Controller("public/collections")
 export class PublicCollectionsController {
   constructor(@Inject(PublicMenuService) private readonly service: PublicMenuService) {}
+  @Get(":slug/link")
+  @Header("Cache-Control", "no-store")
+  link(@Param("slug") slug: string) { return this.service.collectionLink(slug); }
+
   @Get(":slug")
   @Header("Cache-Control", "no-store")
   collection(@Param("slug") slug: string) { return this.service.collection(slug); }

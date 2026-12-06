@@ -1,29 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, Store } from "lucide-react";
 import type { PublicBranchesData } from "@/lib/api";
-import { isRestaurantSubdomainHost, restaurantPath } from "@/lib/public-routes";
+import { PublicImage } from "./public-image";
 import styles from "./branch-selector.module.css";
 
 type Restaurant = PublicBranchesData["restaurant"];
 
-export function BranchSelectorClient({ restaurant }: { restaurant: Restaurant }) {
+export function BranchSelectorClient({ restaurant, destination }: { restaurant: Restaurant; destination: string }) {
   const router = useRouter();
   const branches = restaurant.branches ?? [];
   const [openingBranch, setOpeningBranch] = useState<string | null>(null);
-
-  function branchHref(id: string) {
-    const subdomain = isRestaurantSubdomainHost(window.location.host, restaurant.slug);
-    return `${restaurantPath(restaurant.slug, "/", subdomain)}?selectedBranch=${encodeURIComponent(id)}`;
-  }
-
-  useEffect(() => {
-    if (branches.length === 1) {
-      router.replace(branchHref(branches[0].id));
-    }
-  }, [branches.length, restaurant.slug, router]);
 
   function selectBranch(id: string) {
     if (openingBranch) return;
@@ -33,7 +22,10 @@ export function BranchSelectorClient({ restaurant }: { restaurant: Restaurant })
     } catch {
       // Branch selection works when browser storage is unavailable.
     }
-    router.push(branchHref(id));
+    const query = new URLSearchParams(window.location.search);
+    query.delete("branch");
+    query.set("selectedBranch", id);
+    router.push(destination + "?" + query + window.location.hash);
   }
 
   return (
@@ -41,14 +33,14 @@ export function BranchSelectorClient({ restaurant }: { restaurant: Restaurant })
       <div className={styles.container}>
         <header className={styles.cover}>
           {restaurant.heroImageUrl ? (
-            <img className={styles.coverImage} src={restaurant.heroImageUrl} alt="" />
+            <PublicImage sizes="(max-width: 720px) 100vw, 720px" fetchPriority="high" className={styles.coverImage} src={restaurant.heroImageUrl} alt="" />
           ) : (
             <div className={styles.coverFallback} />
           )}
         </header>
         <div className={styles.identity}>
           {restaurant.logoUrl ? (
-            <img className={styles.logo} src={restaurant.logoUrl} alt={restaurant.name} />
+            <PublicImage sizes="150px" className={styles.logo} src={restaurant.logoUrl} alt={restaurant.name} />
           ) : (
             <div className={styles.logoFallback}><Store size={42} aria-hidden="true" /></div>
           )}
@@ -67,16 +59,10 @@ export function BranchSelectorClient({ restaurant }: { restaurant: Restaurant })
               onClick={() => selectBranch(branch.id)}
               aria-label={`تصفح منيو ${branch.name}`}
             >
-              <div
-                className={styles.photo}
-                style={branch.imageUrl || restaurant.heroImageUrl ? {
-                  backgroundImage: `url(${JSON.stringify(branch.imageUrl || restaurant.heroImageUrl)})`
-                } : undefined}
-                aria-hidden="true"
-              >
-                {!branch.imageUrl && !restaurant.heroImageUrl ? (
-                  <div className={styles.photoFallback}><Store size={48} aria-hidden="true" /></div>
-                ) : null}
+              <div className={styles.photo} aria-hidden="true">
+                {branch.imageUrl || restaurant.heroImageUrl ? <PublicImage src={branch.imageUrl || restaurant.heroImageUrl}
+                  className={styles.coverImage} alt="" decorative loading="lazy" sizes="(max-width: 720px) 94vw, 672px" />
+                  : <div className={styles.photoFallback}><Store size={48} aria-hidden="true" /></div>}
               </div>
               <div className={styles.cardInfo}>
                 <h2>{branch.name}</h2>

@@ -22,12 +22,12 @@ export default async function RestaurantBranchesPage({ params }: { params: Promi
   const data = await getPublicBranchesOrNotFound(slug);
 
   const branches = data.restaurant.branches ?? [];
+  const requestHeaders = await headers();
+  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
+  const pathname = restaurantPath(slug, "/", isRestaurantSubdomainHost(host, slug));
   if (branches.length === 1) {
-    const requestHeaders = await headers();
-    const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
-    const pathname = restaurantPath(slug, "/", isRestaurantSubdomainHost(host, slug));
     redirect(`${pathname}?selectedBranch=${encodeURIComponent(branches[0].id)}`);
   }
 
-  return <BranchSelectorClient restaurant={data.restaurant} />;
+  return <BranchSelectorClient restaurant={data.restaurant} destination={pathname} />;
 }

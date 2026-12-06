@@ -69,17 +69,76 @@ export class PublicMenuService {
     @Inject(ConfigService) private readonly config: ConfigService
   ) {}
 
+  async collectionLink(slug: string) {
+    const row = await this.prisma.restaurantCollection.findFirst({ where: { slug, isActive: true }, select: { slug: true } });
+    if (!row) throw new NotFoundException("Collection not found");
+    return row;
+  }
+
   async collection(slug: string) {
     const collection = await this.prisma.restaurantCollection.findFirst({
       where: { slug, isActive: true },
-      include: { members: { where: { branch: { isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } } }, orderBy: { sortOrder: "asc" }, include: { branch: { include: { restaurant: true } } } } }
+      select: {
+        slug: true, name: true, logoUrl: true, heroImageUrl: true,
+        members: {
+          where: { branch: { isActive: true, deletedAt: null, restaurant: { isActive: true, deletedAt: null } } },
+          orderBy: { sortOrder: "asc" },
+          select: { branch: { select: { id: true, name: true, imageUrl: true,
+            restaurant: { select: { slug: true, name: true, type: true, logoUrl: true, heroImageUrl: true } }
+          } } }
+        }
+      }
     });
     if (!collection) throw new NotFoundException("Collection not found");
     return { slug: collection.slug, name: collection.name, logoUrl: this.publicAssetUrl(collection.logoUrl), heroImageUrl: this.publicAssetUrl(collection.heroImageUrl),
       members: collection.members.map(({ branch }) => ({ branchId: branch.id, branchName: branch.name, restaurantSlug: branch.restaurant.slug, restaurantName: branch.restaurant.name, type: branch.restaurant.type, imageUrl: this.publicAssetUrl(branch.imageUrl || branch.restaurant.heroImageUrl || branch.restaurant.logoUrl), logoUrl: this.publicAssetUrl(branch.restaurant.logoUrl) })) };
   }
 
+  async entry(slug: string, selected?: string, legacy?: string, allowCollection = false) {
+    // A printed ID can scope the catalog query itself. On a miss, read only the picker.
+    if (typeof selected === "string" && selected.trim() && selected.length <= 128) {
+      const menu = await this.entrySnapshot(slug, selected);
+      if (menu) return { kind: "restaurant", menu };
+    }
+    const options = await this.findBranchOptions(slug);
+    if (!options) {
+      if (allowCollection) return { kind: "collection", collection: await this.collection(slug) };
+      throw new NotFoundException("Restaurant not found");
+    }
+
+    const branches = options.restaurant.branches;
+    if (selected !== undefined) return { kind: "picker", restaurant: options.restaurant };
+    const branch = legacy !== undefined ? branches.find(row => row.slug === legacy)
+      : branches.length === 1 ? branches[0] : undefined;
+    if (!branch && (branches.length > 0 || legacy !== undefined)) {
+      return { kind: "picker", restaurant: options.restaurant };
+    }
+
+    const menu = await this.entrySnapshot(slug, branch?.id);
+    if (menu) return { kind: "restaurant", menu };
+    // Membership changed during the read. Return the currently available choices.
+    return { kind: "picker", restaurant: (await this.branchOptions(slug)).restaurant };
+  }
+
+  private async entrySnapshot(slug: string, branchId?: string) {
+    try {
+      const menu = await this.menu(slug, undefined, false, branchId);
+      const branches = menu.restaurant.branches;
+      const matches = branchId ? branches.some((row: { id: string }) => row.id === branchId) : branches.length === 0;
+      return matches ? menu : null;
+    } catch (error) {
+      if (error instanceof NotFoundException) return null;
+      throw error;
+    }
+  }
+
   async branchOptions(restaurantSlug: string) {
+    const options = await this.findBranchOptions(restaurantSlug);
+    if (!options) throw new NotFoundException("Restaurant not found");
+    return options;
+  }
+
+  private async findBranchOptions(restaurantSlug: string) {
     const restaurant = await this.prisma.restaurant.findFirst({
       where: { slug: restaurantSlug, isActive: true, deletedAt: null },
       select: {
@@ -94,7 +153,7 @@ export class PublicMenuService {
         }
       }
     });
-    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    if (!restaurant) return null;
     return {
       restaurant: {
         ...restaurant,
@@ -141,6 +200,11 @@ export class PublicMenuService {
       branchId
     );
 
+    const counts = new Map<string, number>();
+    for (const product of products) {
+      const id = product.category?.id;
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
     return {
       selectedBranchId: branchId ?? null,
       restaurant: this.serializeRestaurant(restaurant),
@@ -159,10 +223,7 @@ export class PublicMenuService {
         backgroundOverlay: category.backgroundOverlay,
         backgroundCss: category.backgroundCss,
         visualScrollEnabled: category.visualScrollEnabled,
-        productsCount: products.filter(product =>
-          category.slug === "all" ||
-          product.category?.id === category.id
-        ).length
+        productsCount: category.slug === "all" ? products.length : counts.get(category.id) ?? 0
       })),
       products,
       networkWhatsappCheckoutEnabled: process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT === "1"
@@ -676,9 +737,14 @@ export class PublicMenuService {
     restaurantSlug: string,
     branchId?: string
   ) {
-    await this.assertPublicBranch(restaurantSlug, branchId);
-    const read = () => this.prisma.restaurant.findFirst({
-      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+    if (branchId !== undefined && (typeof branchId !== "string" || !branchId.trim() || branchId.length > 128)) {
+      throw new NotFoundException("Branch not found");
+    }
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: {
+        slug: restaurantSlug, isActive: true, deletedAt: null,
+        ...(branchId ? { branches: { some: { id: branchId, isActive: true, deletedAt: null } } } : {})
+      },
       include: {
         branches: {
           where: { isActive: true, deletedAt: null },
@@ -687,7 +753,6 @@ export class PublicMenuService {
         },
         categories: {
           where: { isActive: true, deletedAt: null },
-          include: { _count: { select: { products: { where: { restaurant: { slug: restaurantSlug } } } } } },
           orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
         },
         products: {
@@ -722,15 +787,17 @@ export class PublicMenuService {
       }
     });
 
-    let restaurant = await read();
-    // Existing catalogues normally already have a healthy system category.
-    // Keep legacy first-read repair and its uniqueness/race behavior for old data.
-    if (restaurant && !restaurant.categories.some(row => row.slug === "all" && row.name === "الكل" && row.sortOrder === 0)) {
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    if (!restaurant.categories.some(row => row.slug === "all" && row.name === "الكل" && row.sortOrder === 0)) {
       await this.ensureAllCategory(restaurant.id);
-      restaurant = await read();
-    }
-    if (!restaurant) {
-      throw new NotFoundException("Restaurant not found");
+      restaurant.categories = await this.prisma.category.findMany({
+        where: { restaurantId: restaurant.id, isActive: true, deletedAt: null },
+        orderBy: [{ sortOrder: "asc" }, { id: "asc" }]
+      });
+      const all = restaurant.categories.find(category => category.slug === "all");
+      if (all) for (const product of restaurant.products) {
+        if (product.categoryId === all.id) product.category = all;
+      }
     }
 
     const models = restaurant.products.filter(p => p.media3d?.isActive);
@@ -865,7 +932,7 @@ export class PublicMenuService {
     const catalog = capabilityEnabled && hasNetworkCandidates
       ? preparePublicConfigurationCatalog({
           restaurantId, currency, capabilityEnabled,
-          catalogProducts: await this.configurationCatalogProducts(restaurantId, branchId)
+          catalogProducts: [...products, ...await this.configurationCatalogProducts(restaurantId, branchId, true)]
         })
       : null;
 
@@ -904,12 +971,14 @@ export class PublicMenuService {
 
   private async configurationCatalogProducts(
     restaurantId: string,
-    branchId?: string
+    branchId?: string,
+    nonCandidatesOnly = false
   ): Promise<PublicConfigurationProductRecord[]> {
     return this.prisma.product.findMany({
       where: {
         restaurantId,
-        ...publicBranchProductFilter(branchId)
+        ...publicBranchProductFilter(branchId),
+        ...(nonCandidatesOnly ? { NOT: PUBLIC_PRODUCT_CANDIDATE_FILTER } : {})
       },
       select: {
         id: true,

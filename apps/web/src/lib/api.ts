@@ -407,6 +407,10 @@ function branchQuery(branchId?: string) {
 
 export type PublicCollection = { slug: string; name: string; logoUrl?: string | null; heroImageUrl?: string | null; members: Array<{ branchId: string; branchName: string; restaurantSlug: string; restaurantName: string; type?: string | null; imageUrl?: string | null; logoUrl?: string | null }> };
 
+export function getCollectionLink(slug: string) {
+  return apiGet<{ slug: string }>(`/public/collections/${encodeURIComponent(slug)}/link`);
+}
+
 export function getPublicCollection(slug: string) {
   return apiGet<PublicCollection>(`/public/collections/${encodeURIComponent(slug)}`);
 }
@@ -414,6 +418,19 @@ export function getPublicCollection(slug: string) {
 export type PublicBranchesData = {
   restaurant: Pick<PublicMenuData["restaurant"], "slug" | "name" | "logoUrl" | "heroImageUrl" | "branches">;
 };
+
+export type PublicEntry =
+  | { kind: "restaurant"; menu: PublicMenuData }
+  | { kind: "picker"; restaurant: PublicBranchesData["restaurant"] }
+  | { kind: "collection"; collection: PublicCollection };
+
+export function getMenuEntry(slug: string, selected: string | undefined, legacy: string | undefined, home: boolean) {
+  const query = new URLSearchParams();
+  if (selected !== undefined) query.set("selectedBranch", selected);
+  if (legacy !== undefined) query.set("branch", legacy);
+  if (home) query.set("collection", "1");
+  return apiGet<PublicEntry>(`/public/menus/${encodeURIComponent(slug)}/entry?${query}`);
+}
 
 export async function getPublicBranches(slug: string): Promise<PublicBranchesData> {
   return apiGet<PublicBranchesData>(`/public/menus/${encodeURIComponent(slug)}/branches`);

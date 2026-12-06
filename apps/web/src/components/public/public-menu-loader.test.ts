@@ -10,9 +10,9 @@ vi.mock('react', () => ({ cache: (fn: (...args: unknown[]) => unknown) => {
   };
 } }));
 vi.mock('next/navigation', () => ({ notFound: () => { throw new Error('NOT_FOUND'); } }));
-vi.mock('@/lib/api', () => ({ getPublicMenu: vi.fn(async (slug: string) => ({ restaurant: { slug } })), isPublicMenuNotFoundError: () => false }));
-import { getPublicMenu } from '@/lib/api';
-import { getPublicMenuOrNotFound } from '@/lib/public-menu-page';
+vi.mock('@/lib/api', () => ({ getMenuEntry: vi.fn(), getPublicMenu: vi.fn(async (slug: string) => ({ restaurant: { slug } })), isPublicMenuNotFoundError: () => false }));
+import { getMenuEntry, getPublicMenu } from '@/lib/api';
+import { getPublicEntry, getPublicMenuOrNotFound } from '@/lib/public-menu-page';
 
 describe('public page/metadata canonical read', () => {
   it('shares one promise between page/metadata; partitions restaurants', async () => {
@@ -45,5 +45,15 @@ describe('branch-scoped menu cache', () => {
     expect(getPublicMenu).toHaveBeenCalledWith(
       'branch-test', undefined, 'b2'
     );
+  });
+});
+
+describe("SSR entry scope", () => {
+  it("shares the page and metadata read and keeps branch, restaurant and route context separate", async () => {
+    const read = getPublicEntry("a", "east", undefined, true);
+    expect(getPublicEntry("a", "east", undefined, true)).toBe(read);
+    await Promise.all([read, getPublicEntry("a", "west", undefined, true), getPublicEntry("b", "east", undefined, true),
+      getPublicEntry("a", undefined, "east", true), getPublicEntry("a", "east", undefined, false)]);
+    expect(getMenuEntry).toHaveBeenCalledTimes(5);
   });
 });
