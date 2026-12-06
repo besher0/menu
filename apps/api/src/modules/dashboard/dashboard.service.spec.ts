@@ -1,3 +1,4 @@
+import { ConflictException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { DashboardService } from "./dashboard.service";
 
@@ -97,5 +98,47 @@ describe("DashboardService settings persistence", () => {
       phone: "456",
       splashScreen
     });
+  });
+
+  it("rejects fractional SYP delivery fee before modifying restaurant data", async () => {
+    const prisma = {
+      restaurant: { findUniqueOrThrow: vi.fn().mockResolvedValue({ id: "r1", currency: "SYP", branches: [], themeSettings: null }),
+        update: vi.fn() },
+      restaurantThemeSettings: { upsert: vi.fn() }
+    };
+    const service = createService(prisma);
+    await expect(service.updateSettings("r1", { deliveryFee: "125.50" })).rejects.toMatchObject({
+      response: { error: "INVALID_DELIVERY_FEE" }
+    });
+    expect(prisma.restaurant.update).not.toHaveBeenCalled();
+    expect(prisma.restaurantThemeSettings.upsert).not.toHaveBeenCalled();
+  });
+});
+
+describe("DashboardService linked-product category protection", () => {
+  it("blocks category deletion when one of its products is a linked source", async () => {
+    const prisma = {
+      category: {
+        findFirst: vi.fn().mockResolvedValue({
+          id: "category-1",
+          slug: "pizza",
+          products: [{ id: "source-product" }],
+          _count: { products: 1 }
+        }),
+        update: vi.fn()
+      },
+      productConfigurationDependency: {
+        findMany: vi.fn().mockResolvedValue([{
+          sourceProductId: "source-product",
+          productId: "combo-product",
+          owner: { name: "Combo" }
+        }])
+      },
+      $transaction: vi.fn(async (callback: (transaction: unknown) => unknown) => callback(prisma))
+    };
+
+    await expect(createService(prisma).deleteCategory("restaurant-1", "category-1"))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.category.update).not.toHaveBeenCalled();
   });
 });

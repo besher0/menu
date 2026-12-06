@@ -1,4 +1,12 @@
-import { ABO_MALEK_THEME, themeToCssVariables, ThemeSettings } from "@menu/shared";
+import {
+  ABO_MALEK_THEME,
+  themeToCssVariables,
+  type ConfigurationIssue,
+  type PriceLine,
+  type ProductConfigurationV1,
+  type ProductSelectionV1,
+  type ThemeSettings
+} from "@menu/shared";
 
 export type PublicCategory = {
   id?: string;
@@ -38,8 +46,9 @@ export type PublicProduct = {
   slug: string;
   name: string;
   description?: string | null;
-  basePrice: number;
-  price?: number;
+  basePrice: number | null;
+  basePriceExact?: string | null;
+  price?: number | string | null;
   currency: string;
   imageUrl?: string | null;
   images?: Array<{ url: string; altText?: string | null }>;
@@ -70,9 +79,83 @@ export type PublicProduct = {
     has3d?: boolean;
     hasVr?: boolean;
   };
+  productConfiguration?: {
+    mode: "NETWORK";
+    configurationRevision: number;
+    orderable: boolean;
+    previewOnly: true;
+    minimumPrice: string | null;
+    priceDisplay: "EXACT" | "STARTING_AT" | "UNAVAILABLE";
+    issueCodes: string[];
+  };
 };
 
+export type PublicLinkedConfigurationSource = {
+  productId: string;
+  slug: string;
+  name: string;
+  mode: "NETWORK" | "LEGACY";
+  available: boolean;
+  orderable: boolean;
+  configuration: ProductConfigurationV1;
+};
+
+export type PublicProductConfigurationResponse = {
+  schemaVersion: 1;
+  productId: string;
+  productSlug: string;
+  productName: string;
+  configurationRevision: number;
+  configuration: ProductConfigurationV1;
+  linkedProducts: PublicLinkedConfigurationSource[];
+  orderable: boolean;
+  previewOnly: true;
+  orderAction: "STAGE_6_REQUIRED";
+  minimumPrice: string | null;
+  maximumRequiredPrice: string | null;
+  priceDisplay: "EXACT" | "STARTING_AT" | "UNAVAILABLE";
+  issues: ConfigurationIssue[];
+  runtimeContext: {
+    scope: "RESTAURANT";
+    outletDifferentialApplied: false;
+    serviceModeApplied: false;
+    productScheduleApplied: false;
+  };
+};
+
+export type PublicProductQuoteResponse = {
+  schemaVersion: 1;
+  productId: string;
+  configurationRevision: number;
+  selectionKey: string;
+  canonicalSelection: ProductSelectionV1;
+  currency: string;
+  trustedTotal: string;
+  baseIgnored: boolean;
+  priceBreakdown: PriceLine[];
+  linkedSourceRevisions: { sourceProductId: string; mode: "NETWORK" | "LEGACY"; configurationRevision: number }[];
+  configurationOrderable: true;
+  previewOnly: true;
+  orderAction: "STAGE_6_REQUIRED";
+  orderingEnabled: false;
+  runtimeContext: PublicProductConfigurationResponse["runtimeContext"];
+};
+
+export class PublicProductQuoteError extends Error {
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly code: string,
+    readonly issues: ConfigurationIssue[] = [],
+    readonly currentRevision?: number
+  ) {
+    super(message);
+    this.name = "PublicProductQuoteError";
+  }
+}
+
 export type PublicMenuData = {
+  networkWhatsappCheckoutEnabled?: boolean;
   restaurant: {
     slug: string;
     name: string;
@@ -99,6 +182,7 @@ export type PublicMenuData = {
     };
     currency?: string | null;
     showPrices?: boolean;
+    deliveryFee?: string | null;
     productOpenMode?: "MODAL" | "PAGE";
     branches?: Array<{
       imageUrl?: string | null;
@@ -160,6 +244,92 @@ export type PublicMenuData = {
   }>;
 };
 
+export type PublicWhatsappCheckoutRequest = {
+  locale: "ar" | "en";
+  branchSlug?: string;
+  customerName?: string;
+  customerPhone?: string;
+  fulfillmentType?: "pickup" | "delivery";
+  deliveryArea?: string;
+  deliveryNear?: string;
+  deliveryBeside?: string;
+  pickupTime?: string;
+  orderNote?: string;
+  items: Array<{
+    mode: "LEGACY" | "NETWORK";
+    lineId: string;
+    productSlug?: string;
+    productId?: string;
+    quantity: number;
+    selection?: ProductSelectionV1;
+    note?: string;
+    expectedUnitPrice?: string;
+    expectedLinkedSourceRevisions?: PublicProductQuoteResponse["linkedSourceRevisions"];
+  }>;
+};
+
+export type PublicWhatsappCheckoutDraft = {
+  restaurantName: string;
+  restaurantSlug: string;
+  branchName?: string;
+  currency: string;
+  locale: "ar" | "en";
+  details: Record<string, unknown>;
+  items: Array<{ mode: "LEGACY" | "NETWORK"; lineId: string; productName: string; quantity: number;
+    note?: string; unitPrice: string; lineTotal: string; changed: boolean }>;
+  itemsSubtotal: string;
+  deliveryFee: string | null;
+  totalAmount: string | null;
+  requiresExplicitAcceptance: true;
+};
+
+export type PublicWhatsappLineError = {
+  lineId: string; code: string; issues: Array<{ code: string; path: string; message: string }>;
+};
+export type PublicWhatsappPriceChange = {
+  lineId: string; previousUnitPrice: string; currentUnitPrice: string; quantity: number;
+};
+
+export class PublicWhatsappCheckoutError extends Error {
+  constructor(message: string, readonly status: number, readonly code: string,
+    readonly changedDraft?: PublicWhatsappCheckoutDraft, readonly acceptanceToken?: string,
+    readonly changedMessagePreview?: string, readonly lineErrors: PublicWhatsappLineError[] = [],
+    readonly priceChanges: PublicWhatsappPriceChange[] = []) {
+    super(message);
+  }
+}
+
+async function whatsappCheckoutPost<T>(slug: string, action: "prepare" | "confirm", body: unknown): Promise<T> {
+  const response = await fetch(`${API_URL}/public/menus/${encodeURIComponent(slug)}/checkout/whatsapp/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), cache: "no-store"
+  });
+  const payload = await response.json().catch(() => null) as {
+    data?: T; error?: string; message?: string; changedDraft?: PublicWhatsappCheckoutDraft;
+    acceptanceToken?: string; changedMessagePreview?: string; lineId?: string;
+    issues?: PublicWhatsappLineError["issues"]; lineErrors?: PublicWhatsappLineError[];
+    priceChanges?: PublicWhatsappPriceChange[]
+  } | null;
+  const lineErrors = Array.isArray(payload?.lineErrors) ? payload.lineErrors
+    : typeof payload?.lineId === "string" && typeof payload?.error === "string"
+      ? [{ lineId: payload.lineId, code: payload.error, issues: Array.isArray(payload.issues) ? payload.issues : [] }] : [];
+  if (!response.ok) throw new PublicWhatsappCheckoutError(payload?.message ?? "Checkout could not be verified.",
+    response.status, payload?.error ?? "WHATSAPP_CHECKOUT_FAILED", payload?.changedDraft,
+    payload?.acceptanceToken, payload?.changedMessagePreview, lineErrors,
+    Array.isArray(payload?.priceChanges) ? payload.priceChanges : []);
+  if (!payload?.data) throw new PublicWhatsappCheckoutError("Trusted checkout response is unavailable.", 502, "WHATSAPP_CHECKOUT_RESPONSE_INVALID");
+  return payload.data;
+}
+
+export function preparePublicWhatsappCheckout(slug: string, request: PublicWhatsappCheckoutRequest) {
+  return whatsappCheckoutPost<{ draft: PublicWhatsappCheckoutDraft; messagePreview: string; acceptanceToken: string }>(slug, "prepare", request);
+}
+
+export function confirmPublicWhatsappCheckout(slug: string, request: PublicWhatsappCheckoutRequest,
+  acceptanceToken: string, idempotencyKey: string) {
+  return whatsappCheckoutPost<{ orderId: string; orderNumber: string; draft: PublicWhatsappCheckoutDraft;
+    message: string; whatsappUrl: string; replayed: boolean }>(slug, "confirm", { request, acceptanceToken, idempotencyKey });
+}
+
 type ApiResponse<T> = {
   data: T;
   meta?: Record<string, unknown>;
@@ -183,13 +353,15 @@ export function isPublicMenuNotFoundError(error: unknown) {
   return error instanceof PublicMenuApiError && error.kind === "not-found";
 }
 
-async function apiGet<T>(path: string, fresh = false): Promise<T> {
+async function apiGet<T>(path: string): Promise<T> {
   try {
-    const response = await fetch(`${API_URL}${path}`, fresh ? { cache: "no-store" } : {
-      next: {
-        revalidate: 60,
-        tags: ["public-menu"]
-      }
+    // Preview-only server rendering can use the loopback API while browsers use
+    // the same-origin /api proxy behind an authenticated external preview.
+    const apiUrl = typeof window === "undefined" && process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
+      ? process.env.ORDERSAWA_PREVIEW_INTERNAL_API_URL
+      : API_URL;
+    const response = await fetch(`${apiUrl}${path}`, {
+      cache: "no-store"
     });
 
     if (!response.ok) {
@@ -214,13 +386,13 @@ async function apiGet<T>(path: string, fresh = false): Promise<T> {
 export async function getPublicMenu(slug: string, options: { track?: boolean; branchId?: string } = {}): Promise<PublicMenuData> {
   const query = new URLSearchParams({ track: "0" });
   if (options.branchId) query.set("branchId", options.branchId);
-  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?${query}`, true);
+  return apiGet<PublicMenuData>(`/public/menus/${encodeURIComponent(slug)}?${query}`);
 }
 
 export type PublicCollection = { slug: string; name: string; logoUrl?: string | null; heroImageUrl?: string | null; members: Array<{ branchId: string; branchName: string; restaurantSlug: string; restaurantName: string; type?: string | null; imageUrl?: string | null; logoUrl?: string | null }> };
 
 export function getPublicCollection(slug: string) {
-  return apiGet<PublicCollection>(`/public/collections/${encodeURIComponent(slug)}`, true);
+  return apiGet<PublicCollection>(`/public/collections/${encodeURIComponent(slug)}`);
 }
 
 export type PublicBranchesData = {
@@ -228,7 +400,52 @@ export type PublicBranchesData = {
 };
 
 export async function getPublicBranches(slug: string): Promise<PublicBranchesData> {
-  return apiGet<PublicBranchesData>(`/public/menus/${encodeURIComponent(slug)}/branches`, true);
+  return apiGet<PublicBranchesData>(`/public/menus/${encodeURIComponent(slug)}/branches`);
+}
+
+export async function getPublicProductConfiguration(
+  restaurantSlug: string,
+  productId: string
+): Promise<PublicProductConfigurationResponse> {
+  return apiGet<PublicProductConfigurationResponse>(
+    `/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/configuration`
+  );
+}
+
+export async function getPublicProductQuote(
+  restaurantSlug: string,
+  productId: string,
+  selection: ProductSelectionV1,
+  signal?: AbortSignal
+): Promise<PublicProductQuoteResponse> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_URL}/public/menus/${encodeURIComponent(restaurantSlug)}/products/${encodeURIComponent(productId)}/quote`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }), cache: "no-store", signal }
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new PublicProductQuoteError("تعذر الاتصال بخدمة التحقق من السعر.", null, "QUOTE_NETWORK_FAILURE");
+  }
+  const payload = await response.json().catch(() => null) as {
+    data?: PublicProductQuoteResponse;
+    error?: string;
+    message?: string;
+    issues?: ConfigurationIssue[];
+    currentRevision?: number;
+  } | null;
+  if (!response.ok) {
+    throw new PublicProductQuoteError(
+      payload?.message ?? "تعذر التحقق من التكوين الحالي.",
+      response.status,
+      payload?.error ?? "QUOTE_HTTP_FAILURE",
+      Array.isArray(payload?.issues) ? payload.issues : [],
+      payload?.currentRevision
+    );
+  }
+  if (!payload?.data) throw new PublicProductQuoteError("استجابة Quote غير صالحة.", response.status, "QUOTE_RESPONSE_INVALID");
+  return payload.data;
 }
 
 export function emptyPublicMenu(slug = "restaurant"): PublicMenuData {

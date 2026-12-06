@@ -1,10 +1,58 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
-import { createHash } from "crypto";
+import { createHash } from "node:crypto";
+import { currencyDisplayReconciliation, currencyDisplayScale, formatCurrencyAmount, formatDecimalForDisplay, multiplyMoney, sumMoney, validateCurrencyAmount } from "@menu/shared";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateWhatsappOrderDto } from "./dto/create-whatsapp-order.dto";
+import { readDeliveryFee } from "./delivery-fee";
+import {
+  resolvePublicProductConfiguration,
+  type PublicConfigurationProductRecord,
+  type PublicProductConfigurationResponse
+} from "./public-product-configuration";
+import { quotePublicProductConfiguration } from "./public-product-quote";
+import { formatWhatsappMessageLines } from "../orders/network-order-whatsapp-formatter";
+import { sha256 } from "../orders/network-order-contract";
+import { reserveDailyWhatsappOrderNumber } from "./daily-whatsapp-order-number";
+
+function isolateWhatsappText(value: string): string {
+  const safe = value.replace(/[\r\n\u2028\u2029\t\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replace(/\s+/g, " ").trim();
+  return `\u2068${safe}\u2069`;
+}
+
+function isolateWhatsappBoldText(value: string): string {
+  return isolateWhatsappText(value.replace(/\*/g, "＊"));
+}
+
+// Network activation must not overwrite the merchant-controlled availability flag.
+// The legacy order path requires both legacy persistence markers; the Network
+// configurator is preview-only until trusted ordering is implemented in Stage 6.
+const LEGACY_PUBLIC_PRODUCT_FILTER = {
+  isActive: true,
+  isAvailable: true,
+  configurationVersion: 0,
+  configurationTree: { equals: Prisma.DbNull },
+  deletedAt: null
+} satisfies Prisma.ProductWhereInput;
+
+const PUBLIC_PRODUCT_CANDIDATE_FILTER = {
+  isActive: true,
+  isAvailable: true,
+  deletedAt: null,
+  OR: [
+    {
+      configurationVersion: 0,
+      configurationTree: { equals: Prisma.DbNull }
+    },
+    {
+      configurationVersion: { gt: 0 },
+      configurationTree: { not: Prisma.DbNull }
+    }
+  ]
+} satisfies Prisma.ProductWhereInput;
 
 @Injectable()
 export class PublicMenuService {
@@ -52,11 +100,13 @@ export class PublicMenuService {
 
   async menu(restaurantSlug: string, userAgent?: string | string[], trackView = true, branchId?: string) {
     const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
+    // Menu GET is read-only; client-side tracking is deduplicated by the database.
     void userAgent;
     void trackView;
 
-    const [features, menus] = await Promise.all([
+    const [features, configurationCapabilityEnabled, menus] = await Promise.all([
       this.featureFlags.listFeatures(restaurant.id),
+      this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION"),
       this.prisma.menu.findMany({
         where: { restaurantId: restaurant.id, status: "PUBLISHED" },
         include: {
@@ -73,6 +123,14 @@ export class PublicMenuService {
         orderBy: { createdAt: "asc" }
       })
     ]);
+
+    const products = await this.serializeProducts(
+      restaurant.id,
+      restaurant.products,
+      features,
+      restaurant.currency,
+      configurationCapabilityEnabled
+    );
 
     return {
       restaurant: this.serializeRestaurant(restaurant),
@@ -93,7 +151,9 @@ export class PublicMenuService {
         visualScrollEnabled: category.visualScrollEnabled,
         productsCount: category.slug === "all" ? restaurant.products.length : restaurant.products.filter(product => product.categoryId === category.id).length
       })),
-      products: restaurant.products.map((product) => this.serializeProduct(product, features, restaurant.currency)),
+      products,
+      networkWhatsappCheckoutEnabled: process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT === "1"
+        && /^[0-9a-fA-F]{64,}$/.test(process.env.PUBLIC_WHATSAPP_CHECKOUT_HMAC_KEY ?? ""),
       theme: this.serializePublicThemeSettings(restaurant.themeSettings?.settings, features),
       menus: this.serializeMenus(menus)
     };
@@ -123,8 +183,100 @@ export class PublicMenuService {
 
   async products(restaurantSlug: string, branchId?: string) {
     const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId);
-    const features = await this.featureFlags.listFeatures(restaurant.id);
-    return restaurant.products.map((product) => this.serializeProduct(product, features, restaurant.currency));
+    const [features, configurationCapabilityEnabled] = await Promise.all([
+      this.featureFlags.listFeatures(restaurant.id),
+      this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION")
+    ]);
+    return this.serializeProducts(
+      restaurant.id,
+      restaurant.products,
+      features,
+      restaurant.currency,
+      configurationCapabilityEnabled
+    );
+  }
+
+  async productConfiguration(restaurantSlug: string, productId: string) {
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+      select: { id: true, currency: true }
+    });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+
+    const capabilityEnabled = await this.featureFlags.canUseAssignedFeature(
+      restaurant.id,
+      "PRODUCT_CONFIGURATION"
+    );
+    if (!capabilityEnabled) throw new NotFoundException("Product configuration is unavailable");
+
+    const catalogProducts = await this.configurationCatalogProducts(restaurant.id);
+    const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
+    if (!owner || !owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
+      throw new NotFoundException("Product configuration is unavailable");
+    }
+
+    const resolved = resolvePublicProductConfiguration({
+      restaurantId: restaurant.id,
+      owner,
+      catalogProducts,
+      capabilityEnabled,
+      currency: restaurant.currency
+    });
+    if (!resolved) throw new NotFoundException("Product configuration is unavailable");
+    return resolved;
+  }
+
+  async productQuote(restaurantSlug: string, productId: string, body: unknown) {
+    if (!body || typeof body !== "object" || Array.isArray(body)
+      || Object.keys(body).length !== 1 || !Object.prototype.hasOwnProperty.call(body, "selection")) {
+      throw new BadRequestException({
+        error: "INVALID_QUOTE_REQUEST",
+        message: "Quote request must contain only selection; client prices and totals are not accepted.",
+        issues: [{ code: "UNEXPECTED_QUOTE_FIELD", path: "$request", message: "Only selection is accepted." }]
+      });
+    }
+    const restaurant = await this.prisma.restaurant.findFirst({
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+      select: { id: true, currency: true }
+    });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+
+    const catalogProducts = await this.configurationCatalogProducts(restaurant.id);
+    const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
+    if (!owner) throw new NotFoundException("Product configuration is unavailable");
+    if (!owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
+      throw new ConflictException({
+        error: "PRODUCT_UNAVAILABLE",
+        message: "Product is not currently available.",
+        issues: [{ code: "PRODUCT_UNAVAILABLE", path: "$configuration", message: "Product is not currently available." }]
+      });
+    }
+    if (owner.configurationVersion <= 0 || owner.configurationTree === null) {
+      throw new NotFoundException("Network configuration is unavailable");
+    }
+    const capabilityEnabled = await this.featureFlags.canUseAssignedFeature(restaurant.id, "PRODUCT_CONFIGURATION");
+    if (!capabilityEnabled) {
+      throw new ForbiddenException({
+        error: "PRODUCT_CONFIGURATION_CAPABILITY_UNAVAILABLE",
+        message: "Product Configuration capability is not assigned to this restaurant.",
+        issues: [{ code: "PRODUCT_CONFIGURATION_CAPABILITY_UNAVAILABLE", path: "$configuration", message: "Product Configuration capability is unavailable." }]
+      });
+    }
+
+    const result = quotePublicProductConfiguration({
+      restaurantId: restaurant.id,
+      owner,
+      catalogProducts,
+      capabilityEnabled,
+      currency: restaurant.currency,
+      selection: (body as { selection: unknown }).selection
+    });
+    if (!result.ok) {
+      const payload = { error: result.error.code, message: result.error.message, issues: result.error.issues, currentRevision: result.error.currentRevision };
+      if (result.error.status === 409) throw new ConflictException(payload);
+      throw new BadRequestException(payload);
+    }
+    return result.quote;
   }
 
   async theme(restaurantSlug: string) {
@@ -140,45 +292,35 @@ export class PublicMenuService {
     requestIp?: string
   ) {
     const restaurant = await this.prisma.restaurant.findFirst({
-      where: { slug: restaurantSlug, isActive: true, deletedAt: null }
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null },
+      select: { id: true }
     });
-
-    if (!restaurant) {
-      throw new NotFoundException("Restaurant not found");
-    }
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
 
     const type = body.type ?? "PAGE_VIEWED";
     const clientId = typeof body.metadata?.clientId === "string" ? body.metadata.clientId.trim() : "";
-    const normalizedUserAgent = Array.isArray(userAgent) ? userAgent[0] : userAgent;
-    const dedupeWindowMs = 30 * 60 * 1000;
-    const dedupeBucket = new Date(Math.floor(Date.now() / dedupeWindowMs) * dedupeWindowMs);
-
     if (type === "MENU_VIEWED" && !/^[a-f0-9-]{16,100}$/i.test(clientId)) {
       throw new BadRequestException("A valid analytics client id is required");
     }
-
-    const dedupeKey = type === "MENU_VIEWED"
-      ? createHash("sha256")
-        .update(`${restaurant.id}:${clientId}:${requestIp ?? "unknown"}:${normalizedUserAgent ?? "unknown"}`)
-        .digest("hex")
+    const agent = Array.isArray(userAgent) ? userAgent[0] : userAgent;
+    const bucketMs = 30 * 60_000;
+    const dedupeBucket = type === "MENU_VIEWED"
+      ? new Date(Math.floor(Date.now() / bucketMs) * bucketMs)
       : undefined;
-
+    const dedupeKey = type === "MENU_VIEWED"
+      ? createHash("sha256").update(`${restaurant.id}:${clientId}:${requestIp ?? "unknown"}:${agent ?? "unknown"}`).digest("hex")
+      : undefined;
     try {
       const event = await this.prisma.analyticsEvent.create({
         data: {
-          restaurantId: restaurant.id,
-          type,
-          path: body.path,
+          restaurantId: restaurant.id, type, path: body.path,
           metadata: body.metadata as Prisma.InputJsonValue | undefined,
-          userAgent: normalizedUserAgent,
-          dedupeKey,
-          dedupeBucket
+          userAgent: agent, dedupeKey, dedupeBucket
         }
       });
-
       return { id: event.id, deduplicated: false };
     } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002" && dedupeKey) {
+      if (dedupeKey && error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return { id: null, deduplicated: true };
       }
       throw error;
@@ -186,7 +328,49 @@ export class PublicMenuService {
   }
 
   async createWhatsappOrder(restaurantSlug: string, dto: CreateWhatsappOrderDto) {
-    const restaurant = await this.prisma.restaurant.findFirst({
+    if (dto.idempotencyKey !== undefined && !/^[A-Za-z0-9:_-]{16,128}$/.test(dto.idempotencyKey)) {
+      throw new BadRequestException({ error: "INVALID_WHATSAPP_IDEMPOTENCY_KEY" });
+    }
+    const { idempotencyKey: _idempotencyKey, ...requestFields } = dto;
+    const requestHash = sha256(requestFields);
+    const restaurantId = await this.prisma.restaurant.findFirst({
+      where: { slug: restaurantSlug, isActive: true, deletedAt: null }, select: { id: true }
+    });
+    if (!restaurantId) throw new NotFoundException("Restaurant not found");
+    const replay = async () => {
+      if (!dto.idempotencyKey) return null;
+      const existing = await this.prisma.order.findUnique({ where: { restaurantId_idempotencyKey: {
+        restaurantId: restaurantId.id, idempotencyKey: dto.idempotencyKey
+      } } });
+      if (!existing) return null;
+      if (existing.requestHash !== requestHash) throw new ConflictException({ error: "IDEMPOTENCY_KEY_REUSED" });
+      const snapshot = existing.cartSnapshot as Record<string, unknown> | null;
+      if (!existing.whatsappMessage || typeof snapshot?.orderNumber !== "string" || typeof snapshot?.whatsappPhone !== "string") {
+        throw new ConflictException({ error: "WHATSAPP_ORDER_REPLAY_UNAVAILABLE" });
+      }
+      return { orderId: existing.id, orderNumber: snapshot.orderNumber, message: existing.whatsappMessage,
+        whatsappUrl: `https://wa.me/${snapshot.whatsappPhone}?text=${encodeURIComponent(existing.whatsappMessage)}`, replayed: true };
+    };
+    const alreadyCommitted = await replay();
+    if (alreadyCommitted) return alreadyCommitted;
+    try {
+    return await this.prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "Restaurant" WHERE "id" = ${restaurantId.id} FOR UPDATE`;
+    if (dto.idempotencyKey) {
+      const existing = await tx.order.findUnique({ where: { restaurantId_idempotencyKey: {
+        restaurantId: restaurantId.id, idempotencyKey: dto.idempotencyKey
+      } } });
+      if (existing) {
+        if (existing.requestHash !== requestHash) throw new ConflictException({ error: "IDEMPOTENCY_KEY_REUSED" });
+        const snapshot = existing.cartSnapshot as Record<string, unknown> | null;
+        if (!existing.whatsappMessage || typeof snapshot?.orderNumber !== "string" || typeof snapshot?.whatsappPhone !== "string") {
+          throw new ConflictException({ error: "WHATSAPP_ORDER_REPLAY_UNAVAILABLE" });
+        }
+        return { orderId: existing.id, orderNumber: snapshot.orderNumber, message: existing.whatsappMessage,
+          whatsappUrl: `https://wa.me/${snapshot.whatsappPhone}?text=${encodeURIComponent(existing.whatsappMessage)}`, replayed: true };
+      }
+    }
+    const restaurant = await tx.restaurant.findFirst({
       where: { slug: restaurantSlug, isActive: true, deletedAt: null },
       include: {
         branches: { where: { isActive: true, deletedAt: null }, orderBy: { createdAt: "asc" } },
@@ -223,14 +407,12 @@ export class PublicMenuService {
     }
 
     const productSlugs = dto.items.map((item) => item.productSlug);
-    const products = await this.prisma.product.findMany({
+    await tx.$queryRaw`SELECT "id" FROM "Product" WHERE "restaurantId" = ${restaurant.id} ORDER BY "id" FOR SHARE`;
+    const products = await tx.product.findMany({
       where: {
         restaurantId: restaurant.id,
         slug: { in: productSlugs },
-        ...this.branchProductFilter(branch?.id),
-        isActive: true,
-        isAvailable: true,
-        deletedAt: null
+        AND: [LEGACY_PUBLIC_PRODUCT_FILTER, this.branchProductFilter(branch?.id)]
       },
       include: { category: { select: { name: true } } }
     });
@@ -238,11 +420,17 @@ export class PublicMenuService {
     if (products.length !== productSlugs.length) {
       throw new BadRequestException("One or more products are unavailable");
     }
+    if (products.some((product) => product.basePrice === null)) {
+      throw new BadRequestException("One or more products do not have a legacy price");
+    }
+    if (products.some((product) => validateCurrencyAmount(product.basePrice!.toString(), restaurant.currency, "$product.basePrice").length)) {
+      throw new BadRequestException({ error: "INVALID_CURRENCY_PRICE", message: "A product has an invalid price for the restaurant currency." });
+    }
 
     const items = dto.items.map((item) => {
       const product = products.find((candidate) => candidate.slug === item.productSlug)!;
-      const unitPrice = Number(product.basePrice);
-      const totalPrice = unitPrice * item.quantity;
+      const unitPrice = product.basePrice!.toString();
+      const totalPrice = multiplyMoney(unitPrice, item.quantity);
 
       return {
         product,
@@ -256,10 +444,13 @@ export class PublicMenuService {
       };
     });
 
-    const totalAmount = items.reduce((sum, item) => sum + item.totalPrice, 0);
+    const itemsSubtotal = sumMoney(items.map((item) => item.totalPrice));
     const dashboardSettings = this.dashboardSettingsFromTheme(restaurant.themeSettings?.settings);
+    const deliveryFee = dto.fulfillmentType === "delivery" ? readDeliveryFee(dashboardSettings, restaurant.currency) : null;
+    const totalAmount = dto.fulfillmentType === "delivery" && deliveryFee !== null
+      ? sumMoney([itemsSubtotal, deliveryFee]) : itemsSubtotal;
     const showPrices = dashboardSettings.showPrices ?? true;
-    const orderNumber = this.formatDailyOrderNumber(await this.nextDailyOrderSequence(restaurant.id));
+    const orderNumber = await reserveDailyWhatsappOrderNumber(tx, restaurant.id);
     const message = this.buildWhatsappMessage({
       restaurantName: restaurant.name,
       branchName: branch?.name,
@@ -274,11 +465,13 @@ export class PublicMenuService {
       pickupTime: dto.pickupTime,
       currency: restaurant.currency,
       items,
+      itemsSubtotal,
+      deliveryFee,
       totalAmount,
       showPrices
     });
 
-    const order = await this.prisma.order.create({
+    const order = await tx.order.create({
       data: {
         restaurantId: restaurant.id,
         branchId: branch?.id,
@@ -288,7 +481,9 @@ export class PublicMenuService {
         currency: restaurant.currency,
         status: "PENDING_WHATSAPP",
         whatsappMessage: message,
-        cartSnapshot: { ...dto, orderNumber } as unknown as Prisma.InputJsonValue,
+        cartSnapshot: { ...dto, orderNumber, whatsappPhone: whatsappPhone.replace(/^\+/, ""),
+          itemsSubtotal, deliveryFee, finalTotalKnown: dto.fulfillmentType !== "delivery" || deliveryFee !== null } as unknown as Prisma.InputJsonValue,
+        ...(dto.idempotencyKey ? { idempotencyKey: dto.idempotencyKey, requestHash } : {}),
         items: {
           create: items.map((item) => ({
             productId: item.product.id,
@@ -303,7 +498,7 @@ export class PublicMenuService {
       }
     });
 
-    await this.prisma.analyticsEvent.create({
+    await tx.analyticsEvent.create({
       data: {
         restaurantId: restaurant.id,
         branchId: branch?.id,
@@ -316,8 +511,15 @@ export class PublicMenuService {
       orderId: order.id,
       orderNumber,
       message,
-      whatsappUrl: `https://wa.me/${whatsappPhone}?text=${encodeURIComponent(message)}`
+      whatsappUrl: `https://wa.me/${whatsappPhone.replace(/^\+/, "")}?text=${encodeURIComponent(message)}`,
+      replayed: false
     };
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted, maxWait: 10_000, timeout: 20_000 });
+    } catch (error) {
+      const committed = await replay();
+      if (committed) return committed;
+      throw error;
+    }
   }
 
   async nextWhatsappOrderNumber(restaurantSlug: string) {
@@ -357,7 +559,7 @@ export class PublicMenuService {
           orderBy: { sortOrder: "asc" }
         },
         products: {
-          where: { isActive: true, isAvailable: true, deletedAt: null, ...this.branchProductFilter(branchId) },
+          where: { AND: [PUBLIC_PRODUCT_CANDIDATE_FILTER, this.branchProductFilter(branchId)] },
           include: {
             category: true,
             images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } },
@@ -411,6 +613,7 @@ export class PublicMenuService {
       tiktokUrl: dashboardSettings.tiktokUrl ?? null,
       whatsappUrl: dashboardSettings.whatsappUrl ?? null,
       showPrices: dashboardSettings.showPrices ?? true,
+      deliveryFee: readDeliveryFee(dashboardSettings, restaurant.currency),
       productOpenMode: dashboardSettings.productOpenMode === "PAGE" ? "PAGE" : "MODAL",
       splashScreen: this.serializeSplashScreenSettings(
         dashboardSettings.splashScreen,
@@ -446,7 +649,8 @@ export class PublicMenuService {
       slug: product.slug,
       name: product.name,
       description: product.description,
-      basePrice: Number(product.basePrice),
+      basePrice: product.basePrice === null ? null : Number(product.basePrice),
+      basePriceExact: product.basePrice === null ? null : product.basePrice.toString(),
       currency,
       sortOrder: product.sortOrder,
       isFeatured: product.isFeatured,
@@ -475,6 +679,77 @@ export class PublicMenuService {
         vrUrl: canUseVr && product.vrMedia?.isActive ? this.publicAssetUrl(product.vrMedia.panoramaUrl) : null
       }
     };
+  }
+
+  private async serializeProducts(
+    restaurantId: string,
+    products: any[],
+    features: Array<{ key: string; enabled: boolean }>,
+    currency: string,
+    capabilityEnabled: boolean
+  ) {
+    const hasNetworkCandidates = products.some(
+      (product) => product.configurationVersion > 0 && product.configurationTree !== null
+    );
+    const catalogProducts = capabilityEnabled && hasNetworkCandidates
+      ? await this.configurationCatalogProducts(restaurantId)
+      : [];
+
+    return products.flatMap((product) => {
+      const legacy = product.configurationVersion === 0 && product.configurationTree === null;
+      if (legacy) {
+        if (product.basePrice === null || validateCurrencyAmount(product.basePrice.toString(), currency, "$product.basePrice").length) return [];
+        return [this.serializeProduct(product, features, currency)];
+      }
+      if (!capabilityEnabled) return [];
+
+      const owner = catalogProducts.find((candidate) => candidate.id === product.id);
+      if (!owner) return [];
+      const configuration = resolvePublicProductConfiguration({
+        restaurantId,
+        owner,
+        catalogProducts,
+        capabilityEnabled,
+        currency
+      });
+      if (!configuration) return [];
+
+      return [{
+        ...this.serializeProduct(product, features, currency),
+        basePrice: null,
+        price: configuration.minimumPrice,
+        productConfiguration: this.configurationSummary(configuration)
+      }];
+    });
+  }
+
+  private configurationSummary(configuration: PublicProductConfigurationResponse) {
+    return {
+      mode: "NETWORK" as const,
+      configurationRevision: configuration.configurationRevision,
+      orderable: configuration.orderable,
+      previewOnly: true as const,
+      minimumPrice: configuration.minimumPrice,
+      priceDisplay: configuration.priceDisplay,
+      issueCodes: configuration.issues.map((issue) => issue.code)
+    };
+  }
+
+  private async configurationCatalogProducts(restaurantId: string): Promise<PublicConfigurationProductRecord[]> {
+    return this.prisma.product.findMany({
+      where: { restaurantId },
+      select: {
+        id: true,
+        slug: true,
+        name: true,
+        basePrice: true,
+        configurationTree: true,
+        configurationVersion: true,
+        isActive: true,
+        isAvailable: true,
+        deletedAt: true
+      }
+    });
   }
 
   private parseStoredMoodKeys(value?: string | null) {
@@ -648,40 +923,6 @@ export class PublicMenuService {
     return Math.min(100, Math.max(0, parsed));
   }
 
-  private async ensureAllCategory(restaurantId: string) {
-    const existing = await this.prisma.category.findFirst({
-      where: { restaurantId, slug: "all", deletedAt: null },
-      select: { id: true, isActive: true, sortOrder: true, name: true }
-    });
-
-    if (existing) {
-      if (!existing.isActive || existing.sortOrder !== 0 || existing.name !== "الكل") {
-        await this.prisma.category.update({
-          where: { id: existing.id },
-          data: { name: "الكل", isActive: true, sortOrder: 0 }
-        });
-      }
-      return;
-    }
-
-    await this.prisma.category.create({
-      data: {
-        restaurantId,
-        name: "الكل",
-        slug: "all",
-        description: "كل الأصناف",
-        imagePosition: "78,50",
-        imageWidth: 34,
-        imageHeight: 34,
-        color: "#ed1f2b",
-        backgroundType: "GRADIENT",
-        backgroundValue: "linear-gradient(135deg, #ed1f2b, #7f1118)",
-        sortOrder: 0,
-        isActive: true
-      }
-    });
-  }
-
   private publicAssetUrl(url?: string | null) {
     if (!url) {
       return null;
@@ -722,47 +963,55 @@ export class PublicMenuService {
       name: string;
       categoryName: string;
       quantity: number;
-      unitPrice: number;
-      totalPrice: number;
+      unitPrice: string;
+      totalPrice: string;
       options: string[];
       note?: string;
     }>;
-    totalAmount: number;
+    itemsSubtotal: string;
+    deliveryFee: string | null;
+    totalAmount: string;
     showPrices: boolean;
   }) {
-    const lines = [
-      `طلب جديد من ${input.restaurantName}`,
-      `رقم الطلب: ${input.orderNumber}`,
-      "",
-      input.branchName ? `الفرع: ${input.branchName}` : null,
-      input.customerName ? `الزبون: ${input.customerName}` : null,
-      input.customerPhone ? `الهاتف: ${input.customerPhone}` : null,
-      input.fulfillmentType ? `طريقة الاستلام: ${input.fulfillmentType === "delivery" ? "توصيل دليفري" : "استلام من المطعم"}` : null,
-      input.fulfillmentType === "delivery" && input.deliveryArea ? `المنطقة: ${input.deliveryArea}` : null,
-      input.fulfillmentType === "delivery" && input.deliveryNear ? `قريب من: ${input.deliveryNear}` : null,
-      input.fulfillmentType === "delivery" && input.deliveryBeside ? `جانب: ${input.deliveryBeside}` : null,
-      input.fulfillmentType === "pickup" && input.pickupTime ? `وقت الاستلام: ${input.pickupTime}` : null,
-      "",
-      "العناصر:",
-      input.showPrices ? "الاسم | الكمية | الصنف | الملاحظة | السعر" : "الاسم | الكمية | الصنف | الملاحظة",
-      "────────────────",
-      ...input.items.map((item) => [
-        item.name,
-        String(item.quantity),
-        item.categoryName,
-        item.note || "—",
-        ...(input.showPrices ? [`${item.totalPrice.toFixed(2)} ${input.currency}`] : [])
-      ].join(" | ")),
-      "────────────────",
-      input.showPrices ? `الإجمالي: ${input.totalAmount.toFixed(2)} ${input.currency}` : null,
+    const displayDifference = input.showPrices
+      ? currencyDisplayReconciliation(input.items.map((item) => item.totalPrice), input.itemsSubtotal, input.currency)
+      : null;
+    const displayAmount = (value: string) => currencyDisplayScale(input.currency) === null
+      ? `${formatDecimalForDisplay(value, 2)} ${input.currency}` : formatCurrencyAmount(value, input.currency);
+    const lines: (string | null)[] = [
+      `🧾 طلب جديد رقم ${input.orderNumber} — OrderSawa`,
+      `المطعم: ${isolateWhatsappText(input.restaurantName)}`,
+      input.branchName ? `الفرع: ${isolateWhatsappText(input.branchName)}` : null,
+      input.fulfillmentType ? `طريقة الاستلام: ${input.fulfillmentType === "delivery" ? "🛵 توصيل دليفري" : "🍽️ استلام من المطعم"}` : null,
+      "━━━━━━━━━━━━━━",
+      ...input.items.flatMap((item): (string | null)[] => [
+        `${item.quantity} × ${isolateWhatsappText(item.name)}`,
+        ...item.options.map((option) => `• ${isolateWhatsappText(option)}`),
+        item.note ? `*🔸️ ملاحظة الصنف: ${isolateWhatsappBoldText(item.note)}*` : null,
+        input.showPrices ? `إجمالي الصنف: ${displayAmount(item.totalPrice)}` : null,
+        "━━━━━━━━━━━━━━",
+        ""
+      ]),
+      input.orderNote ? `*🔸️ ملاحظات الطلب: ${isolateWhatsappBoldText(input.orderNote)}*` : null,
+      input.orderNote ? "━━━━━━━━━━━━━━" : null,
       input.orderNote ? "" : null,
-      input.orderNote ? "ملاحظة الطلب:" : null,
-      input.orderNote ?? null,
+      displayDifference ? `فرق عرض التقريب: ${displayDifference}` : null,
+      input.showPrices ? `مجموع الأصناف: ${displayAmount(input.itemsSubtotal)}` : null,
+      input.showPrices ? `رسوم التوصيل: ${input.fulfillmentType !== "delivery" ? "لا تُضاف للاستلام"
+        : input.deliveryFee === null ? "تُحدّد حسب المنطقة" : input.deliveryFee === "0" ? "مجاني" : formatCurrencyAmount(input.deliveryFee, input.currency)}` : null,
+      input.showPrices ? `الإجمالي: ${input.fulfillmentType === "delivery" && input.deliveryFee === null
+        ? "يُحدّد بعد رسوم التوصيل" : displayAmount(input.totalAmount)}` : null,
       "",
+      input.customerName ? `الاسم: ${isolateWhatsappText(input.customerName)}` : null,
+      input.customerPhone ? `الهاتف: ${isolateWhatsappText(input.customerPhone)}` : null,
+      input.fulfillmentType === "delivery" && input.deliveryArea ? `المنطقة: ${isolateWhatsappText(input.deliveryArea)}` : null,
+      input.fulfillmentType === "delivery" && input.deliveryNear ? `قريب من: ${isolateWhatsappText(input.deliveryNear)}` : null,
+      input.fulfillmentType === "delivery" && input.deliveryBeside ? `العنوان: ${isolateWhatsappText(input.deliveryBeside)}` : null,
+      input.fulfillmentType === "pickup" && input.pickupTime ? `🕒 وقت الاستلام: ${isolateWhatsappText(input.pickupTime)}` : null,
       `الوقت: ${new Date().toLocaleString("ar-SY")}`
     ];
 
-    return lines.filter(Boolean).join("\n");
+    return formatWhatsappMessageLines(lines, "ar");
   }
 
   private async nextDailyOrderSequence(restaurantId: string) {

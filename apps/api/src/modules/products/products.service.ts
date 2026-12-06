@@ -1,12 +1,15 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Prisma } from "@prisma/client";
+import { validateCurrencyAmount } from "@menu/shared";
 import { slugify } from "../../common/slugify";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { ProductLibraryService } from "../media/product-library.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { CreateProductDto } from "./dto/create-product.dto";
 import { ListProductsQueryDto } from "./dto/list-products-query.dto";
+import { initialNetworkSetupConfiguration, isUnpricedNetworkSetup } from "./network-setup-configuration";
 
 @Injectable()
 export class ProductsService {
@@ -74,6 +77,20 @@ export class ProductsService {
   }
 
   async create(restaurantId: string, dto: CreateProductDto, allowAdvancedMedia = false) {
+    if (dto.basePrice !== undefined) {
+      const currency = await this.restaurantCurrency(restaurantId);
+      this.assertCurrencyPrice(dto.basePrice, currency);
+    }
+    const networkSetup = dto.configurationIntent === "NETWORK_SETUP";
+    if (networkSetup) {
+      await this.featureFlags.assertAssignedFeature(restaurantId, "PRODUCT_CONFIGURATION");
+      if (dto.basePrice !== undefined) {
+        throw new BadRequestException("Network setup must not contain a provisional base price");
+      }
+    }
+    if (!networkSetup && dto.basePrice === undefined) {
+      throw new BadRequestException("Legacy product creation requires basePrice");
+    }
     const limit = await this.featureFlags.getFeatureLimit(restaurantId, "MAX_PRODUCTS");
     const currentCount = await this.prisma.product.count({
       where: { restaurantId, deletedAt: null }
@@ -91,8 +108,12 @@ export class ProductsService {
     const productSlug = await this.uniqueProductSlug(restaurantId, dto.slug || dto.name);
     const assignment = await this.branchAssignment(restaurantId, dto);
 
+const setupProductId = networkSetup ? randomUUID() : undefined;
+    const setupConfiguration = setupProductId ? initialNetworkSetupConfiguration(setupProductId) : undefined;
+
     const product = await this.prisma.product.create({
       data: {
+        ...(setupProductId ? { id: setupProductId } : {}),
         restaurantId,
         categoryId: dto.categoryId,
         allBranches: assignment.allBranches,
@@ -100,7 +121,14 @@ export class ProductsService {
         name: dto.name,
         slug: productSlug,
         description: dto.description,
-        basePrice: dto.basePrice,
+        basePrice: networkSetup ? null : dto.basePrice,
+        ...(setupConfiguration ? {
+          configurationTree: setupConfiguration as Prisma.InputJsonValue,
+          configurationVersion: setupConfiguration.revision
+        } : {}),
+        // One INSERT persists Network identity and null Base atomically; no
+        // priced Legacy shell is ever visible, even if creation is interrupted.
+        ...(networkSetup ? { isAvailable: false } : {}),
         currency: dto.currency ?? "ل.س",
         moodKey: this.serializeMoodKeyValue(this.normalizeMoodKeysInput(dto)),
         ingredients: dto.ingredients as Prisma.InputJsonValue | undefined,
@@ -292,7 +320,7 @@ export class ProductsService {
       categoryId: string;
       name: string;
       description?: string | null;
-      basePrice: number;
+      basePrice: number | string;
       currency: string;
       isPopular: boolean;
       isNew: boolean;
@@ -303,6 +331,9 @@ export class ProductsService {
       sortOrder: number;
     }
   ) {
+    const restaurant = await tx.restaurant.findUnique({ where: { id: restaurantId }, select: { currency: true } });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    this.assertCurrencyPrice(input.basePrice, restaurant.currency);
     const slug = await this.uniqueProductSlug(restaurantId, input.name, undefined, tx);
 
     return tx.product.create({
@@ -336,6 +367,9 @@ export class ProductsService {
   }
 
   async update(restaurantId: string, id: string, dto: CreateProductDto, allowAdvancedMedia = false) {
+    if (dto.configurationIntent !== undefined) {
+      throw new BadRequestException("configurationIntent is only accepted when creating a product");
+    }
     const existing = await this.prisma.product.findFirst({
       where: { id, restaurantId, deletedAt: null },
       include: {
@@ -345,6 +379,21 @@ export class ProductsService {
 
     if (!existing) {
       throw new NotFoundException("Product not found");
+    }
+    if (dto.basePrice !== undefined) {
+      this.assertCurrencyPrice(dto.basePrice, await this.restaurantCurrency(restaurantId));
+    }
+
+    const isConfigured = existing.configurationTree !== null && existing.configurationVersion > 0;
+    if (isConfigured && dto.basePrice !== undefined) {
+      const submittedPrice = new Prisma.Decimal(dto.basePrice.toString());
+      if (existing.basePrice === null || !existing.basePrice.equals(submittedPrice)) {
+        throw new ConflictException({
+          statusCode: 409,
+          error: "PRODUCT_CONFIGURATION_PRICE_MANAGED",
+          message: "Use the product configuration endpoint to change pricing for a network product."
+        });
+      }
     }
 
     const productSlug = dto.slug ? await this.uniqueProductSlug(restaurantId, dto.slug, id) : existing.slug;
@@ -360,7 +409,7 @@ export class ProductsService {
         name: dto.name,
         slug: productSlug,
         description: dto.description,
-        basePrice: dto.basePrice,
+        basePrice: isConfigured ? undefined : dto.basePrice,
         currency: dto.currency ?? existing.currency,
         moodKey: this.serializeMoodKeyValue(this.normalizeMoodKeysInput(dto)),
         ingredients: dto.ingredients as Prisma.InputJsonValue | undefined,
@@ -400,20 +449,19 @@ export class ProductsService {
       throw new NotFoundException("Product not found");
     }
 
-    const updated = await this.prisma.product.update({
-      where: { id },
-      data: { isAvailable: !product.isAvailable },
-      include: {
-        category: true,
-        branchProducts: { select: { branchId: true } },
-        images: true,
-        media3d: true,
-        vrMedia: true,
-        options: { include: { options: true } }
-      }
-    });
+    if (!product.isAvailable && isUnpricedNetworkSetup(product.configurationTree)) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: "PRODUCT_CONFIGURATION_SETUP_INCOMPLETE",
+        message: "Complete the Network configuration before making this product available."
+      });
+    }
 
-    return this.serializeProduct(updated);
+    await this.prisma.product.update({
+      where: { id },
+      data: { isAvailable: !product.isAvailable }
+    });
+    return this.findOne(restaurantId, id);
   }
 
   async updateSortOrder(restaurantId: string, id: string, sortOrder: number) {
@@ -449,6 +497,15 @@ export class ProductsService {
     if (!product) {
       throw new NotFoundException("Product not found");
     }
+    this.assertCurrencyPrice(basePrice, await this.restaurantCurrency(restaurantId));
+
+    if (product.configurationTree !== null && product.configurationVersion > 0) {
+      throw new ConflictException({
+        statusCode: 409,
+        error: "PRODUCT_CONFIGURATION_PRICE_MANAGED",
+        message: "Use the product configuration endpoint to change pricing for a network product."
+      });
+    }
 
     const updated = await this.prisma.product.update({
       where: { id },
@@ -464,6 +521,23 @@ export class ProductsService {
     });
 
     return this.serializeProduct(updated);
+  }
+
+  private async restaurantCurrency(restaurantId: string): Promise<string> {
+    const restaurant = await this.prisma.restaurant.findUnique({ where: { id: restaurantId }, select: { currency: true } });
+    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    return restaurant.currency;
+  }
+
+  private assertCurrencyPrice(price: number | string, currency: string): void {
+    const issues = validateCurrencyAmount(String(price), currency, "$product.basePrice");
+    if (issues.length) throw new BadRequestException({
+      error: issues[0].code,
+      message: issues[0].code === "SYP_FRACTIONAL_PRICE"
+        ? "SYP prices must be whole amounts; fractional values are not allowed."
+        : "Product price is invalid.",
+      issues
+    });
   }
 
   async reorder(restaurantId: string, items: Array<{ id: string; sortOrder: number }>) {
@@ -490,22 +564,59 @@ export class ProductsService {
   }
 
   async delete(restaurantId: string, id: string) {
-    const product = await this.prisma.product.findFirst({
-      where: { id, restaurantId, deletedAt: null }
-    });
+    try {
+      await this.prisma.$transaction(async (transaction) => {
+        const product = await transaction.product.findFirst({
+          where: { id, restaurantId, deletedAt: null }
+        });
 
-    if (!product) {
-      throw new NotFoundException("Product not found");
-    }
+        if (!product) {
+          throw new NotFoundException("Product not found");
+        }
 
-    await this.prisma.product.update({
-      where: { id },
-      data: {
-        isActive: false,
-        isAvailable: false,
-        deletedAt: new Date()
+        const dependents = await transaction.productConfigurationDependency.findMany({
+          where: { restaurantId, sourceProductId: id },
+          select: {
+            productId: true,
+            optionId: true,
+            path: true,
+            owner: { select: { name: true } }
+          },
+          orderBy: { productId: "asc" }
+        });
+        if (dependents.length) {
+          throw new ConflictException({
+            statusCode: 409,
+            error: "PRODUCT_CONFIGURATION_DEPENDENCY_EXISTS",
+            message: "This product is used by another product configuration and cannot be removed.",
+            dependents: dependents.map((dependency) => ({
+              productId: dependency.productId,
+              productName: dependency.owner.name,
+              optionId: dependency.optionId,
+              path: dependency.path
+            }))
+          });
+        }
+
+        await transaction.product.update({
+          where: { id },
+          data: {
+            isActive: false,
+            isAvailable: false,
+            deletedAt: new Date()
+          }
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+        throw new ConflictException({
+          statusCode: 409,
+          error: "PRODUCT_CONFIGURATION_DELETE_CONFLICT",
+          message: "Product dependencies changed concurrently; reload and retry deletion."
+        });
       }
-    });
+      throw error;
+    }
 
     return { deleted: true };
   }
@@ -528,7 +639,10 @@ export class ProductsService {
       slug: product.slug,
       name: product.name,
       description: product.description,
-      basePrice: Number(product.basePrice),
+      basePrice: product.basePrice === null || product.basePrice === undefined ? null : Number(product.basePrice),
+      configurationMode:
+        product.configurationTree !== null && product.configurationVersion > 0 ? "NETWORK" : "LEGACY",
+      configurationVersion: product.configurationVersion ?? 0,
       allBranches: product.allBranches ?? true,
       branchIds: product.branchProducts?.map((row: { branchId: string }) => row.branchId) ?? [],
       currency: product.currency,

@@ -3,20 +3,36 @@
 import Link, { withSelectedBranch } from "@/components/public/branch-aware-link";
 import branchStyles from "./branch-selector.module.css";
 import { useRouter, useSearchParams } from "next/navigation";
-import { createElement, type PointerEvent, type TouchEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Beef, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Drumstick, Facebook, Flame, Heart, Home, Image as ImageIcon, Instagram, LayoutGrid, List, Loader2, Menu, MessageCircle, Minus, Plus, Rotate3D, Scale, ShoppingBag, ShoppingCart, Sparkles, Star, Trash2, Truck, Utensils, Wheat, X, type LucideIcon } from "lucide-react";
-import { PublicCategory, PublicMealDetail, PublicMenuData, PublicProduct, cssVars } from "@/lib/api";
+import { createElement, type CSSProperties, type PointerEvent, type TouchEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Beef, Check, ChevronDown, ChevronLeft, ChevronRight, Clock3, Drumstick, Facebook, Flame, Heart, Home, Image as ImageIcon, Instagram, LayoutGrid, List, Loader2, Menu, MessageCircle, Minus, Pencil, Plus, Rotate3D, Scale, ShoppingBag, ShoppingCart, Sparkles, Star, Trash2, Truck, Utensils, Wheat, X, type LucideIcon } from "lucide-react";
+import { PublicCategory, PublicMealDetail, PublicMenuData, PublicProduct, cssVars, type PublicWhatsappLineError, type PublicWhatsappPriceChange } from "@/lib/api";
+import { getPublicProductConfiguration, getPublicProductQuote, PublicProductQuoteError, type PublicProductQuoteResponse } from "@/lib/api";
+import { compareMoney, multiplyMoney, sumMoney } from "@menu/shared";
+import { displayCurrencyAmount } from "@/lib/currency-display";
 import { isRestaurantSubdomainHost, restaurantPath } from "@/lib/public-routes";
-
-type CartItem = {
-  slug: string;
-  name: string;
-  quantity: number;
-  price: number;
-  currency: string;
-  imageUrl?: string | null;
-  description?: string | null;
-};
+import { ProductConfigurator } from "./product-configurator";
+import { rebaseSelectionRevisions } from "./product-configurator-model";
+import { networkCartChoiceLabels, networkCartHeading } from "./cart-presentation";
+import {
+  acceptNetworkRecheck,
+  addOrEditNetworkCartItem,
+  applyNetworkRecheck,
+  applyRebasedNetworkRecheck,
+  cartNeedsPreviewGate,
+  createNetworkCartLineId,
+  networkCartItemFromQuote,
+  putLegacyCartItem,
+  restoreCartStorage,
+  serializeCartStorage,
+  shouldUseTrustedWhatsappCheckout,
+  updateCartLineNote,
+  updateCartLineQuantity,
+  type CartItem,
+  type LegacyCartItem,
+  type NetworkCartItem
+} from "./cart-model";
+import { cartDisplayedTotal, useTrustedWhatsappCheckout } from "./trusted-whatsapp-checkout";
+import { invoiceDragHeight, shouldExpandInvoice } from "./invoice-sheet-motion";
 
 type PublicLanguage = "ar" | "en";
 type CategoryProductListLayout = "single" | "double";
@@ -79,6 +95,7 @@ const translations = {
     plate: "صحن",
     medium: "متوسط",
     addToCart: "إضافة إلى السلة",
+    startingAt: "ابتداءً من",
     youMayLike: "قد يعجبك أيضاً",
     newBadge: "جديد",
     home: "الرئيسية",
@@ -148,6 +165,7 @@ const translations = {
     plate: "Plate",
     medium: "Medium",
     addToCart: "Add to cart",
+    startingAt: "Starting at",
     youMayLike: "You may also like",
     newBadge: "New",
     home: "Home",
@@ -234,6 +252,21 @@ function categoryChipStyle(category: PublicCategory): CategoryChipStyle {
 
 function productPrice(product: PublicProduct) {
   return product.price ?? product.basePrice;
+}
+
+function isNetworkProduct(product: PublicProduct) {
+  return product.productConfiguration?.mode === "NETWORK";
+}
+
+function legacyProductPrice(product: PublicProduct) {
+  const price = productPrice(product);
+  if (price === null) return null;
+  const parsed = typeof price === "number" ? price : Number(price);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function hasLegacyOrderPrice(product: PublicProduct) {
+  return !isNetworkProduct(product) && legacyProductPrice(product) !== null;
 }
 
 function moodMenuHref(restaurantSlug: string, key: string, useSubdomainRoutes = false) {
@@ -577,7 +610,7 @@ function analyticsClientId() {
   const key = "public-menu-analytics-client-id";
   try {
     const existing = window.localStorage.getItem(key);
-    if (existing) return existing;
+    if (existing && /^[a-f0-9-]{16,100}$/i.test(existing)) return existing;
 
     const value = globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}`;
     window.localStorage.setItem(key, value);
@@ -643,7 +676,19 @@ function getRelatedProducts(products: PublicProduct[], product: PublicProduct) {
   return related.slice(0, 8);
 }
 
-export function PublicMenuClient({
+type PublicMenuClientProps = {
+  data: PublicMenuData;
+  view: "home" | "menu" | "product" | "cart";
+  productSlug?: string;
+  initialUseSubdomainRoutes?: boolean;
+};
+
+export function PublicMenuClient(props: PublicMenuClientProps) {
+  const branch = useSearchParams().get("selectedBranch");
+  return <ScopedPublicMenuClient key={JSON.stringify([props.data.restaurant.slug, branch])} {...props} />;
+}
+
+function ScopedPublicMenuClient({
   data,
   view,
   productSlug,
@@ -658,8 +703,21 @@ export function PublicMenuClient({
   const selectedBranchId = useSearchParams().get("selectedBranch");
   const [cart, setCart] = useState<CartItem[]>([]);
   const [loadedCartKey, setLoadedCartKey] = useState<string | null>(null);
+
+  const cartRef = useRef<CartItem[]>([]);
+  cartRef.current = cart;
+  const cartRecheckGeneration = useRef(0);
+  const lineQuoteRequests = useRef(new Map<string, number>());
+  const recheckBusyLines = useRef(new Set<string>());
+  function nextLineQuoteRequest(lineId: string) {
+    const next = (lineQuoteRequests.current.get(lineId) ?? 0) + 1;
+    lineQuoteRequests.current.set(lineId, next);
+    return next;
+  }
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [orderSubmitting, setOrderSubmitting] = useState(false);
+  const orderSubmittingRef = useRef(false);
+  const legacyOrderAttempt = useRef<{ payloadJson: string; idempotencyKey: string } | null>(null);
   const [orderMessage, setOrderMessage] = useState<string | null>(null);
   const [language, setLanguage] = useState<PublicLanguage>("ar");
   const [drawerTab, setDrawerTab] = useState<"hours" | "branches" | null>(null);
@@ -682,7 +740,6 @@ export function PublicMenuClient({
   const showPrices = data.restaurant.showPrices ?? true;
   const publicUi = data.theme?.publicUi as PublicThemeUiSettings | undefined;
   const whatsappOrderingEnabled = publicUi?.whatsappOrderingEnabled !== false;
-  const currency = data.restaurant.currency ?? cart[0]?.currency ?? "ل.س";
   const currentLanguageLabel = language === "ar" ? "\u0627\u0644\u0639\u0631\u0628\u064a\u0629" : "English";
   const firstBranch = data.restaurant.branches?.[0];
   // The server resolves both new and legacy branch QR URLs to selectedBranch.
@@ -743,36 +800,25 @@ export function PublicMenuClient({
   }, [data.restaurant.slug, view]);
 
   useEffect(() => {
-    setLoadedCartKey(null);
-
-    if (!whatsappOrderingEnabled) {
-      setCart([]);
-      window.localStorage.removeItem(storageKey);
-      setLoadedCartKey(storageKey);
-      return;
-    }
-
-    const stored = window.localStorage.getItem(storageKey);
-    if (stored) {
-      try {
-        const parsed = JSON.parse(stored) as CartItem[];
-        setCart(parsed.filter(item => products.some(product => product.slug === item.slug)).map((item) => ({
-          ...item,
-          name: item.name || item.slug,
-          quantity: Math.max(1, Number(item.quantity) || 1),
-          price: Number(item.price) || 0,
-          currency: item.currency || data.restaurant.currency || "ل.س",
-          imageUrl: item.imageUrl ?? null,
-          description: item.description ?? null
-        })));
-      } catch {
+    // Invalidate pending quotes and order attempts when switching cart scope.
+    cartRecheckGeneration.current += 1;
+    lineQuoteRequests.current.clear();
+    recheckBusyLines.current.clear();
+    legacyOrderAttempt.current = null;
+    setOrderMessage(null);
+    try {
+      if (!whatsappOrderingEnabled) {
         setCart([]);
+        window.localStorage.removeItem(storageKey);
+      } else {
+        const stored = window.localStorage.getItem(storageKey);
+        setCart(restoreCartStorage(stored, data.restaurant.slug, data.restaurant.currency ?? "ل.س"));
       }
-    } else {
+    } catch {
       setCart([]);
     }
     setLoadedCartKey(storageKey);
-  }, [data.restaurant.currency, products, storageKey, whatsappOrderingEnabled]);
+  }, [data.restaurant.currency, data.restaurant.slug, storageKey, whatsappOrderingEnabled]);
 
   useEffect(() => {
     const stored = window.localStorage.getItem(languageStorageKey);
@@ -785,8 +831,39 @@ export function PublicMenuClient({
     if (loadedCartKey !== storageKey || !whatsappOrderingEnabled) {
       return;
     }
-    window.localStorage.setItem(storageKey, JSON.stringify(cart));
-  }, [cart, loadedCartKey, storageKey, whatsappOrderingEnabled]);
+    try {
+      window.localStorage.setItem(storageKey, serializeCartStorage(cart, data.restaurant.slug));
+    } catch {
+      // Storage can be unavailable or full; the in-memory cart remains usable.
+    }
+  }, [cart, loadedCartKey, data.restaurant.slug, storageKey, whatsappOrderingEnabled]);
+
+  useEffect(() => {
+    if (loadedCartKey !== storageKey || (activeView !== "cart" && activeView !== "menu")) return;
+    const generation = ++cartRecheckGeneration.current;
+    const lines = cartRef.current.filter((item): item is NetworkCartItem => item.mode === "NETWORK");
+    if (!lines.length) return;
+    setCart((current) => current.map((item) => item.mode === "NETWORK" ? { ...item, status: "CHECKING" } : item));
+    for (const line of lines) {
+      const requestId = nextLineQuoteRequest(line.lineId);
+      void getPublicProductQuote(line.restaurantSlug, line.productId, line.selection)
+        .then((quote) => {
+          if (cartRecheckGeneration.current !== generation || lineQuoteRequests.current.get(line.lineId) !== requestId) return;
+          setCart((current) => current.map((item) => item.mode === "NETWORK" && item.lineId === line.lineId && item.identity === line.identity
+            ? applyNetworkRecheck(item, quote) : item));
+        })
+        .catch((error: unknown) => {
+          if (cartRecheckGeneration.current !== generation || lineQuoteRequests.current.get(line.lineId) !== requestId) return;
+          const known = error instanceof PublicProductQuoteError ? error : null;
+          setCart((current) => current.map((item) => item.mode === "NETWORK" && item.lineId === line.lineId && item.identity === line.identity
+            ? { ...item, status: known?.status && known.status < 500 ? "INVALID" : "OFFLINE",
+              proposedQuote: undefined,
+              issues: known?.issues.length ? known.issues : [{ code: known?.code ?? "QUOTE_NETWORK_FAILURE", path: "$cart", message: known?.message ?? "Quote service is unavailable." }] }
+            : item));
+        });
+    }
+    return () => { cartRecheckGeneration.current += 1; };
+  }, [activeView, loadedCartKey, storageKey, data.restaurant.slug]);
 
   useEffect(() => {
     window.localStorage.setItem(languageStorageKey, language);
@@ -871,94 +948,127 @@ export function PublicMenuClient({
     return () => window.cancelAnimationFrame(frame);
   }, [activeView, productSlug]);
 
-  const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const legacyCart = cart.filter((item): item is LegacyCartItem => item.mode === "LEGACY");
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
+  function addNetworkQuote(product: PublicProduct, quote: PublicProductQuoteResponse, editingLineId?: string, quantity = 1, note?: string) {
+    if (!showPrices || !whatsappOrderingEnabled || data.networkWhatsappCheckoutEnabled !== true
+      || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) return false;
+    const lineId = createNetworkCartLineId(cartRef.current.map((item) => item.lineId));
+    const incoming = networkCartItemFromQuote({ product, restaurantSlug: data.restaurant.slug, quote, lineId });
+    if (!incoming) return false;
+    const previous = editingLineId ? cartRef.current.find((item) => item.mode === "NETWORK" && item.lineId === editingLineId) : undefined;
+    incoming.note = note ?? previous?.note;
+    const remainingUnits = cartRef.current.reduce((sum, item) => sum + item.quantity, 0) - (previous?.quantity ?? 0);
+    if (remainingUnits + quantity > 100) return false;
+    if (editingLineId) nextLineQuoteRequest(editingLineId);
+    const matched = cartRef.current.find((item) => item.mode === "NETWORK" && item.identity === incoming.identity && (item.note ?? "") === (incoming.note ?? ""));
+    if (matched) nextLineQuoteRequest(matched.lineId);
+    setCart((current) => addOrEditNetworkCartItem(current, incoming, editingLineId, quantity));
+    return true;
+  }
+
   function addToCart(product: PublicProduct) {
-    if (!whatsappOrderingEnabled) {
+    if (!whatsappOrderingEnabled || isNetworkProduct(product)) {
       return;
     }
+    const price = legacyProductPrice(product);
+    if (price === null) return;
 
     setCart((current) => {
-      const existing = current.find((item) => item.slug === product.slug);
-      if (existing) {
-        return current.map((item) =>
-          item.slug === product.slug ? { ...item, quantity: item.quantity + 1 } : item
-        );
-      }
-
-      return [
-        ...current,
-        {
-          slug: product.slug,
-          name: product.name,
-          quantity: 1,
-          price: productPrice(product),
-          currency: product.currency,
-          imageUrl: productImage(product),
-          description: product.description
-        }
-      ];
+      const existing = current.find((item) => item.mode === "LEGACY" && item.slug === product.slug);
+      return putLegacyCartItem(current, product, price, productImage(product), (existing?.quantity ?? 0) + 1);
     });
   }
 
   function setProductQuantity(product: PublicProduct, quantity: number) {
-    if (!whatsappOrderingEnabled) {
+    if (!whatsappOrderingEnabled || isNetworkProduct(product)) {
       return;
     }
+    const price = legacyProductPrice(product);
+    if (price === null) return;
 
-    setCart((current) => {
-      const nextQuantity = Math.max(0, quantity);
-      const existing = current.find((item) => item.slug === product.slug);
-
-      if (nextQuantity <= 0) {
-        return current.filter((item) => item.slug !== product.slug);
-      }
-
-      if (existing) {
-        return current.map((item) =>
-          item.slug === product.slug
-            ? {
-              ...item,
-              quantity: nextQuantity,
-              price: productPrice(product),
-              currency: product.currency,
-              imageUrl: productImage(product),
-              description: product.description
-            }
-            : item
-        );
-      }
-
-      return [
-        ...current,
-        {
-          slug: product.slug,
-          name: product.name,
-          quantity: nextQuantity,
-          price: productPrice(product),
-          currency: product.currency,
-          imageUrl: productImage(product),
-          description: product.description
-        }
-      ];
-    });
+    setCart((current) => putLegacyCartItem(current, product, price, productImage(product), Math.max(0, quantity)));
   }
 
-  function updateCartItem(slug: string, quantity: number) {
-    setCart((current) =>
-      current
-        .map((item) => (item.slug === slug ? { ...item, quantity } : item))
-        .filter((item) => item.quantity > 0)
-    );
+  function updateCartItem(lineId: string, quantity: number) {
+    setCart((current) => updateCartLineQuantity(current, lineId, quantity));
   }
 
-  function removeCartItem(slug: string) {
-    setCart((current) => current.filter((item) => item.slug !== slug));
+  function updateCartNote(lineId: string, note: string) {
+    setCart((current) => updateCartLineNote(current, lineId, note));
+  }
+
+  function removeCartItem(lineId: string) {
+    nextLineQuoteRequest(lineId);
+    setCart((current) => current.filter((item) => item.lineId !== lineId));
   }
 
   function getCartQuantity(slug: string) {
-    return cart.find((item) => item.slug === slug)?.quantity ?? 0;
+    return cart.find((item) => item.mode === "LEGACY" && item.slug === slug)?.quantity ?? 0;
+  }
+
+  async function acceptNetworkPrice(lineId: string): Promise<NetworkCartItem | null> {
+    const item = cartRef.current.find((candidate): candidate is NetworkCartItem => candidate.mode === "NETWORK" && candidate.lineId === lineId);
+    if (!item || item.status !== "CHANGED") return null;
+    const requestId = nextLineQuoteRequest(lineId);
+    try {
+      const quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.proposedSelection ?? item.selection);
+      if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
+      const accepted = acceptNetworkRecheck(item, quote);
+      setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId && candidate.identity === item.identity
+        ? acceptNetworkRecheck(candidate, quote) : candidate));
+      return accepted;
+    } catch (error) {
+      if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
+      const known = error instanceof PublicProductQuoteError ? error : null;
+      const invalid = { ...item, status: known?.status && known.status < 500 ? "INVALID" as const : "OFFLINE" as const,
+        proposedQuote: undefined, proposedSelection: undefined, issues: known?.issues.length ? known.issues : [{ code: known?.code ?? "QUOTE_NETWORK_FAILURE", path: "$cart", message: known?.message ?? "Quote service is unavailable." }] };
+      setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId && candidate.identity === item.identity
+        ? invalid
+        : candidate));
+      return invalid;
+    }
+  }
+
+  async function retryNetworkLine(lineId: string): Promise<NetworkCartItem | null> {
+    const item = cartRef.current.find((candidate): candidate is NetworkCartItem => candidate.mode === "NETWORK" && candidate.lineId === lineId);
+    if (!item || recheckBusyLines.current.has(lineId)) return null;
+    recheckBusyLines.current.add(lineId);
+    const requestId = nextLineQuoteRequest(lineId);
+    setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId ? { ...candidate, status: "CHECKING" } : candidate));
+    try {
+      let quote: PublicProductQuoteResponse;
+      let rebased = null;
+      try {
+        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, item.selection);
+      } catch (error) {
+        if (!(error instanceof PublicProductQuoteError)
+          || !["CONFIGURATION_REVISION_CHANGED", "LINKED_CONFIGURATION_REVISION_CHANGED"].includes(error.code)) throw error;
+        const current = await getPublicProductConfiguration(item.restaurantSlug, item.productId);
+        if (!current.orderable) throw error;
+        rebased = rebaseSelectionRevisions(item.selection, current.configuration,
+          new Map(current.linkedProducts.map((source) => [source.productId, source])));
+        if (!rebased) throw error;
+        quote = await getPublicProductQuote(item.restaurantSlug, item.productId, rebased);
+      }
+      if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
+      const refreshed = rebased ? applyRebasedNetworkRecheck(item, quote, rebased) : applyNetworkRecheck(item, quote);
+      setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId && candidate.identity === item.identity
+        ? rebased ? applyRebasedNetworkRecheck(candidate, quote, rebased) : applyNetworkRecheck(candidate, quote) : candidate));
+      return refreshed;
+    } catch (error) {
+      if (lineQuoteRequests.current.get(lineId) !== requestId) return null;
+      const known = error instanceof PublicProductQuoteError ? error : null;
+      const invalid = { ...item, status: known?.status && known.status < 500 ? "INVALID" as const : "OFFLINE" as const,
+        proposedQuote: undefined, proposedSelection: undefined, issues: known?.issues.length ? known.issues : [{ code: known?.code ?? "QUOTE_NETWORK_FAILURE", path: "$cart", message: known?.message ?? "Quote service is unavailable." }] };
+      setCart((current) => current.map((candidate) => candidate.mode === "NETWORK" && candidate.lineId === lineId && candidate.identity === item.identity
+        ? invalid
+        : candidate));
+      return invalid;
+    } finally {
+      recheckBusyLines.current.delete(lineId);
+    }
   }
 
   function requestMenuBack() {
@@ -989,7 +1099,8 @@ export function PublicMenuClient({
     } catch {
       // Branch switching does not depend on browser storage.
     }
-    navigateTo(`${publicPath()}?selectedBranch=${encodeURIComponent(branchId)}`);
+    window.dispatchEvent(new Event("app:navigation-start"));
+    router.push(`${publicPath()}?selectedBranch=${encodeURIComponent(branchId)}`);
   }
 
   function blockPostSplashClick(event: React.SyntheticEvent) {
@@ -1015,29 +1126,6 @@ export function PublicMenuClient({
     }, 180);
   }
 
-  const whatsappMessage = useMemo(() => {
-    if (!showPrices) {
-      return [
-        `${t.newOrderFrom} ${data.restaurant.name}`,
-        "",
-        t.items,
-        ...cart.map((item, index) => `${index + 1}. ${item.quantity}x ${item.name}`),
-        `${t.time}: ${new Date().toLocaleString(language === "ar" ? "ar-SY" : "en-US")}`
-      ].join("\n");
-    }
-
-    const lines = [
-      `${t.newOrderFrom} ${data.restaurant.name}`,
-      "",
-      t.items,
-      ...cart.map((item, index) => showPrices ? `${index + 1}. ${item.quantity}x ${item.name} - ${item.price * item.quantity} ${item.currency}` : `${index + 1}. ${item.quantity}x ${item.name}`),
-      "",
-      `${t.total}: ${cartTotal} ${currency}`,
-      `${t.time}: ${new Date().toLocaleString(language === "ar" ? "ar-SY" : "en-US")}`
-    ];
-    return lines.join("\n");
-  }, [cart, cartTotal, currency, data.restaurant.name, language, showPrices, t]);
-
   const socialLinks = [
     { key: "instagram", label: "Instagram", href: normalizeSocialUrl(data.restaurant.instagramUrl, "instagram.com") },
     { key: "facebook", label: "Facebook", href: normalizeSocialUrl(data.restaurant.facebookUrl, "facebook.com") },
@@ -1058,73 +1146,70 @@ export function PublicMenuClient({
     };
   }
 
-  function checkoutDetailsMessage(details?: CheckoutDetails) {
-    if (!details) return "";
-
-    const lines = [
-      details.fulfillmentType ? `طريقة الاستلام: ${details.fulfillmentType === "delivery" ? "توصيل دليفري" : "استلام من المطعم"}` : null,
-      details.fulfillmentType === "delivery" && details.deliveryArea ? `المنطقة: ${details.deliveryArea}` : null,
-      details.fulfillmentType === "delivery" && details.deliveryNear ? `قريب من: ${details.deliveryNear}` : null,
-      details.fulfillmentType === "delivery" && details.deliveryBeside ? `جانب: ${details.deliveryBeside}` : null,
-      details.fulfillmentType === "pickup" && details.pickupTime ? `وقت الاستلام: ${details.pickupTime}` : null,
-      details.orderNote ? `ملاحظة الطلب: ${details.orderNote}` : null
-    ].filter(Boolean);
-
-    return lines.length ? `\n\n${lines.join("\n")}` : "";
-  }
-
   async function sendWhatsappOrder(details?: CheckoutDetails) {
     if (selectedBranchId && !selectedBranch) {
       setOrderMessage("الفرع المختار غير متاح، يرجى اختيار فرع آخر.");
       return;
     }
-    if (!whatsappOrderingEnabled || !cart.length || orderSubmitting) {
-      return;
-    }
-
     if (cart.some(item => !products.some(product => product.slug === item.slug))) {
       setOrderMessage("بعض المنتجات لم تعد متوفرة في هذا الفرع، حدّث السلة.");
       return;
     }
+    if (loadedCartKey !== storageKey || !whatsappOrderingEnabled || !cart.length || cartNeedsPreviewGate(cart, products) || orderSubmittingRef.current) {
+      return;
+    }
+
+    orderSubmittingRef.current = true;
     setOrderSubmitting(true);
     setOrderMessage(null);
     const checkoutDetails = normalizeCheckoutDetails(details);
+    const request = {
+      ...(selectedBranch ? { branchSlug: selectedBranch.slug } : {}),
+      fulfillmentType: checkoutDetails?.fulfillmentType,
+      deliveryArea: checkoutDetails?.deliveryArea,
+      deliveryNear: checkoutDetails?.deliveryNear,
+      deliveryBeside: checkoutDetails?.deliveryBeside,
+      orderNote: checkoutDetails?.orderNote,
+      pickupTime: checkoutDetails?.pickupTime,
+      items: legacyCart.map((item) => ({
+        productSlug: item.slug,
+        quantity: item.quantity,
+        ...(item.note?.trim() ? { note: item.note.trim() } : {})
+      }))
+    };
+    const payloadJson = JSON.stringify(request);
+    if (legacyOrderAttempt.current?.payloadJson !== payloadJson) {
+      legacyOrderAttempt.current = { payloadJson, idempotencyKey: window.crypto.randomUUID() };
+    }
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
 
     try {
       const response = await fetch(`${PUBLIC_API_BASE_URL}/public/menus/${data.restaurant.slug}/orders/whatsapp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...(selectedBranch ? { branchSlug: selectedBranch.slug } : {}),
-          fulfillmentType: checkoutDetails?.fulfillmentType,
-          deliveryArea: checkoutDetails?.deliveryArea,
-          deliveryNear: checkoutDetails?.deliveryNear,
-          deliveryBeside: checkoutDetails?.deliveryBeside,
-          orderNote: checkoutDetails?.orderNote,
-          pickupTime: checkoutDetails?.pickupTime,
-          items: cart.map((item) => ({
-            productSlug: item.slug,
-            quantity: item.quantity
-          }))
-        })
+        body: JSON.stringify({ ...request, idempotencyKey: legacyOrderAttempt.current.idempotencyKey })
       });
-      const payload = await response.json().catch(() => null) as { data?: { whatsappUrl?: string }; whatsappUrl?: string; message?: string } | null;
+      const payload = await response.json().catch(() => null) as { data?: { whatsappUrl?: string; orderNumber?: string }; whatsappUrl?: string; message?: string } | null;
       const nextWhatsappUrl = payload?.data?.whatsappUrl ?? payload?.whatsappUrl;
 
-      if (!response.ok || !nextWhatsappUrl) {
-        setOrderMessage(t.orderError);
-        return;
+      if (!response.ok || !nextWhatsappUrl?.startsWith("https://wa.me/")) {
+        throw new Error(payload?.message ?? "WhatsApp order failed");
       }
-
-      window.open(nextWhatsappUrl, "_blank", "noreferrer");
+      try {
+        if (tab) tab.location.href = nextWhatsappUrl;
+        else window.location.href = nextWhatsappUrl;
+      } catch {
+        setOrderMessage(language === "ar"
+          ? `حُفظ الطلب رقم ${payload?.data?.orderNumber ?? ""}، لكن تعذّر فتح WhatsApp. اضغط مجددًا لإعادة فتحه دون طلب جديد.`
+          : "The order was saved, but WhatsApp could not open. Tap again to retry without a new order.");
+      }
     } catch {
+      tab?.close();
       setOrderMessage(t.orderError);
-      // Do not bypass server-side availability validation for branch orders.
-      if (selectedBranch) return;
-      const fallbackMessage = `${whatsappMessage}${checkoutDetailsMessage(checkoutDetails)}`;
-      const fallbackPhone = data.restaurant.whatsappPhone ?? "";
-      window.open(`https://wa.me/${fallbackPhone}?text=${encodeURIComponent(fallbackMessage)}`, "_blank", "noreferrer");
+      // A failed server checkout must never fall back to stale browser prices.
     } finally {
+      orderSubmittingRef.current = false;
       setOrderSubmitting(false);
     }
   }
@@ -1213,6 +1298,11 @@ export function PublicMenuClient({
           addToCart={addToCart}
           setProductQuantity={setProductQuantity}
           getCartQuantity={getCartQuantity}
+          cart={cart}
+          updateCartItem={updateCartItem}
+          onNetworkQuote={(product, quote, quantity) => addNetworkQuote(product, quote, undefined, quantity)}
+          networkCheckoutEnabled={data.networkWhatsappCheckoutEnabled === true}
+          language={language}
           t={t}
           showPrices={showPrices}
           whatsappOrderingEnabled={whatsappOrderingEnabled}
@@ -1229,9 +1319,13 @@ export function PublicMenuClient({
           setProductQuantity={setProductQuantity}
           getCartQuantity={getCartQuantity}
           cartCount={cartCount}
+          cart={cart}
+          onNetworkQuote={(quote, editingLineId, quantity) => addNetworkQuote(activeProduct, quote, editingLineId, quantity)}
           t={t}
+          language={language}
           showPrices={showPrices}
           whatsappOrderingEnabled={whatsappOrderingEnabled}
+          networkWhatsappCheckoutEnabled={data.networkWhatsappCheckoutEnabled === true && whatsappOrderingEnabled}
           navigateTo={navigateTo}
           useSubdomainRoutes={useSubdomainRoutes}
         />
@@ -1246,11 +1340,18 @@ export function PublicMenuClient({
           data={data}
           cart={cart}
           updateCartItem={updateCartItem}
+          updateCartNote={updateCartNote}
           removeCartItem={removeCartItem}
           addToCart={addToCart}
           sendWhatsappOrder={sendWhatsappOrder}
           orderSubmitting={orderSubmitting}
           orderMessage={orderMessage}
+          whatsappOrderingEnabled={whatsappOrderingEnabled}
+          networkWhatsappCheckoutEnabled={data.networkWhatsappCheckoutEnabled === true && whatsappOrderingEnabled}
+          language={language}
+          acceptNetworkPrice={acceptNetworkPrice}
+          retryNetworkLine={retryNetworkLine}
+          saveNetworkEdit={(product, quote, lineId, quantity, note) => addNetworkQuote(product, quote, lineId, quantity, note)}
           t={t}
           showPrices={showPrices}
           useSubdomainRoutes={useSubdomainRoutes}
@@ -1574,6 +1675,7 @@ function HomeView({
         fillPlaceholders={false}
         showPrices={showPrices}
         onAddToCart={whatsappOrderingEnabled ? addToCart : undefined}
+        networkConfigureEnabled={whatsappOrderingEnabled && showPrices && data.networkWhatsappCheckoutEnabled === true}
         showViewAll={false}
         returnHref={homeReturnHref}
         useSubdomainRoutes={useSubdomainRoutes}
@@ -1641,7 +1743,7 @@ function VertigoFeaturedProducts({
             <div>
               <b>{product.name}</b>
               {product.description ? <p>{product.description}</p> : null}
-              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst /> : null}
+              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
             </div>
           </Link>
         ))}
@@ -1655,6 +1757,11 @@ function MenuView({
   addToCart,
   setProductQuantity,
   getCartQuantity,
+  cart,
+  updateCartItem,
+  onNetworkQuote,
+  networkCheckoutEnabled,
+  language,
   t,
   showPrices,
   whatsappOrderingEnabled,
@@ -1667,6 +1774,11 @@ function MenuView({
   addToCart: (product: PublicProduct) => void;
   setProductQuantity: (product: PublicProduct, quantity: number) => void;
   getCartQuantity: (slug: string) => number;
+  cart: CartItem[];
+  updateCartItem: (lineId: string, quantity: number) => void;
+  onNetworkQuote: (product: PublicProduct, quote: PublicProductQuoteResponse, quantity: number) => boolean;
+  networkCheckoutEnabled: boolean;
+  language: PublicLanguage;
   t: PublicTranslations;
   showPrices: boolean;
   whatsappOrderingEnabled: boolean;
@@ -1704,6 +1816,10 @@ function MenuView({
     selectedCategoryParam || (selectedMood || selectedCollection || !showCategoryLanding ? "all" : "")
   );
   const [selectedProduct, setSelectedProduct] = useState<PublicProduct | null>(null);
+  const [newNetworkProduct, setNewNetworkProduct] = useState<PublicProduct | null>(null);
+  const [managedNetworkProduct, setManagedNetworkProduct] = useState<PublicProduct | null>(null);
+  const newNetworkDialogRef = useRef<HTMLElement | null>(null);
+  const managedNetworkDialogRef = useRef<HTMLElement | null>(null);
   const [activeSpotlightIndex, setActiveSpotlightIndex] = useState(0);
   const spotlightTouchStartX = useRef<number | null>(null);
   const spotlightPointerStartX = useRef<number | null>(null);
@@ -1713,6 +1829,34 @@ function MenuView({
   const manualCategoryScrollUntil = useRef(0);
   const categoryStripRef = useRef<HTMLElement | null>(null);
   const [menuDisplayMode, setMenuDisplayMode] = useState<MenuDisplayMode>(selectedDisplayParam);
+  const menuCartCount = cart.reduce((sum, line) => sum + line.quantity, 0);
+  const managedNetworkLines = managedNetworkProduct
+    ? cart.filter((line): line is NetworkCartItem => line.mode === "NETWORK" && line.productId === managedNetworkProduct.id) : [];
+
+  useEffect(() => {
+    if (!newNetworkProduct && !managedNetworkProduct) return;
+    const oldOverflow = document.body.style.overflow;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = newNetworkDialogRef.current ?? managedNetworkDialogRef.current;
+    document.body.style.overflow = "hidden";
+    dialog?.querySelector<HTMLButtonElement>("header button")?.focus({ preventScroll: true });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setNewNetworkProduct(null); setManagedNetworkProduct(null); }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.body.style.overflow = oldOverflow; document.removeEventListener("keydown", onKeyDown); previouslyFocused?.focus({ preventScroll: true }); };
+  }, [newNetworkProduct, managedNetworkProduct]);
+
+  function keepNetworkDialogFocus(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== "Tab") return;
+    const focusable = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])"))
+      .filter((element) => element.getClientRects().length > 0);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+  }
   const lastMenuBackSignal = useRef(menuBackSignal);
   const allCategory = useMemo(() => data.categories.find((category) => category.slug === "all"), [data.categories]);
   const regularCategories = useMemo(() => data.categories.filter((category) => category.slug !== "all"), [data.categories]);
@@ -1793,7 +1937,7 @@ function MenuView({
   const productsWithoutCategory = selectedCategorySlug === "all"
     ? visibleProducts.filter((product) => !regularCategories.some((category) => (product.category?.slug ?? product.categorySlug) === category.slug))
     : [];
-  const headerCategories = useMemo(() => data.categories, [data.categories]);
+  const orderedCategories = useMemo(() => allCategory ? [allCategory, ...regularCategories] : regularCategories, [allCategory, regularCategories]);
 
   useEffect(() => {
     if (selectedMood || selectedCollection) {
@@ -2011,7 +2155,11 @@ function MenuView({
       return;
     }
 
-    navigateTo(productHref(data.restaurant.slug, product, menuReturnHref, useSubdomainRoutes));
+    // The /m/[slug] route is also used by subdomain rewrites. On a direct /m
+    // visit, the initial server prop can precede the host-derived state update.
+    const hostUsesSubdomainRoutes = isRestaurantSubdomainHost(window.location.host, data.restaurant.slug);
+    const returnHref = `${restaurantPath(data.restaurant.slug, "/menu", hostUsesSubdomainRoutes)}${menuReturnQuery ? `?${menuReturnQuery}` : ""}`;
+    navigateTo(productHref(data.restaurant.slug, product, returnHref, hostUsesSubdomainRoutes));
   }
 
   function handleSpotlightTouchStart(event: TouchEvent<HTMLElement>) {
@@ -2035,7 +2183,17 @@ function MenuView({
     spotlightPointerStartX.current = event.clientX;
     spotlightPointerStartY.current = event.clientY;
     spotlightPointerId.current = event.pointerId;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+  }
+
+  function handleSpotlightPointerMove(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType === "touch" || spotlightPointerId.current !== event.pointerId
+      || spotlightPointerStartX.current === null || spotlightPointerStartY.current === null) return;
+
+    const deltaX = Math.abs(event.clientX - spotlightPointerStartX.current);
+    const deltaY = Math.abs(event.clientY - spotlightPointerStartY.current);
+    if (deltaX >= 40 && deltaX > deltaY * 1.15 && !event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
   }
 
   function handleSpotlightPointerEnd(event: PointerEvent<HTMLElement>) {
@@ -2051,7 +2209,9 @@ function MenuView({
     spotlightPointerStartX.current = null;
     spotlightPointerStartY.current = null;
     spotlightPointerId.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
 
     if (absX < 40 || absX < absY * 1.15) return;
     event.preventDefault();
@@ -2078,7 +2238,7 @@ function MenuView({
   function renderCategoryLanding() {
     return (
       <section className="category-banner-list category-landing-list" id="menu-categories">
-        {data.categories.map((category) => {
+        {orderedCategories.map((category) => {
           const position = parseIconPosition(category.imagePosition);
           const productsCount = category.slug === "all"
             ? visibleProducts.length
@@ -2101,10 +2261,10 @@ function MenuView({
               {category.imageUrl ? (
                 <span className="category-banner-visual" aria-hidden="true">
                   <img src={category.imageUrl} alt="" />
-                </span>
+              </span>
               ) : null}
               <div className="category-banner-copy">
-                <span>{category.name}</span>
+                <span className={category.name.length > 8 ? "category-banner-long-title" : undefined}>{category.name}</span>
                 <b>{productsCount} {t.itemCount}</b>
               </div>
               <svg className="category-banner-arrow" viewBox="0 0 38 24" aria-hidden="true">
@@ -2121,19 +2281,26 @@ function MenuView({
   function renderProduct(product: PublicProduct) {
     const productClassName = `${productListLayout === "double" ? "menu-product-card" : "menu-product-row"} ${productCardVariant ? `card-${productCardVariant}` : ""}`.trim();
     const quantity = getCartQuantity(product.slug);
+    const networkLines = cart.filter((line): line is NetworkCartItem => line.mode === "NETWORK" && line.productId === product.id);
+    const networkQuantity = networkLines.reduce((sum, line) => sum + line.quantity, 0);
+    const canConfigure = Boolean(product.id) && isNetworkProduct(product) && product.productConfiguration?.orderable === true
+      && whatsappOrderingEnabled && networkCheckoutEnabled && showPrices;
+    const showNetworkControl = canConfigure;
     const productContent = (
       <>
         <span className="menu-product-image-link">
           <ProductImageMedia product={product} />
         </span>
         <div className="menu-product-copy">
-          <b>{product.name}</b>
+          <b dir="auto">{product.name}</b>
           <p>{product.description}</p>
           {showPrices ? (
             <ProductPrice
               price={productPrice(product)}
               currency={product.currency}
               priceFirst={productListLayout === "double"}
+              startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"}
+              startingAtLabel={t.startingAt}
             />
           ) : null}
         </div>
@@ -2141,11 +2308,20 @@ function MenuView({
     );
 
     return (
-      <article key={`${product.id}-${product.slug}`} className={productClassName}>
+      <article key={`${product.id}-${product.slug}`} className={productClassName} data-cart-mode={isNetworkProduct(product) ? "NETWORK" : "LEGACY"}>
         <button type="button" className="menu-product-open" onClick={() => openProduct(product)}>
           {productContent}
         </button>
-        {showRowQuantityControls ? (
+        {showNetworkControl ? (
+          <QuantityControl
+            className="menu-product-quantity"
+            quantity={networkQuantity}
+            onDecrease={() => setManagedNetworkProduct(product)}
+            onIncrease={() => setNewNetworkProduct(product)}
+            label={product.name}
+            increaseDisabled={menuCartCount >= 100}
+          />
+        ) : showRowQuantityControls && hasLegacyOrderPrice(product) ? (
           <QuantityControl
             className="menu-product-quantity"
             quantity={quantity}
@@ -2173,6 +2349,7 @@ function MenuView({
                 showPrices={showPrices}
                 showViewAll={false}
                 onAddToCart={whatsappOrderingEnabled ? addToCart : undefined}
+                networkConfigureEnabled={whatsappOrderingEnabled && showPrices && data.networkWhatsappCheckoutEnabled === true}
                 returnHref={menuReturnHref}
                 useSubdomainRoutes={useSubdomainRoutes}
               />
@@ -2180,7 +2357,7 @@ function MenuView({
           ) : null}
 
           {showNestedCategoryStrip ? <section className={`menu-category-strip category-nav-${categoryNavVariant}`} id="menu-categories" ref={categoryStripRef}>
-            {headerCategories.map((category) => {
+            {orderedCategories.map((category) => {
               const isAllCategory = category.slug === "all";
               const isActive = category.slug === highlightedCategorySlug;
               const productsCount = isAllCategory
@@ -2232,6 +2409,7 @@ function MenuView({
                 className="category-spotlight-card"
                 onPointerCancel={handleSpotlightPointerCancel}
                 onPointerDown={handleSpotlightPointerDown}
+                onPointerMove={handleSpotlightPointerMove}
                 onPointerUp={handleSpotlightPointerEnd}
                 onTouchStart={handleSpotlightTouchStart}
                 onTouchEnd={handleSpotlightTouchEnd}
@@ -2242,13 +2420,13 @@ function MenuView({
                 <div className="category-spotlight-copy">
                   <button type="button" className="category-spotlight-title-row" onClick={() => handleSpotlightOpen(spotlightProduct)}>
                     <b>{spotlightProduct.name}</b>
-                    {showPrices ? <ProductPrice price={productPrice(spotlightProduct)} currency={spotlightProduct.currency} className="spotlight-price" priceFirst /> : null}
+                    {showPrices ? <ProductPrice price={productPrice(spotlightProduct)} currency={spotlightProduct.currency} className="spotlight-price" priceFirst startingAt={spotlightProduct.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
                   </button>
                   <div className="category-spotlight-detail-row">
                     <button type="button" className="category-spotlight-description-open" onClick={() => handleSpotlightOpen(spotlightProduct)}>
                       {spotlightProduct.description ? <p title={spotlightProduct.description}>{spotlightProduct.description}</p> : null}
                     </button>
-                    {whatsappOrderingEnabled && !isVertigo ? (
+                    {whatsappOrderingEnabled && !isVertigo && hasLegacyOrderPrice(spotlightProduct) ? (
                       <QuantityControl
                         className="spotlight-quantity"
                         quantity={getCartQuantity(spotlightProduct.slug)}
@@ -2318,9 +2496,42 @@ function MenuView({
         <ProductQuickViewModal
           product={selectedProduct}
           showPrices={showPrices}
+          startingAtLabel={t.startingAt}
           onClose={() => setSelectedProduct(null)}
         />
       ) : null}
+      {newNetworkProduct ? <div className="menu-network-modal-backdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setNewNetworkProduct(null);
+      }}><section ref={newNetworkDialogRef} onKeyDown={keepNetworkDialogFocus} className="menu-network-modal menu-network-modal-new" role="dialog" aria-modal="true" aria-labelledby="menu-network-new-title" dir={language === "ar" ? "rtl" : "ltr"}>
+        <header><h2 id="menu-network-new-title" dir="auto">{language === "ar" ? `تكوين جديد — ${newNetworkProduct.name}` : `New configuration — ${newNetworkProduct.name}`}</h2>
+          <button type="button" onClick={() => setNewNetworkProduct(null)} aria-label={language === "ar" ? "إغلاق" : "Close"}><X size={20} /></button></header>
+        <div className="menu-network-modal-scroll menu-network-modal-new-content"><ProductConfigurator key={newNetworkProduct.id}
+          restaurantSlug={data.restaurant.slug} productId={newNetworkProduct.id!} currency={newNetworkProduct.currency}
+          initialQuantity={1} maxQuantity={Math.max(0, 100 - menuCartCount)} freshStart editableQuantity
+          onNetworkQuote={(quote, _lineId, amount = 1) => {
+            const saved = onNetworkQuote(newNetworkProduct, quote, amount);
+            if (saved) window.setTimeout(() => setNewNetworkProduct(null), 0);
+            return saved;
+          }} checkoutEnabled={networkCheckoutEnabled} orderingEnabled={whatsappOrderingEnabled && networkCheckoutEnabled && showPrices}
+          showPrices={showPrices} showBottomBar hideBottomBarCartIcon locale={language} /></div>
+      </section></div> : null}
+      {managedNetworkProduct && managedNetworkLines.length ? <div className="menu-network-modal-backdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setManagedNetworkProduct(null);
+      }}><section ref={managedNetworkDialogRef} onKeyDown={keepNetworkDialogFocus} className="menu-network-modal" role="dialog" aria-modal="true" aria-labelledby="menu-network-manage-title" dir={language === "ar" ? "rtl" : "ltr"}>
+        <header><h2 id="menu-network-manage-title" dir="auto">{language === "ar" ? `تكوينات ${managedNetworkProduct.name} في السلة` : `${managedNetworkProduct.name} configurations in cart`}</h2>
+          <button type="button" onClick={() => setManagedNetworkProduct(null)} aria-label={language === "ar" ? "إغلاق" : "Close"}><X size={20} /></button></header>
+        <div className="menu-network-modal-scroll"><div className="menu-network-saved-list">
+          {managedNetworkLines.map((line) => <article key={line.lineId} className="menu-network-saved-line">
+            <b dir="auto">{networkCartHeading(line)}</b>
+            <p dir="auto">{networkCartChoiceLabels(line.acceptedQuote.priceBreakdown).slice(0, 4).map((choice) => choice.label).join(" • ")}</p>
+            {line.note ? <small dir="auto">{language === "ar" ? "ملاحظة:" : "Note:"} {line.note}</small> : null}
+            <QuantityControl quantity={line.quantity} label={networkCartHeading(line)}
+              onIncrease={() => updateCartItem(line.lineId, line.quantity + 1)}
+              onDecrease={() => updateCartItem(line.lineId, line.quantity - 1)}
+              increaseDisabled={menuCartCount >= 100 || line.status !== "CURRENT"} />
+          </article>)}
+        </div></div>
+      </section></div> : null}
     </main>
   );
 }
@@ -2328,10 +2539,12 @@ function MenuView({
 function ProductQuickViewModal({
   product,
   showPrices,
+  startingAtLabel,
   onClose
 }: {
   product: PublicProduct;
   showPrices: boolean;
+  startingAtLabel: string;
   onClose: () => void;
 }) {
   const gallery = productImages(product);
@@ -2402,7 +2615,7 @@ function ProductQuickViewModal({
         <div className="product-quick-body">
           <div className="product-quick-title-row">
             <h2>{product.name}</h2>
-            {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst /> : null}
+            {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={startingAtLabel} /> : null}
           </div>
           <p>{product.description}</p>
         </div>
@@ -2415,24 +2628,36 @@ function ProductPrice({
   price,
   currency,
   className = "",
-  priceFirst = false
+  priceFirst = false,
+  startingAt = false,
+  startingAtLabel = "ابتداءً من"
 }: {
-  price: number;
+  price: number | string | null;
   currency: string;
   className?: string;
   priceFirst?: boolean;
+  startingAt?: boolean;
+  startingAtLabel?: string;
 }) {
+  if (price === null) {
+    return <strong className={`product-price ${className}`.trim()}><span>غير متاح</span></strong>;
+  }
+  const formatted = displayCurrencyAmount(price, currency);
+  const currencySuffix = ` ${currency}`;
+  const hasCurrency = formatted.endsWith(currencySuffix);
+  const amount = hasCurrency ? formatted.slice(0, -currencySuffix.length) : formatted;
   return (
-    <strong className={`product-price ${className}`.trim()}>
-      {priceFirst ? (
+    <strong className={`product-price ${className}`.trim()} dir={startingAt ? /[\u0600-\u06ff]/.test(startingAtLabel) ? "rtl" : "ltr" : undefined}>
+      {startingAt ? <em>{startingAtLabel}</em> : null}
+      {priceFirst || startingAt ? (
         <>
-          <span>{price}</span>
-          <small>{currency}</small>
+          <span dir="ltr">{amount}</span>
+          {hasCurrency ? <small>{currency}</small> : null}
         </>
       ) : (
         <>
-          <small>{currency}</small>
-          <span>{price}</span>
+          {hasCurrency ? <small>{currency}</small> : null}
+          <span>{amount}</span>
         </>
       )}
     </strong>
@@ -2444,17 +2669,19 @@ function QuantityControl({
   onDecrease,
   onIncrease,
   label,
-  className = ""
+  className = "",
+  increaseDisabled = false
 }: {
   quantity: number;
   onDecrease: () => void;
   onIncrease: () => void;
   label: string;
   className?: string;
+  increaseDisabled?: boolean;
 }) {
   return (
     <div className={`quantity-control ${className}`.trim()}>
-      <button type="button" onClick={onIncrease} aria-label={`+ ${label}`}>
+      <button type="button" onClick={onIncrease} disabled={increaseDisabled} aria-label={`+ ${label}`}>
         <Plus size={14} />
       </button>
       <strong>{quantity}</strong>
@@ -2469,11 +2696,18 @@ function CartView({
   data,
   cart,
   updateCartItem,
+  updateCartNote,
   removeCartItem,
   addToCart,
   sendWhatsappOrder,
   orderSubmitting,
   orderMessage,
+  whatsappOrderingEnabled,
+  networkWhatsappCheckoutEnabled,
+  language,
+  acceptNetworkPrice,
+  retryNetworkLine,
+  saveNetworkEdit,
   t,
   showPrices,
   useSubdomainRoutes
@@ -2481,11 +2715,18 @@ function CartView({
   data: PublicMenuData;
   cart: CartItem[];
   updateCartItem: (slug: string, quantity: number) => void;
+  updateCartNote: (lineId: string, note: string) => void;
   removeCartItem: (slug: string) => void;
   addToCart: (product: PublicProduct) => void;
   sendWhatsappOrder: (details?: CheckoutDetails) => void;
   orderSubmitting: boolean;
   orderMessage: string | null;
+  whatsappOrderingEnabled: boolean;
+  networkWhatsappCheckoutEnabled: boolean;
+  language: PublicLanguage;
+  acceptNetworkPrice: (lineId: string) => Promise<NetworkCartItem | null>;
+  retryNetworkLine: (lineId: string) => Promise<NetworkCartItem | null>;
+  saveNetworkEdit: (product: PublicProduct, quote: PublicProductQuoteResponse, lineId: string, quantity: number, note: string) => boolean;
   t: PublicTranslations;
   showPrices: boolean;
   useSubdomainRoutes: boolean;
@@ -2494,51 +2735,349 @@ function CartView({
   const [fulfillment, setFulfillment] = useState<FulfillmentType>("pickup");
   const [deliveryArea, setDeliveryArea] = useState("");
   const [deliveryNear, setDeliveryNear] = useState("");
-  const [deliveryBeside, setDeliveryBeside] = useState("");
   const [orderNote, setOrderNote] = useState("");
   const [pickupTime, setPickupTime] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const checkoutBranch = useSearchParams().get("selectedBranch");
+  const checkoutDraftKey = JSON.stringify([data.restaurant.slug, checkoutBranch]);
+  const [checkoutDraftSlug, setCheckoutDraftSlug] = useState<string | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [previewCopied, setPreviewCopied] = useState(false);
+  const [expandedNetworkLines, setExpandedNetworkLines] = useState<Set<string>>(() => new Set());
+  const [editingNetworkLineId, setEditingNetworkLineId] = useState<string | null>(null);
+  const [editingNetworkNote, setEditingNetworkNote] = useState("");
+  const [invoiceExpanded, setInvoiceExpanded] = useState(false);
+  const [invoiceDragActive, setInvoiceDragActive] = useState(false);
+  const [invoiceClearance, setInvoiceClearance] = useState(300);
+  const invoiceCardRef = useRef<HTMLElement | null>(null);
+  const invoiceCollapsedHeight = useRef(0);
+  const invoiceSnapTimer = useRef<number | null>(null);
+  const invoiceDrag = useRef<{ pointerId: number; startY: number; lastY: number; startHeight: number;
+    expandedHeight: number; lastMoveAt: number; velocity: number; wasExpanded: boolean; onHandle: boolean;
+    mode: "pending" | "sheet" | "scroll"; scrollElement: HTMLElement | null } | null>(null);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewedLineIds, setReviewedLineIds] = useState<Set<string>>(() => new Set());
+  const [reviewModalLineIds, setReviewModalLineIds] = useState<string[] | null>(null);
+  const [checkoutLineErrors, setCheckoutLineErrors] = useState<PublicWhatsappLineError[]>([]);
+  const [checkoutPriceChanges, setCheckoutPriceChanges] = useState<PublicWhatsappPriceChange[]>([]);
+  const [checkoutReviewOpen, setCheckoutReviewOpen] = useState(false);
+  const [pendingEditedLineId, setPendingEditedLineId] = useState<string | null>(null);
+  useEffect(() => {
+    const present = new Set(cart.map((item) => item.lineId));
+    setCheckoutLineErrors((current) => current.filter((issue) => present.has(issue.lineId)));
+    setReviewedLineIds((current) => new Set([...current].filter((lineId) => present.has(lineId))));
+  }, [cart]);
+  const networkEditorRef = useRef<HTMLElement | null>(null);
   const productBySlug = useMemo(() => new Map(data.products.map((product) => [product.slug, product])), [data.products]);
   const cartSlugs = useMemo(() => new Set(cart.map((item) => item.slug)), [cart]);
-  const related = data.products.filter((product) => !cartSlugs.has(product.slug)).slice(0, 8);
-  const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const deliveryFee = fulfillment === "delivery" ? 0 : 0;
-  const total = subtotal + deliveryFee;
+  // The original rail has no candidates when every Demo product is already in the cart.
+  // In that case offer the same real menu products for another quantity/configuration.
+  const outsideCart = data.products.filter((product) => !cartSlugs.has(product.slug));
+  const related = (outsideCart.length ? outsideCart : data.products).slice(0, 8);
+  const networkItems = cart.filter((item): item is NetworkCartItem => item.mode === "NETWORK");
+  const staleLegacyNetwork = cart.some((item) => {
+    const product = productBySlug.get(item.slug);
+    return item.mode === "LEGACY" && Boolean(product && isNetworkProduct(product));
+  });
+  const hasNetwork = cartNeedsPreviewGate(cart, data.products);
+  // Preserve the existing persisted Legacy order flow even when Network checkout is enabled.
+  const useTrustedNetworkCheckout = !checkoutBranch && shouldUseTrustedWhatsappCheckout(cart, networkWhatsappCheckoutEnabled);
+  const subtotal = cart.filter((item): item is LegacyCartItem => item.mode === "LEGACY")
+    .map((item) => multiplyMoney(item.priceText ?? String(item.price), item.quantity));
+  const legacySubtotal = sumMoney(subtotal);
+  const deliveryFee = fulfillment === "delivery" ? data.restaurant.deliveryFee ?? null : null;
+  const total = fulfillment === "delivery" && deliveryFee === null ? null
+    : sumMoney([legacySubtotal, deliveryFee ?? "0"]);
+  const trustedTotal = cartDisplayedTotal(cart);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
-  const [orderNumber, setOrderNumber] = useState("001");
+  const editingNetworkItem = cart.find((item): item is NetworkCartItem => item.mode === "NETWORK" && item.lineId === editingNetworkLineId);
+  const editingNetworkProduct = editingNetworkItem ? data.products.find((product) => product.id === editingNetworkItem.productId) : undefined;
 
   useEffect(() => {
-    if (!cart.length) {
-      setOrderNumber("001");
-      return;
+    setFulfillment("pickup");
+    setCustomerName("");
+    setCustomerPhone("");
+    setDeliveryArea("");
+    setDeliveryNear("");
+    setOrderNote("");
+    setPickupTime("");
+    try {
+      const saved = window.sessionStorage.getItem(`ordersawa:checkout-draft:${checkoutDraftKey}`);
+      const draft = saved ? JSON.parse(saved) as Record<string, unknown> : null;
+      if (draft?.version === 1) {
+        if (draft.fulfillment === "pickup" || draft.fulfillment === "delivery") setFulfillment(draft.fulfillment);
+        const restore = (key: string, max: number) => typeof draft[key] === "string" ? draft[key].slice(0, max) : "";
+        setCustomerName(restore("customerName", 120));
+        setCustomerPhone(restore("customerPhone", 40));
+        setDeliveryArea(restore("deliveryArea", 200));
+        setDeliveryNear(restore("deliveryNear", 200));
+        setOrderNote(restore("orderNote", 500));
+        setPickupTime(restore("pickupTime", 120));
+      }
+    } catch { /* Storage may be disabled; in-memory draft still works. */ }
+    setCheckoutDraftSlug(checkoutDraftKey);
+  }, [data.restaurant.slug]);
+
+  useEffect(() => {
+    if (checkoutDraftSlug !== checkoutDraftKey) return;
+    try {
+      window.sessionStorage.setItem(`ordersawa:checkout-draft:${checkoutDraftKey}`, JSON.stringify({
+        version: 1, fulfillment, customerName, customerPhone, deliveryArea, deliveryNear, orderNote, pickupTime
+      }));
+    } catch { /* Storage may be disabled; in-memory draft still works. */ }
+  }, [checkoutDraftSlug, data.restaurant.slug, fulfillment, customerName, customerPhone,
+    deliveryArea, deliveryNear, orderNote, pickupTime]);
+
+  useLayoutEffect(() => {
+    const card = invoiceCardRef.current;
+    if (!card || invoiceDragActive || invoiceExpanded) return;
+    const measure = () => {
+      const height = card.getBoundingClientRect().height;
+      invoiceCollapsedHeight.current = height;
+      setInvoiceClearance((current) => Math.abs(current - height) > 1 ? height : current);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [invoiceDragActive, invoiceExpanded, cart.length, cartStep, fulfillment, deliveryFee]);
+
+  useLayoutEffect(() => {
+    const card = invoiceCardRef.current;
+    const drag = invoiceDrag.current;
+    if (!invoiceDragActive || !card || !drag) return;
+    const clone = card.cloneNode(true) as HTMLElement;
+    clone.classList.add("invoice-expanded");
+    clone.classList.remove("invoice-dragging");
+    clone.style.height = "auto";
+    clone.style.maxHeight = "min(76dvh, 680px)";
+    clone.style.overflow = "hidden";
+    clone.style.left = "-10000px";
+    clone.style.bottom = "auto";
+    clone.style.top = "0";
+    clone.style.transition = "none";
+    card.parentElement?.appendChild(clone);
+    drag.expandedHeight = Math.max(drag.startHeight, Math.min(clone.getBoundingClientRect().height, window.innerHeight * 0.76, 680));
+    clone.remove();
+  }, [invoiceDragActive]);
+
+  useEffect(() => () => { if (invoiceSnapTimer.current !== null) window.clearTimeout(invoiceSnapTimer.current); }, []);
+
+  function snapInvoiceCard(card: HTMLElement, expandedHeight: number, wasExpanded: boolean,
+    velocity: number, moved: boolean, cancelled: boolean) {
+    const collapsed = invoiceCollapsedHeight.current || card.getBoundingClientRect().height;
+    const currentHeight = card.getBoundingClientRect().height;
+    const open = shouldExpandInvoice({ collapsed, expanded: expandedHeight, current: currentHeight,
+      wasExpanded, velocity, moved, cancelled });
+    setInvoiceExpanded(open);
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    card.style.transition = reduced ? "none" : "height 180ms ease-out";
+    card.style.height = `${open ? expandedHeight : collapsed}px`;
+    invoiceSnapTimer.current = window.setTimeout(() => {
+      card.style.height = "";
+      card.style.overflow = "";
+      card.style.transition = "";
+      setInvoiceDragActive(false);
+      invoiceSnapTimer.current = null;
+    }, reduced ? 0 : 190);
+  }
+
+  // Let the browser own touch scrolling only after the sheet has snapped open.
+  // At the top of that native list, a downward touch can hand control back to the sheet.
+  useEffect(() => {
+    if (!invoiceExpanded) return;
+    const card = invoiceCardRef.current;
+    const scroll = card?.querySelector<HTMLElement>(".cart-invoice-scroll");
+    if (!card || !scroll) return;
+    let touch: { id: number; startY: number; lastY: number; lastMoveAt: number;
+      velocity: number; dragging: boolean; startHeight: number } | null = null;
+    const onStart = (event: globalThis.TouchEvent) => {
+      if (event.touches.length !== 1 || invoiceSnapTimer.current !== null) return;
+      const point = event.touches[0];
+      touch = { id: point.identifier, startY: point.clientY, lastY: point.clientY,
+        lastMoveAt: performance.now(), velocity: 0, dragging: false, startHeight: 0 };
+    };
+    const onMove = (event: globalThis.TouchEvent) => {
+      if (!touch || event.touches.length !== 1 || event.touches[0].identifier !== touch.id) return;
+      const y = event.touches[0].clientY;
+      const now = performance.now();
+      const delta = y - touch.lastY;
+      if (!touch.dragging) {
+        if (scroll.scrollTop > 0 || y - touch.startY <= 6 || !event.cancelable) {
+          touch.lastY = y;
+          touch.lastMoveAt = now;
+          if (scroll.scrollTop > 0 || y < touch.startY) touch.startY = y;
+          return;
+        }
+        touch.dragging = true;
+        touch.startY = y;
+        touch.startHeight = card.getBoundingClientRect().height;
+        card.style.height = `${touch.startHeight}px`;
+        card.style.overflow = "hidden";
+        card.style.transition = "none";
+        setInvoiceDragActive(true);
+      }
+      event.preventDefault();
+      touch.velocity = -delta / Math.max(1, now - touch.lastMoveAt);
+      touch.lastY = y;
+      touch.lastMoveAt = now;
+      const collapsed = invoiceCollapsedHeight.current || touch.startHeight;
+      card.style.height = `${invoiceDragHeight(collapsed, touch.startHeight, touch.startHeight, touch.startY, y)}px`;
+    };
+    const onEnd = (event: globalThis.TouchEvent) => {
+      if (!touch || !Array.from(event.changedTouches).some((point) => point.identifier === touch?.id)) return;
+      if (touch.dragging) snapInvoiceCard(card, touch.startHeight, true, touch.velocity,
+        Math.abs(touch.startY - touch.lastY) > 20, event.type === "touchcancel");
+      touch = null;
+    };
+    scroll.addEventListener("touchstart", onStart, { passive: true });
+    scroll.addEventListener("touchmove", onMove, { passive: false });
+    scroll.addEventListener("touchend", onEnd);
+    scroll.addEventListener("touchcancel", onEnd);
+    return () => {
+      scroll.removeEventListener("touchstart", onStart);
+      scroll.removeEventListener("touchmove", onMove);
+      scroll.removeEventListener("touchend", onEnd);
+      scroll.removeEventListener("touchcancel", onEnd);
+    };
+  }, [invoiceExpanded]);
+
+  function startInvoiceDrag(event: PointerEvent<HTMLElement>) {
+    const card = invoiceCardRef.current;
+    if (!card || invoiceSnapTimer.current !== null || !event.isPrimary) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const handle = target.closest(".cart-invoice-handle");
+    if (!handle && target.closest("button, a, input, textarea, select, [contenteditable='true']")) return;
+    if (invoiceExpanded && event.pointerType === "touch" && target.closest(".cart-invoice-scroll")) return;
+    // Desktop text remains selectable; touch can drag from the invoice rows.
+    if (event.pointerType === "mouse" && !handle && target.closest("dt, dd")) return;
+    const height = card.getBoundingClientRect().height;
+    invoiceDrag.current = { pointerId: event.pointerId, startY: event.clientY, lastY: event.clientY,
+      startHeight: height, expandedHeight: height, lastMoveAt: performance.now(), velocity: 0, wasExpanded: invoiceExpanded,
+      onHandle: Boolean(handle), mode: "pending", scrollElement: target.closest<HTMLElement>(".cart-invoice-scroll") };
+    card.style.height = `${height}px`;
+    card.style.overflow = "hidden";
+    card.style.transition = "none";
+    card.setPointerCapture(event.pointerId);
+    setInvoiceDragActive(true);
+  }
+
+  function moveInvoiceDrag(event: PointerEvent<HTMLElement>) {
+    const drag = invoiceDrag.current;
+    const card = invoiceCardRef.current;
+    if (!drag || !card || event.pointerId !== drag.pointerId) return;
+    const delta = event.clientY - drag.lastY;
+    const now = performance.now();
+    if (delta) drag.velocity = -delta / Math.max(1, now - drag.lastMoveAt);
+    drag.lastMoveAt = now;
+    if (drag.mode === "pending" && Math.abs(event.clientY - drag.startY) > 4) {
+      drag.mode = drag.wasExpanded && drag.scrollElement
+        && (delta < 0 || drag.scrollElement.scrollTop > 0) ? "scroll" : "sheet";
     }
-
-    let cancelled = false;
-
-    async function loadOrderNumber() {
-      try {
-        const response = await fetch(`${PUBLIC_API_BASE_URL}/public/menus/${encodeURIComponent(data.restaurant.slug)}/orders/next-number`);
-        const payload = await response.json().catch(() => null) as { data?: { orderNumber?: string | number }; orderNumber?: string | number } | null;
-        const rawOrderNumber = payload?.data?.orderNumber ?? payload?.orderNumber;
-        const nextOrderNumber = typeof rawOrderNumber === "number" ? String(rawOrderNumber).padStart(3, "0") : rawOrderNumber;
-
-        if (!cancelled && nextOrderNumber) {
-          setOrderNumber(nextOrderNumber);
-        }
-      } catch {
-        if (!cancelled) {
-          setOrderNumber("001");
-        }
+    if (drag.mode === "scroll" && drag.scrollElement) {
+      if (delta > 0 && drag.scrollElement.scrollTop <= 0) {
+        drag.mode = "sheet";
+        drag.startY = event.clientY;
+        drag.startHeight = card.getBoundingClientRect().height;
+        drag.velocity = 0;
+      } else {
+        drag.scrollElement.scrollTop -= delta;
+        drag.lastY = event.clientY;
+        return;
       }
     }
+    drag.lastY = event.clientY;
+    if (drag.mode !== "sheet") return;
+    const collapsed = invoiceCollapsedHeight.current || drag.startHeight;
+    const height = invoiceDragHeight(collapsed, drag.expandedHeight, drag.startHeight, drag.startY, event.clientY);
+    card.style.height = `${height}px`;
+  }
 
-    loadOrderNumber();
+  function finishInvoiceDrag(event: PointerEvent<HTMLElement>, cancelled = false) {
+    const drag = invoiceDrag.current;
+    const card = invoiceCardRef.current;
+    if (!drag || !card || event.pointerId !== drag.pointerId) return;
+    invoiceDrag.current = null;
+    if (drag.mode !== "sheet") {
+      card.style.height = "";
+      card.style.overflow = "";
+      card.style.transition = "";
+      setInvoiceDragActive(false);
+      if (drag.mode === "pending" && drag.onHandle && !cancelled) setInvoiceExpanded((current) => !current);
+      return;
+    }
+    snapInvoiceCard(card, drag.expandedHeight, drag.wasExpanded, drag.velocity,
+      Math.abs(drag.startY - drag.lastY) > 20, cancelled);
+  }
 
+  useEffect(() => {
+    if (!editingNetworkLineId) return;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const frame = window.requestAnimationFrame(() => networkEditorRef.current?.querySelector<HTMLButtonElement>("header button")?.focus());
     return () => {
-      cancelled = true;
+      window.cancelAnimationFrame(frame);
+      document.body.style.overflow = previousOverflow;
+      previousFocus?.focus();
     };
-  }, [cart.length, data.restaurant.slug]);
+  }, [editingNetworkLineId]);
+  const trustedDisabledReason = checkoutBranch
+    ? language === "ar" ? "طلبات Network لهذا الفرع غير مفعّلة حتى اكتمال التحقق من الفرع." : "Network checkout for this branch is not enabled until branch validation is complete."
+    : cart.some((item) => !productBySlug.has(item.slug))
+    ? language === "ar" ? "بعض الأصناف غير متوفرة في هذا الفرع، احذفها من السلة." : "Some items are unavailable at this branch. Remove them from the cart."
+    : !showPrices && hasNetwork
+    ? language === "ar" ? "أسعار هذه القائمة مخفية؛ لا يمكن طلب أصناف الشبكة." : "Prices are hidden for this menu; Network products cannot be ordered."
+    : staleLegacyNetwork
+      ? language === "ar" ? "هذا الصنف تغيّر إلى شبكة خيارات. احذفه وأضفه مجددًا." : "A product changed to Network configuration. Remove and add it again."
+      : networkItems.some((item) => item.status === "CHECKING" || item.status === "INVALID" || item.status === "OFFLINE")
+        ? language === "ar" ? "راجع خيارات الأصناف المتغيرة قبل إتمام الطلب." : "Review changed configurations before checkout."
+        : undefined;
+  const trusted = useTrustedWhatsappCheckout({ cart, restaurantSlug: data.restaurant.slug, locale: language,
+    details: { customerName, customerPhone, fulfillmentType: fulfillment, deliveryArea, deliveryNear,
+      pickupTime, orderNote }, disabledReason: trustedDisabledReason, displayedFee: deliveryFee });
+  useEffect(() => {
+    if (cartStep === "review" && !trusted.reviewIssue) trusted.clearFailure();
+  }, [cartStep]);
+  useEffect(() => {
+    if (!trusted.reviewIssue) return;
+    const matching = trusted.reviewIssue.lineErrors.filter((issue) => cart.some((line) => line.lineId === issue.lineId));
+    if (!matching.length) return;
+    setCheckoutLineErrors(matching);
+    setCheckoutPriceChanges(trusted.reviewIssue.priceChanges);
+    setCheckoutReviewOpen(true);
+    setReviewedLineIds(new Set(matching.map((issue) => issue.lineId)));
+    setCartStep("review");
+  }, [trusted.reviewIssue]);
 
+  useEffect(() => {
+    if (!pendingEditedLineId) return;
+    const lineId = pendingEditedLineId;
+    setPendingEditedLineId(null);
+    void retryNetworkLine(lineId).then((result) => {
+      if (result?.status === "CURRENT" || result?.status === "CHANGED" || result?.status === "OFFLINE") {
+        setCheckoutLineErrors((current) => current.filter((issue) => issue.lineId !== lineId));
+        setReviewedLineIds((current) => { const next = new Set(current); next.delete(lineId); return next; });
+      }
+      if (result?.status === "INVALID") {
+        setCheckoutLineErrors((current) => current.map((issue) => issue.lineId === lineId
+          ? { lineId, code: result.issues[0]?.code ?? "INVALID_QUOTE_SELECTION", issues: result.issues }
+          : issue));
+      }
+      if (result?.status === "CHANGED" || result?.status === "INVALID" || result?.status === "OFFLINE") {
+        setReviewModalLineIds([lineId]);
+      }
+    });
+  }, [cart, pendingEditedLineId]);
+  const displayedFee = deliveryFee;
+  const displayedItemsSubtotal = useTrustedNetworkCheckout && cartStep === "confirm"
+    ? trustedTotal
+    : useTrustedNetworkCheckout ? trustedTotal : legacySubtotal;
+  const displayedOrderTotal = useTrustedNetworkCheckout
+    ? fulfillment === "delivery" && deliveryFee === null ? null : sumMoney([trustedTotal, deliveryFee ?? "0"])
+    : total;
   useEffect(() => {
     function restoreReviewStep() {
       setCartStep("review");
@@ -2548,32 +3087,71 @@ function CartView({
     return () => window.removeEventListener("popstate", restoreReviewStep);
   }, []);
 
+  useEffect(() => {
+    if (hasNetwork && (!useTrustedNetworkCheckout || !showPrices || !whatsappOrderingEnabled)) setCartStep("review");
+  }, [hasNetwork, useTrustedNetworkCheckout, showPrices, whatsappOrderingEnabled]);
+
   function goToConfirmStep() {
+    if ((hasNetwork && (!useTrustedNetworkCheckout || !showPrices)) || !whatsappOrderingEnabled) return;
+    trusted.clearFailure();
     window.history.pushState({ cartStep: "confirm" }, "", window.location.href);
     setCartStep("confirm");
   }
 
-  function handleCheckoutAction() {
+  async function handleCheckoutAction() {
+    if ((hasNetwork && (!useTrustedNetworkCheckout || !showPrices)) || !whatsappOrderingEnabled) {
+      setCheckoutError(language === "ar" ? "إرسال هذا الطلب غير متاح حاليًا." : "This checkout is currently unavailable.");
+      return;
+    }
     if (cartStep === "review") {
+      if (reviewBusy) return;
+      if (checkoutLineErrors.some((issue) => cart.some((item) => item.mode === "LEGACY" && item.lineId === issue.lineId))) {
+        setCheckoutReviewOpen(true);
+        return;
+      }
+      if (networkItems.length) {
+        setReviewBusy(true);
+        const reviewed = await Promise.all(networkItems.map((item) => retryNetworkLine(item.lineId)));
+        setReviewBusy(false);
+        if (reviewed.some((item) => item === null)) {
+          setCheckoutError(language === "ar" ? "انتظر انتهاء التحقق ثم حاول مجددًا." : "Wait for verification and try again.");
+          return;
+        }
+        const problems = reviewed.filter((item): item is NetworkCartItem => item !== null && item.status !== "CURRENT");
+        if (problems.length) {
+          setReviewedLineIds(new Set(problems.filter((item) => item.status === "INVALID").map((item) => item.lineId)));
+          setReviewModalLineIds(problems.map((item) => item.lineId));
+          setCheckoutError(null);
+          return;
+        }
+      }
+      setReviewedLineIds(new Set());
+      setCheckoutLineErrors([]);
+      setCheckoutPriceChanges([]);
+      setCheckoutReviewOpen(false);
+      setCheckoutError(null);
       goToConfirmStep();
       return;
     }
 
     if (fulfillment === "delivery") {
-      if (!deliveryArea.trim() || !deliveryNear.trim() || !deliveryBeside.trim()) {
-        setCheckoutError("يرجى تعبئة المنطقة وقريب من وجانب قبل إرسال الطلب.");
+      if (!deliveryArea.trim() || !deliveryNear.trim()) {
+        setCheckoutError(language === "ar" ? "يرجى تعبئة المنطقة وقريب من قبل إرسال الطلب." : "Enter the delivery area and nearby landmark before sending.");
         return;
       }
     }
 
     setCheckoutError(null);
+    if (useTrustedNetworkCheckout) {
+      void trusted.submit(trustedTotal);
+      return;
+    }
     sendWhatsappOrder(
       fulfillment === "delivery"
         ? {
             fulfillmentType: fulfillment,
             deliveryArea,
             deliveryNear,
-            deliveryBeside,
             orderNote
           }
         : {
@@ -2584,8 +3162,46 @@ function CartView({
     );
   }
 
+  function toggleNetworkDetails(lineId: string) {
+    setExpandedNetworkLines((current) => {
+      const next = new Set(current);
+      if (next.has(lineId)) next.delete(lineId); else next.add(lineId);
+      return next;
+    });
+  }
+
+  async function acceptReviewedPrices() {
+    if (!reviewModalLineIds || reviewBusy) return;
+    const changed = reviewModalLineIds.flatMap((lineId) => {
+      const item = cart.find((candidate): candidate is NetworkCartItem => candidate.mode === "NETWORK" && candidate.lineId === lineId);
+      return item?.status === "CHANGED" && item.proposedQuote ? [item] : [];
+    });
+    setReviewBusy(true);
+    const results = await Promise.all(changed.map((item) => acceptNetworkPrice(item.lineId)));
+    setReviewBusy(false);
+    const remaining = reviewModalLineIds.filter((lineId) => {
+      const result = results.find((item) => item?.lineId === lineId);
+      if (result) return result.status !== "CURRENT";
+      return cart.some((item) => item.mode === "NETWORK" && item.lineId === lineId && item.status !== "CURRENT");
+    });
+    setReviewedLineIds(new Set(remaining.filter((lineId) => {
+      const result = results.find((item) => item?.lineId === lineId);
+      const current = result ?? cart.find((item): item is NetworkCartItem => item.mode === "NETWORK" && item.lineId === lineId);
+      return current?.status === "INVALID";
+    })));
+    setReviewModalLineIds(remaining.length ? remaining : null);
+  }
+
+  const reviewModalItems = reviewModalLineIds?.flatMap((lineId) => {
+    const item = cart.find((candidate): candidate is NetworkCartItem => candidate.mode === "NETWORK" && candidate.lineId === lineId);
+    return item ? [item] : [];
+  }) ?? [];
+  const detailsInvalid = trusted.failureCode === "INVALID_NETWORK_ORDER_DETAILS";
+  const deliveryMissing = cartStep === "confirm" && fulfillment === "delivery" && Boolean(checkoutError || detailsInvalid);
+
   return (
-    <main className={`cart-page ${showPrices ? "" : "prices-hidden"}`}>
+    <main className={`cart-page ${showPrices ? "" : "prices-hidden"} ${invoiceExpanded ? "invoice-expanded-page" : ""} ${whatsappOrderingEnabled && !(hasNetwork && (!useTrustedNetworkCheckout || !showPrices)) ? "has-invoice" : ""}`}
+      style={{ "--cart-invoice-clearance": `${invoiceClearance}px` } as CSSProperties}>
       <CheckoutSteps active={cartStep} />
 
       {cartStep === "review" ? (
@@ -2598,36 +3214,67 @@ function CartView({
                 const ingredientNames = product
                   ? productIngredients(product).map((ingredient) => ingredient.name).filter(Boolean).join(" - ")
                   : "";
+                const choiceLabels = item.mode === "NETWORK" ? networkCartChoiceLabels(item.acceptedQuote.priceBreakdown) : [];
+                const hasSizeChoice = item.mode === "NETWORK" && item.acceptedQuote.priceBreakdown.some((line) => line.kind === "SIZE");
 
                 return (
-                  <article key={item.slug} className="cart-page-item">
+                  <article key={item.lineId} className={`cart-page-item ${item.mode === "NETWORK" ? "network-cart-item" : ""} ${item.mode === "NETWORK" && (choiceLabels.length || hasSizeChoice || reviewedLineIds.has(item.lineId)) ? "has-network-details" : ""} ${reviewedLineIds.has(item.lineId) && (item.mode === "LEGACY" || item.status !== "OFFLINE") ? "network-cart-needs-review" : ""}`}>
                     {imageUrl ? <img src={imageUrl} alt={item.name} /> : (
                       <span className="product-image-placeholder" role="img" aria-label={item.name}>
                         <ImageIcon size={24} />
                       </span>
                     )}
                     <div className="cart-page-copy">
-                      <b>{item.name}</b>
-                      {ingredientNames ? <p dir="auto" title={ingredientNames}>{ingredientNames}</p> : null}
-                      {showPrices ? <ProductPrice price={item.price * item.quantity} currency={item.currency} /> : null}
+                      <b dir="auto">{item.mode === "NETWORK" ? networkCartHeading(item) : item.name}</b>
+                      {item.mode === "NETWORK" ? <>
+                        {showPrices ? <ProductPrice price={multiplyMoney(item.acceptedQuote.total, item.quantity)} currency={item.currency} /> : null}
+                      </> : <>
+                        {ingredientNames ? <p dir="auto" title={ingredientNames}>{ingredientNames}</p> : null}
+                        {showPrices ? <ProductPrice price={multiplyMoney(item.priceText ?? String(item.price), item.quantity)} currency={item.currency} /> : null}
+                      </>}
                     </div>
                     <div className="cart-page-stepper" aria-label={item.name}>
-                      <button type="button" onClick={() => updateCartItem(item.slug, item.quantity + 1)} aria-label={`+ ${item.name}`}>
+                      <button type="button" onClick={() => updateCartItem(item.lineId, item.quantity + 1)} disabled={hasNetwork && cartCount >= 100} aria-label={`+ ${item.name}`}>
                         <Plus size={14} />
                       </button>
                       <strong>{item.quantity}</strong>
-                      <button type="button" onClick={() => updateCartItem(item.slug, item.quantity - 1)} disabled={item.quantity <= 0} aria-label={`- ${item.name}`}>
+                      <button type="button" onClick={() => updateCartItem(item.lineId, item.quantity - 1)} aria-label={`- ${item.name}`}>
                         <Minus size={14} />
                       </button>
                     </div>
                     <button
                       type="button"
                       className="cart-page-remove"
-                      onClick={() => removeCartItem(item.slug)}
+                      onClick={() => removeCartItem(item.lineId)}
                       aria-label={`${t.removeItem} ${item.name}`}
                     >
                       <Trash2 size={15} />
                     </button>
+                    {item.mode === "NETWORK" && (choiceLabels.length || hasSizeChoice || reviewedLineIds.has(item.lineId)) ? <div className="cart-card-configuration">
+                      {choiceLabels.length || hasSizeChoice || reviewedLineIds.has(item.lineId) ? <div className="network-cart-tools">
+                        {data.products.some((candidate) => candidate.id === item.productId) ? <button type="button" className="network-cart-edit"
+                          onClick={() => { setEditingNetworkLineId(item.lineId); setEditingNetworkNote(item.note ?? ""); }}
+                          aria-label={language === "ar" ? `تعديل تكوين ${item.name}` : `Edit ${item.name} choices`}><Pencil size={15} />{language === "ar" ? "تعديل" : "Edit"}</button> : null}
+                        {choiceLabels.length ? <span className="network-cart-choice-summary" dir="auto">{choiceLabels.slice(0, 2).map((choice) => choice.label).join(" • ")}</span> : null}
+                        {choiceLabels.length ? <button type="button" className="network-cart-expand"
+                          onClick={() => toggleNetworkDetails(item.lineId)} aria-expanded={expandedNetworkLines.has(item.lineId)}
+                          aria-controls={`network-cart-details-${item.lineId}`}
+                          aria-label={language === "ar" ? `${expandedNetworkLines.has(item.lineId) ? "إخفاء" : "عرض"} تفاصيل ${item.name}` : `${expandedNetworkLines.has(item.lineId) ? "Hide" : "Show"} ${item.name} choices`}>
+                          <ChevronDown size={18} /></button> : null}
+                      </div> : null}
+                      <NetworkCartDetails item={item} language={language}
+                        expanded={expandedNetworkLines.has(item.lineId)} reviewed={reviewedLineIds.has(item.lineId)}
+                        serverRejected={checkoutLineErrors.some((issue) => issue.lineId === item.lineId)} />
+                    </div> : null}
+                    <label className="cart-item-note cart-card-note">
+                      <MessageCircle size={18} aria-hidden="true" />
+                      <input value={item.note ?? ""} maxLength={500} onChange={(event) => updateCartNote(item.lineId, event.target.value)}
+                        placeholder={language === "ar" ? "إضافة ملاحظة" : "Add a note"}
+                        aria-label={language === "ar" ? `ملاحظة ${item.name}` : `Note for ${item.name}`} />
+                    </label>
+                    {item.mode === "LEGACY" && checkoutLineErrors.some((issue) => issue.lineId === item.lineId)
+                      ? <p className="network-cart-status status-invalid" role="alert">
+                        {language === "ar" ? "راجع هذا الصنف" : "Review this item"}</p> : null}
                   </article>
                 );
               })}
@@ -2642,12 +3289,12 @@ function CartView({
 
           <ProductRail
             title={t.youMayLike}
+            recommendation
             products={related}
             restaurantSlug={data.restaurant.slug}
             t={t}
             fillPlaceholders={false}
             showPrices={showPrices}
-            onAddToCart={addToCart}
             showViewAll={false}
             returnHref={restaurantPath(data.restaurant.slug, "/cart", useSubdomainRoutes)}
             useSubdomainRoutes={useSubdomainRoutes}
@@ -2655,94 +3302,296 @@ function CartView({
         </>
       ) : (
         <section className={`cart-confirm-form ${fulfillment === "pickup" ? "pickup-mode" : "delivery-mode"}`}>
+          {useTrustedNetworkCheckout ? <>
+            <label><span>{language === "ar" ? "اسم الزبون (اختياري)" : "Customer name (optional)"}</span>
+              <input value={customerName} maxLength={120} onChange={(event) => setCustomerName(event.target.value)} />
+              {trusted.failureField === "customerName" ? <small className="cart-field-error" role="alert">{language === "ar" ? "راجع اسم الزبون." : "Review the customer name."}</small> : null}</label>
+            <label><span>{language === "ar" ? "الهاتف" : "Phone"}</span>
+              <input value={customerPhone} maxLength={40} onChange={(event) => setCustomerPhone(event.target.value)} />
+              {trusted.failureField === "customerPhone" ? <small className="cart-field-error" role="alert">{language === "ar" ? "راجع رقم الهاتف." : "Review the phone number."}</small> : null}</label>
+          </> : null}
           <div className="fulfillment-toggle">
             <button type="button" className={fulfillment === "delivery" ? "active" : ""} onClick={() => setFulfillment("delivery")}>
               <Truck size={18} />
-              توصيل دليفري
+              {useTrustedNetworkCheckout && language === "en" ? "Delivery" : "توصيل دليفري"}
             </button>
             <button type="button" className={fulfillment === "pickup" ? "active" : ""} onClick={() => setFulfillment("pickup")}>
               <ShoppingBag size={18} />
-              استلام من المطعم
+              {useTrustedNetworkCheckout && language === "en" ? "Pickup from restaurant" : "استلام من المطعم"}
             </button>
           </div>
           {cartStep === "confirm" && fulfillment === "delivery" ? (
             <>
               <label>
-                <span>المنطقة</span>
-                <input value={deliveryArea} onChange={(event) => setDeliveryArea(event.target.value)} placeholder="حلب الجديدة" />
+                <span>{useTrustedNetworkCheckout && language === "en" ? "Area" : "المنطقة"}</span>
+                <input value={deliveryArea} onChange={(event) => setDeliveryArea(event.target.value)} />
+                {(trusted.failureField === "deliveryArea" || (deliveryMissing && !deliveryArea.trim()))
+                  ? <small className="cart-field-error" role="alert">{language === "ar" ? "أدخل منطقة توصيل صالحة." : "Enter a valid delivery area."}</small> : null}
               </label>
               <label>
-                <span>قريب من</span>
-                <input value={deliveryNear} onChange={(event) => setDeliveryNear(event.target.value)} placeholder="مشفى الشهباء" />
+                <span>{useTrustedNetworkCheckout && language === "en" ? "Near" : "قريب من"}</span>
+                <input value={deliveryNear} onChange={(event) => setDeliveryNear(event.target.value)} />
+                {(trusted.failureField === "deliveryNear" || (deliveryMissing && !deliveryNear.trim()))
+                  ? <small className="cart-field-error" role="alert">{language === "ar" ? "أدخل معلمًا قريبًا صالحًا." : "Enter a valid nearby landmark."}</small> : null}
               </label>
               <label>
-                <span>جانب</span>
-                <input value={deliveryBeside} onChange={(event) => setDeliveryBeside(event.target.value)} placeholder="صيدلية باسل" />
-              </label>
-              <label>
-                <span>ملاحظة للطلب</span>
-                <input value={orderNote} onChange={(event) => setOrderNote(event.target.value)} placeholder="ملاحظة" />
+                <span>{useTrustedNetworkCheckout && language === "en" ? "Order note" : "ملاحظة للطلب"}</span>
+                <input value={orderNote} onChange={(event) => setOrderNote(event.target.value)} />
+                {trusted.failureField === "orderNote" ? <small className="cart-field-error" role="alert">{language === "ar" ? "راجع ملاحظة الطلب." : "Review the order note."}</small> : null}
               </label>
             </>
           ) : (
             <>
               <label>
-                <span>ملاحظة</span>
-                <input value={orderNote} onChange={(event) => setOrderNote(event.target.value)} placeholder="ملاحظة" />
+                <span>{useTrustedNetworkCheckout && language === "en" ? "Order note" : "ملاحظة"}</span>
+                <input value={orderNote} onChange={(event) => setOrderNote(event.target.value)} />
+                {trusted.failureField === "orderNote" ? <small className="cart-field-error" role="alert">{language === "ar" ? "راجع ملاحظة الطلب." : "Review the order note."}</small> : null}
               </label>
               <label>
-                <span>وقت الاستلام</span>
-                <input value={pickupTime} onChange={(event) => setPickupTime(event.target.value)} placeholder="اسرع وقت" />
+                <span>{useTrustedNetworkCheckout && language === "en" ? "Pickup time" : "وقت الاستلام"}</span>
+                <input value={pickupTime} onChange={(event) => setPickupTime(event.target.value)} />
+                {trusted.failureField === "pickupTime" ? <small className="cart-field-error" role="alert">{language === "ar" ? "راجع موعد الاستلام." : "Review the pickup time."}</small> : null}
               </label>
             </>
           )}
+          {useTrustedNetworkCheckout ? <button type="button" className="cart-message-preview-open"
+            disabled={trusted.busy || Boolean(trustedDisabledReason)} onClick={() => { setPreviewCopied(false); void trusted.preview(); }}>
+            {language === "ar" ? "معاينة رسالة WhatsApp دون إرسال" : "Preview WhatsApp message without sending"}
+          </button> : null}
         </section>
       )}
 
-      <section className="cart-checkout-card">
-        <div className="cart-checkout-meta">
-          <span>{t.selectedItems} <b>{cartCount}</b></span>
-          <span>{t.orderNumber}: {orderNumber}</span>
-        </div>
-        <dl>
+      {hasNetwork && (!useTrustedNetworkCheckout || !showPrices) ? <section className="network-cart-gate" role="status">
+        <b>{language === "ar" ? "سلة الشبكة للمعاينة فقط" : "Network cart is preview-only"}</b>
+        {staleLegacyNetwork ? <p>{language === "ar" ? "يوجد صنف محفوظ بصيغة السلة القديمة وأصبح يستخدم الشبكة. لم نحوله تلقائيًا؛ احذفه وأضفه بتكوين جديد قبل أي طلب." : "A saved legacy line now uses Network configuration. It was not converted; remove it and add a newly configured line."}</p> : null}
+        {!showPrices ? <p>{trustedDisabledReason}</p> : null}
+        {reviewedLineIds.size && networkItems.some((item) => item.status !== "CURRENT") ? <p>{language === "ar" ? "توجد عناصر تحتاج مراجعة أو اتصالًا بالخادم؛ لم تُعدل اختياراتك تلقائيًا." : "Some items need review or server access; selections were not changed automatically."}</p> : null}
+      </section> : whatsappOrderingEnabled ? <section ref={invoiceCardRef} className={`cart-checkout-card ${invoiceExpanded ? "invoice-expanded" : ""} ${invoiceDragActive ? "invoice-dragging" : ""}`}
+        onPointerDown={startInvoiceDrag} onPointerMove={moveInvoiceDrag}
+        onPointerUp={finishInvoiceDrag} onPointerCancel={(event) => finishInvoiceDrag(event, true)}
+        onLostPointerCapture={(event) => finishInvoiceDrag(event, true)}>
+        <button type="button" className="cart-invoice-handle" aria-label={language === "ar" ? invoiceExpanded ? "تصغير ملخص الفاتورة" : "توسيع ملخص الفاتورة" : invoiceExpanded ? "Collapse invoice" : "Expand invoice"}
+          aria-expanded={invoiceExpanded}
+          onClick={(event) => { if (event.detail === 0) setInvoiceExpanded((current) => !current); }}>
+          <span /><ChevronDown size={13} aria-hidden="true" />
+        </button>
+        <div className="cart-invoice-scroll" aria-label={language === "ar" ? "تفاصيل الفاتورة" : "Invoice details"}>
+        {invoiceExpanded || invoiceDragActive ? <dl className="cart-invoice-lines">
+          {cart.map((item) => {
+            const heading = item.mode === "NETWORK" ? networkCartHeading(item) : item.name;
+            const matching = cart.filter((line) => line.mode === "NETWORK" && networkCartHeading(line) === heading);
+            const suffix = item.mode === "NETWORK" && matching.length > 1
+              ? ` (${language === "ar" ? "تكوين" : "configuration"} ${matching.findIndex((line) => line.lineId === item.lineId) + 1})` : "";
+            const amount = item.mode === "NETWORK" ? multiplyMoney(item.acceptedQuote.total, item.quantity)
+              : multiplyMoney(item.priceText ?? String(item.price), item.quantity);
+            return <div key={item.lineId} className="cart-invoice-line"><dt dir="auto">{item.quantity} × {heading}{suffix}</dt>
+              <dd>{displayCurrencyAmount(amount, item.currency)}</dd></div>;
+          })}
+        </dl> : null}
+        <dl className="cart-invoice-totals">
           <div>
             <dt>{t.subtotal}</dt>
-            <dd>{subtotal}{data.restaurant.currency ?? "ل.س"}</dd>
+            <dd>{displayCurrencyAmount(displayedItemsSubtotal, data.restaurant.currency ?? "ل.س")}</dd>
           </div>
-          {fulfillment === "delivery" ? (
           <div>
               <dt>{t.deliveryFee}</dt>
-              <dd>{deliveryFee}{data.restaurant.currency ?? "ل.س"}</dd>
+              <dd>{cartStep === "review" ? language === "ar" ? "تُحدَّد في الخطوة التالية" : "Determined in the next step"
+                : fulfillment === "pickup" ? language === "ar" ? "لا يوجد" : "None"
+                : displayedFee === null ? language === "ar" ? "تُحدّد حسب المنطقة" : "Determined by area"
+                : displayedFee === "0" ? language === "ar" ? "مجاني" : "Free"
+                : displayCurrencyAmount(displayedFee, data.restaurant.currency ?? "ل.س")}</dd>
           </div>
-          ) : null}
           <div>
-            <dt />
-            <dd>{total}{data.restaurant.currency ?? "ل.س"}</dd>
+            <dt>{t.total}</dt>
+            <dd className={cartStep === "confirm" && displayedOrderTotal === null ? "cart-total-pending" : undefined}>{cartStep === "review" ? displayCurrencyAmount(displayedItemsSubtotal, data.restaurant.currency ?? "ل.س")
+              : displayedOrderTotal === null
+              ? language === "ar" ? "يُحدّد بعد رسوم التوصيل" : "Pending delivery fee"
+              : displayCurrencyAmount(displayedOrderTotal, data.restaurant.currency ?? "ل.س")}</dd>
           </div>
         </dl>
+        </div>
         {checkoutError ? <p className="cart-message">{checkoutError}</p> : null}
+        {useTrustedNetworkCheckout && trustedDisabledReason && !networkItems.some((item) => item.status !== "CURRENT") ? <p className="cart-message">{trustedDisabledReason}</p> : null}
+        {useTrustedNetworkCheckout && cartStep === "confirm" && trusted.error && !trusted.reviewIssue ? <p className="cart-message" role="alert">{trusted.error}</p> : null}
         {orderMessage ? <p className="cart-message">{orderMessage}</p> : null}
         <button
           type="button"
           className="cart-whatsapp"
           onClick={handleCheckoutAction}
-          disabled={!cart.length || orderSubmitting}
+          disabled={!cart.length || orderSubmitting || trusted.busy || reviewBusy || (useTrustedNetworkCheckout && Boolean(trustedDisabledReason) && cartStep !== "review")}
         >
-          {orderSubmitting ? <Loader2 size={18} className="spin" /> : <ShoppingBag size={18} />}
-          {orderSubmitting ? t.preparingOrder : cartStep === "review" ? "التالي" : t.sendViaWhatsapp}
+          {orderSubmitting || trusted.busy || reviewBusy ? <Loader2 size={18} className="spin" /> : <ShoppingBag size={18} />}
+          {orderSubmitting || trusted.busy || reviewBusy ? t.preparingOrder : cartStep === "review" ? "التالي" : t.sendViaWhatsapp}
         </button>
-      </section>
+      </section> : <section className="network-cart-gate" role="status">{language === "ar" ? "إرسال الطلب غير متاح لهذه القائمة حاليًا." : "Ordering is unavailable for this menu."}</section>}
+      {checkoutReviewOpen && checkoutLineErrors.length ? <div className="network-review-backdrop" role="presentation">
+        <section className="network-review-dialog" role="dialog" aria-modal="true" aria-labelledby="checkout-line-review-title" dir={language === "ar" ? "rtl" : "ltr"}>
+          <h2 id="checkout-line-review-title">{language === "ar" ? "أصناف تحتاج مراجعة" : "Items needing review"}</h2>
+          <p>{language === "ar" ? "تحققنا من الطلب، ووجدنا المشكلات التالية. بقيت السلة وبيانات الطلب كما هي." : "The order check found these issues. Your cart and order details are unchanged."}</p>
+          <ul>{checkoutLineErrors.map((issue) => {
+            const item = cart.find((line) => line.lineId === issue.lineId);
+            if (!item) return null;
+            return <li key={issue.lineId}>
+              <b dir="auto">{item.name}</b>
+              <p>{networkReviewIssueLabel(issue.issues[0]?.code ?? issue.code, language)}</p>
+              {item.mode === "NETWORK" && data.products.some((product) => product.id === item.productId)
+                ? <button type="button" onClick={() => { setEditingNetworkLineId(item.lineId); setEditingNetworkNote(item.note ?? ""); setCheckoutReviewOpen(false); }}>
+                  {language === "ar" ? "تعديل هذا الصنف" : "Edit this item"}</button>
+                : <button type="button" onClick={() => removeCartItem(item.lineId)}>
+                  {language === "ar" ? "إزالة الصنف من السلة" : "Remove item from cart"}</button>}
+            </li>;
+          })}</ul>
+          {checkoutPriceChanges.length ? <p>{language === "ar" ? "تغيّرت أيضًا أسعار أصناف صالحة؛ سنعرضها للموافقة بعد إصلاح الأصناف أعلاه." : "Prices of valid items also changed; review them after fixing the items above."}</p> : null}
+          <div className="network-review-actions"><button type="button" onClick={() => setCheckoutReviewOpen(false)}>{language === "ar" ? "العودة للسلة" : "Back to cart"}</button></div>
+        </section>
+      </div> : null}
+      {reviewModalLineIds && reviewModalItems.length ? <div className="network-review-backdrop" role="presentation">
+        <section className="network-review-dialog" role="dialog" aria-modal="true" aria-labelledby="network-review-title" dir={language === "ar" ? "rtl" : "ltr"}>
+          <h2 id="network-review-title">{language === "ar" ? "مراجعة الأصناف" : "Review items"}</h2>
+          <p>{language === "ar" ? "تغيّرت بعض الأصناف. راجعها قبل المتابعة؛ لم نغيّر اختياراتك تلقائيًا." : "Some items changed. Review them before continuing; your choices were not changed automatically."}</p>
+          <ul>{reviewModalItems.map((item) => <li key={item.lineId}>
+            <b dir="auto">{item.name}</b>
+            {item.status === "CHANGED" && item.proposedQuote ? <p>{language === "ar" ? "السعر السابق" : "Previous price"}: {displayCurrencyAmount(multiplyMoney(item.acceptedQuote.total, item.quantity), item.currency)}<br />
+              {language === "ar" ? "السعر الحالي" : "Current price"}: {displayCurrencyAmount(multiplyMoney(item.proposedQuote.total, item.quantity), item.currency)}</p>
+              : <p>{item.status === "OFFLINE"
+                ? language === "ar" ? "تعذر الاتصال بالخادم؛ حاول مجددًا." : "Could not reach the server; try again."
+                : networkReviewIssueLabel(item.issues[0]?.code, language)}</p>}
+            {item.status === "INVALID" && data.products.some((product) => product.id === item.productId) ? <button type="button" onClick={() => {
+              setEditingNetworkLineId(item.lineId); setEditingNetworkNote(item.note ?? ""); setReviewModalLineIds(null);
+            }}>{language === "ar" ? "تعديل الصنف" : "Edit item"}</button> : null}
+          </li>)}</ul>
+          <div className="network-review-actions">
+            <button type="button" onClick={() => setReviewModalLineIds(null)}>{language === "ar" ? "العودة للسلة" : "Back to cart"}</button>
+            {reviewModalItems.some((item) => item.status === "CHANGED" && item.proposedQuote) ? <button type="button" disabled={reviewBusy} onClick={() => void acceptReviewedPrices()}>
+              {language === "ar" ? "أوافق على الأسعار الحالية" : "Accept current prices"}</button> : null}
+          </div>
+        </section>
+      </div> : null}
+      {trusted.previewMessage ? <div className="whatsapp-preview-backdrop" role="presentation" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) trusted.closePreview();
+      }}><section className="whatsapp-preview-dialog" role="dialog" aria-modal="true" aria-labelledby="whatsapp-preview-title"
+        dir={language === "ar" ? "rtl" : "ltr"} onKeyDown={(event) => { if (event.key === "Escape") trusted.closePreview(); }}>
+        <header><h2 id="whatsapp-preview-title">{language === "ar" ? "معاينة رسالة WhatsApp" : "WhatsApp message preview"}</h2>
+          <button type="button" onClick={trusted.closePreview} aria-label={language === "ar" ? "إغلاق المعاينة" : "Close preview"}><X size={20} /></button></header>
+        {trusted.previewPriceChanged ? <p role="alert">{language === "ar" ? "تغير السعر. هذه معاينة للسعر الحالي فقط؛ يلزم قبول السعر الجديد قبل الإرسال." : "The price changed. This previews the current price only; you must accept it before sending."}</p> : null}
+        <p>{language === "ar" ? "هذه رسالة نصية فقط. المعاينة لا تنشئ طلبًا ولا تفتح WhatsApp." : "Plain text only. Preview does not create an order or open WhatsApp."}</p>
+        <pre dir={language === "ar" ? "rtl" : "ltr"}>{trusted.previewMessage}</pre>
+        <button type="button" onClick={() => { void navigator.clipboard.writeText(trusted.previewMessage ?? "").then(() => setPreviewCopied(true)); }}>
+          {previewCopied ? language === "ar" ? "تم النسخ" : "Copied" : language === "ar" ? "نسخ النص" : "Copy text"}
+        </button>
+      </section></div> : null}
+      {trusted.pendingPrice ? <div className="price-update-backdrop" role="presentation">
+        <div className="price-update-dialog" role="dialog" aria-modal="true" aria-labelledby="price-update-title" dir={language === "ar" ? "rtl" : "ltr"}
+          onKeyDown={(event) => { if (event.key === "Escape") { trusted.dismissUpdatedPrice(); setCartStep("review"); } }}>
+          <h2 id="price-update-title">{language === "ar" ? "تم تحديث الأسعار" : "Prices have been updated"}</h2>
+          <p>{language === "ar" ? "راجع الإجمالي الجديد قبل المتابعة." : "Review the new total before continuing."}</p>
+          <ul>{trusted.pendingPrice.draft.items.map((line) => {
+            const requested = trusted.pendingPrice!.request.items.find((item) => item.lineId === line.lineId);
+            const previous = requested?.expectedUnitPrice;
+            const priceChanged = previous !== undefined && compareMoney(previous, line.unitPrice) !== 0;
+            return <li key={line.lineId}><span dir="auto">{line.productName} × {line.quantity}</span>
+              <b>{priceChanged ? <><s>{displayCurrencyAmount(multiplyMoney(previous, line.quantity), trusted.pendingPrice!.draft.currency)}</s><br /></> : null}
+                {displayCurrencyAmount(line.lineTotal, trusted.pendingPrice!.draft.currency)}</b></li>;
+          })}</ul>
+          <strong>{language === "ar" ? "الإجمالي الجديد" : "New total"}: {trusted.pendingPrice.draft.totalAmount === null
+            ? language === "ar" ? "يُحدّد بعد رسوم التوصيل" : "Pending delivery fee"
+            : displayCurrencyAmount(trusted.pendingPrice.draft.totalAmount, trusted.pendingPrice.draft.currency)}</strong>
+          <div className="price-update-actions">
+            <button type="button" autoFocus onClick={() => { trusted.dismissUpdatedPrice(); setCartStep("review"); }}>{language === "ar" ? "العودة لمراجعة السلة" : "Review cart"}</button>
+            <button type="button" disabled={trusted.busy} onClick={() => void trusted.acceptUpdatedPrice()}>{language === "ar" ? "أوافق وأفتح WhatsApp" : "Accept and open WhatsApp"}</button>
+          </div>
+        </div>
+      </div> : null}
+      {editingNetworkItem && editingNetworkProduct ? <div className="network-cart-editor-backdrop" onMouseDown={(event) => {
+        if (event.target === event.currentTarget) setEditingNetworkLineId(null);
+      }}>
+        <section ref={networkEditorRef} role="dialog" aria-modal="true" aria-labelledby="network-cart-editor-title" className="network-cart-editor"
+          dir={language === "ar" ? "rtl" : "ltr"} onKeyDown={(event) => {
+            if (event.key === "Escape") { setEditingNetworkLineId(null); return; }
+            if (event.key !== "Tab") return;
+            const buttons = Array.from(networkEditorRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled), input:not(:disabled), a[href]") ?? []);
+            if (!buttons.length) return;
+            if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons.at(-1)?.focus(); }
+            else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus(); }
+          }}>
+          <header><h2 id="network-cart-editor-title" dir="auto">{editingNetworkItem.name}</h2>
+            <button type="button" onClick={() => setEditingNetworkLineId(null)} aria-label={language === "ar" ? "إلغاء التعديل" : "Cancel editing"}><X size={20} /></button></header>
+          <label className="cart-item-note"><span>{language === "ar" ? "ملاحظة الصنف" : "Item note"}</span>
+            <input value={editingNetworkNote} maxLength={500} onChange={(event) => setEditingNetworkNote(event.target.value)} /></label>
+          <ProductConfigurator key={editingNetworkItem.lineId} restaurantSlug={data.restaurant.slug}
+            productId={editingNetworkItem.productId} currency={editingNetworkItem.currency}
+            initialSelection={editingNetworkItem.selection} editingLineId={editingNetworkItem.lineId}
+            initialQuantity={editingNetworkItem.quantity} maxQuantity={Math.max(0, 100 - cartCount + editingNetworkItem.quantity)}
+            onNetworkQuote={(quote, lineId, quantity) => {
+              if (!lineId || !quantity) return false;
+              const saved = saveNetworkEdit(editingNetworkProduct, quote, lineId, quantity, editingNetworkNote);
+              if (saved) {
+                setReviewModalLineIds(null);
+                setEditingNetworkLineId(null);
+                setPendingEditedLineId(lineId);
+              }
+              return saved;
+            }} checkoutEnabled={networkWhatsappCheckoutEnabled} orderingEnabled={whatsappOrderingEnabled && networkWhatsappCheckoutEnabled && showPrices}
+            showPrices={showPrices} locale={language} />
+        </section>
+      </div> : null}
     </main>
   );
 }
 
+function networkReviewIssueLabel(code: string | undefined, language: PublicLanguage) {
+  const ar = language === "ar";
+  switch (code) {
+    case "CONFIGURATION_REVISION_CHANGED":
+    case "LINKED_CONFIGURATION_REVISION_CHANGED":
+    case "STALE_CONFIGURATION_REVISION": return ar ? "تغيّر تكوين الصنف؛ حدّث اختياراته." : "The product configuration changed; update its choices.";
+    case "INVALID_WHATSAPP_SELECTION":
+    case "INVALID_QUOTE_SELECTION": return ar ? "اختيارات الصنف غير صالحة؛ أعد تكوينه." : "The item choices are invalid; configure it again.";
+    case "OPTION_UNAVAILABLE": return ar ? "أحد الخيارات المختارة لم يعد متاحًا." : "A selected option is no longer available.";
+    case "LINKED_PRODUCT_UNAVAILABLE": return ar ? "أحد الأصناف المرتبطة لم يعد متاحًا." : "A linked product is no longer available.";
+    case "GROUP_MIN_NOT_MET": return ar ? "أكمل الخيارات المطلوبة." : "Complete the required choices.";
+    case "OPTION_MAX_EXCEEDED": return ar ? "قلّل كمية أحد الخيارات." : "Reduce an option quantity.";
+    case "PRODUCT_UNAVAILABLE":
+    case "WHATSAPP_PRODUCT_UNAVAILABLE": return ar ? "الصنف غير متاح حاليًا." : "The product is currently unavailable.";
+    case "WHATSAPP_PRODUCT_TYPE_CHANGED": return ar ? "تغيّر نوع الصنف؛ أعد إضافته من القائمة." : "This item type changed; add it again from the menu.";
+    case "WHATSAPP_CURRENCY_MISMATCH": return ar ? "عملة الصنف لا تطابق عملة القائمة." : "The item currency does not match this menu.";
+    case "WHATSAPP_SNAPSHOT_PRICE_MISMATCH": return ar ? "تغيّر سعر التكوين أثناء التحقق؛ أعد مراجعة الصنف." : "The configured price changed during verification; review the item again.";
+    case "INVALID_CURRENCY_PRICE": return ar ? "سعر الصنف غير صالح حاليًا." : "The item price is currently invalid.";
+    default: return ar ? "راجع اختيارات هذا الصنف." : "Review this product's choices.";
+  }
+}
+
+function NetworkCartDetails({
+  item, language, expanded, reviewed, serverRejected
+}: {
+  item: NetworkCartItem;
+  language: PublicLanguage;
+  expanded: boolean;
+  reviewed: boolean;
+  serverRejected: boolean;
+}) {
+  const ar = language === "ar";
+  const lines = item.acceptedQuote.priceBreakdown;
+  return <div className="network-cart-details" dir={ar ? "rtl" : "ltr"}>
+    <div id={`network-cart-details-${item.lineId}`} className="network-cart-expanded" hidden={!expanded}>
+    <ul className="network-cart-selections">
+      {networkCartChoiceLabels(lines).map((line, index) => <li key={`${line.label}-${index}`} className={line.nested ? "network-cart-nested-choice" : undefined}>
+        <span dir="auto">{line.label}</span>
+      </li>)}
+    </ul>
+    </div>
+    {reviewed && (item.status === "INVALID" || serverRejected) ? <p className="network-cart-status status-invalid" role="alert">
+      {ar ? "راجع اختيارات هذا الصنف" : "Review this product's choices"}
+    </p> : null}
+  </div>;
+}
+
 function CheckoutSteps({ active }: { active: "review" | "confirm" }) {
   const steps = [
-    { number: 1, label: "إنشاء طلب" },
-    { number: 2, label: "تفقد السلة" },
-    { number: 3, label: "التحقق" }
+    { number: 1, label: "تفقد السلة" },
+    { number: 2, label: "التحقق" }
   ];
-  const activeNumber = active === "review" ? 2 : 3;
+  const activeNumber = active === "review" ? 1 : 2;
 
   return (
     <section className="checkout-steps" aria-label="خطوات الطلب">
@@ -2763,9 +3612,13 @@ function ProductView({
   setProductQuantity,
   getCartQuantity,
   cartCount,
+  cart,
+  onNetworkQuote,
   t,
+  language,
   showPrices,
   whatsappOrderingEnabled,
+  networkWhatsappCheckoutEnabled,
   navigateTo,
   useSubdomainRoutes
 }: {
@@ -2775,13 +3628,21 @@ function ProductView({
   setProductQuantity: (product: PublicProduct, quantity: number) => void;
   getCartQuantity: (slug: string) => number;
   cartCount: number;
+  cart: CartItem[];
+  onNetworkQuote: (quote: PublicProductQuoteResponse, editingLineId?: string, quantity?: number) => boolean;
   t: PublicTranslations;
+  language: PublicLanguage;
   showPrices: boolean;
   whatsappOrderingEnabled: boolean;
+  networkWhatsappCheckoutEnabled: boolean;
   navigateTo: (href: string) => void;
   useSubdomainRoutes: boolean;
 }) {
   const searchParams = useSearchParams();
+  const editingLineId = searchParams.get("editCart") ?? undefined;
+  const editingItem = editingLineId
+    ? cart.find((item): item is NetworkCartItem => item.mode === "NETWORK" && item.lineId === editingLineId && item.productId === product.id)
+    : undefined;
   const related = getRelatedProducts(data.products, product);
   const isVertigo = publicTemplate(data) === "vertigo";
   const ingredients = productIngredients(product);
@@ -2997,7 +3858,7 @@ function ProductView({
       <section className="product-sheet">
         <div className="product-title-row">
           <h1>{product.name}</h1>
-          {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst /> : null}
+          {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
         </div>
         <p className="product-description" title={product.description ?? undefined}>{product.description}</p>
 
@@ -3044,9 +3905,30 @@ function ProductView({
           </>
         ) : null}
 
+        {isNetworkProduct(product) && product.id ? (
+          <ProductConfigurator
+            restaurantSlug={data.restaurant.slug}
+            productId={product.id}
+            currency={product.currency}
+            cartHref={restaurantPath(data.restaurant.slug, "/cart", useSubdomainRoutes)}
+            initialSelection={editingItem?.selection}
+            editingLineId={editingItem?.lineId}
+            initialQuantity={editingItem?.quantity}
+            maxQuantity={Math.max(0, 100 - cartCount + (editingItem?.quantity ?? 0))}
+            cartCount={cartCount}
+            onNetworkQuote={onNetworkQuote}
+            checkoutEnabled={networkWhatsappCheckoutEnabled}
+            orderingEnabled={whatsappOrderingEnabled && networkWhatsappCheckoutEnabled && showPrices}
+            showPrices={showPrices}
+            locale={language}
+            showBottomBar={!isVertigo}
+          />
+        ) : null}
+
         {isVertigo ? (
           <VertigoRelatedProducts
             title={t.youMayLike}
+            startingAtLabel={t.startingAt}
             products={related}
             restaurantSlug={data.restaurant.slug}
             showPrices={showPrices}
@@ -3056,19 +3938,19 @@ function ProductView({
         ) : (
           <ProductRail
             title={t.youMayLike}
+            recommendation
             products={related}
             restaurantSlug={data.restaurant.slug}
             t={t}
             fillPlaceholders={false}
             showPrices={showPrices}
             showViewAll={false}
-            onAddToCart={whatsappOrderingEnabled ? addToCart : undefined}
             returnHref={currentProductHref}
             useSubdomainRoutes={useSubdomainRoutes}
           />
         )}
       </section>
-      {whatsappOrderingEnabled && !isVertigo ? (
+      {whatsappOrderingEnabled && !isVertigo && hasLegacyOrderPrice(product) ? (
         <div className="product-bottom-cart">
           <QuantityControl
             quantity={quantity}
@@ -3089,6 +3971,7 @@ function ProductView({
 
 function VertigoRelatedProducts({
   title,
+  startingAtLabel,
   products,
   restaurantSlug,
   showPrices,
@@ -3096,6 +3979,7 @@ function VertigoRelatedProducts({
   useSubdomainRoutes
 }: {
   title: string;
+  startingAtLabel: string;
   products: PublicProduct[];
   restaurantSlug: string;
   showPrices: boolean;
@@ -3126,7 +4010,7 @@ function VertigoRelatedProducts({
               {product.description ? (
                 <p className="vertigo-related-description" dir="auto">{product.description}</p>
               ) : null}
-              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="vertigo-related-price" priceFirst /> : null}
+              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="vertigo-related-price" priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={startingAtLabel} /> : null}
             </div>
           </Link>
         ))}
@@ -3137,6 +4021,7 @@ function VertigoRelatedProducts({
 
 function ProductRail({
   title,
+  recommendation = false,
   products,
   restaurantSlug,
   t,
@@ -3144,12 +4029,14 @@ function ProductRail({
   fillPlaceholders = true,
   showPrices,
   onAddToCart,
+  networkConfigureEnabled = false,
   showViewAll = true,
   viewAllHref,
   returnHref,
   useSubdomainRoutes
 }: {
   title: string;
+  recommendation?: boolean;
   products: PublicProduct[];
   restaurantSlug: string;
   t: PublicTranslations;
@@ -3157,6 +4044,7 @@ function ProductRail({
   fillPlaceholders?: boolean;
   showPrices: boolean;
   onAddToCart?: (product: PublicProduct) => void;
+  networkConfigureEnabled?: boolean;
   showViewAll?: boolean;
   viewAllHref?: string;
   returnHref?: string;
@@ -3254,7 +4142,7 @@ function ProductRail({
   };
 
   return (
-    <section className="product-rail">
+    <section className={`product-rail${recommendation ? " recommendation-rail" : ""}`}>
       <div className="rail-head">
         <h2>
           <Flame size={18} />
@@ -3275,7 +4163,7 @@ function ProductRail({
         {railSlots.map((_, index) => {
           const product = products[index];
           return product ? (
-          <article key={`${product.id}-${product.slug}`} className={`rail-product ${onAddToCart ? "rail-product-cartable" : ""}`}>
+          <article key={`${product.id}-${product.slug}`} className={`rail-product ${onAddToCart || networkConfigureEnabled ? "rail-product-cartable" : ""}`}>
             {badgeLabel ? <span className="rail-product-badge">{badgeLabel}</span> : null}
             <Link
               href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)}
@@ -3292,13 +4180,16 @@ function ProductRail({
               }}
             >
               <ProductImageMedia product={product} />
-        {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="rail-price" priceFirst /> : null}
+        {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="rail-price" priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
         <b>{product.name}</b>
             </Link>
-            {onAddToCart ? (
+            {onAddToCart && hasLegacyOrderPrice(product) ? (
               <button type="button" onClick={() => onAddToCart(product)} aria-label={`${t.addToCart} ${product.name}`}>
                 <ShoppingCart size={14} />
               </button>
+            ) : networkConfigureEnabled && isNetworkProduct(product) && product.productConfiguration?.orderable ? (
+              <Link className="rail-network-configure" href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)}
+                aria-label={`${t.addToCart} ${product.name}`} title={t.addToCart}><ShoppingCart size={14} /></Link>
             ) : null}
           </article>
           ) : (

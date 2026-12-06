@@ -1,4 +1,5 @@
 "use client";
+import { displayCurrencyAmount } from "@/lib/currency-display";
 
 import { ChangeEvent, Fragment, FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type * as React from "react";
@@ -50,7 +51,8 @@ type Overview = {
 type Product = {
   id: string;
   name: string;
-  basePrice: number;
+  basePrice: number | null;
+  configurationMode?: "LEGACY" | "NETWORK";
   currency: string;
   isAvailable: boolean;
   isNew: boolean;
@@ -118,6 +120,7 @@ type DashboardSettings = {
     heroImageUrl?: string | null;
     currency: string;
     showPrices: boolean;
+    deliveryFee: string | null;
     productOpenMode?: "MODAL" | "PAGE";
     splashScreen: SplashScreenSettings;
   };
@@ -403,8 +406,9 @@ function ProductsTable() {
   }
 
   function startPriceEdit(product: Product) {
+    if (product.configurationMode === "NETWORK") return;
     setEditingPriceId(product.id);
-    setPriceDraft(String(product.basePrice));
+    setPriceDraft(product.basePrice === null ? "" : String(product.basePrice));
   }
 
   function cancelPriceEdit() {
@@ -541,7 +545,7 @@ function ProductsTable() {
                             autoFocus
                             className="inline-price-input"
                             min="0"
-                            step="0.01"
+                            step="0.000001"
                             type="number"
                             value={priceDraft}
                             onBlur={() => void savePrice(product)}
@@ -552,8 +556,8 @@ function ProductsTable() {
                             }}
                           />
                         ) : (
-                          <button className="inline-price" type="button" onDoubleClick={() => startPriceEdit(product)}>
-                            {product.basePrice} {product.currency}
+                          <button className="inline-price" type="button" onDoubleClick={() => startPriceEdit(product)} title={product.configurationMode === "NETWORK" ? "يُدار السعر من محرر الشبكة" : undefined}>
+                            {product.configurationMode === "NETWORK" ? "شبكة التكوين" : product.basePrice === null ? "بلا سعر" : displayCurrencyAmount(product.basePrice, product.currency)}
                           </button>
                         )}
                       </td>
@@ -1476,6 +1480,13 @@ function SettingsForm() {
           <StatusPill active={form.showPrices} label="اظهار الاسعار" />
         </button>
         <Field label="العملة" value={form.currency} onChange={(value) => updateField("currency", value)} />
+        <label className="field">
+          <span>رسوم التوصيل الثابتة</span>
+          <input inputMode="decimal" dir="ltr" value={form.deliveryFee ?? ""}
+            onChange={(event) => updateField("deliveryFee", event.target.value || null)}
+            placeholder="فارغ: تُحدّد حسب المنطقة، 0: مجاني" />
+          <small>اتركها فارغة إذا كانت رسوم التوصيل تُحدّد حسب المنطقة. لا تُضاف رسوم للاستلام من المطعم.</small>
+        </label>
       </section>
       <section className="settings-card working-hours">
         <h2>ساعات العمل</h2>

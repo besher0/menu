@@ -4,6 +4,9 @@ import { ProductsService } from "./products.service";
 
 function setup(count: number) {
   const prisma = {
+    restaurant: {
+      findUnique: vi.fn().mockResolvedValue({ currency: "SYP" })
+    },
     product: { count: vi.fn().mockResolvedValue(0), findFirst: vi.fn().mockResolvedValue(null), create: vi.fn().mockResolvedValue({ id: "p", slug: "tea", name: "Tea", basePrice: 10, allBranches: true }) },
     branch: { count: vi.fn().mockResolvedValue(count) }
   };

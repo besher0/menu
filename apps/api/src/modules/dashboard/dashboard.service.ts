@@ -6,6 +6,7 @@ import { resolveTxt } from "dns/promises";
 import { slugify } from "../../common/slugify";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { parseDeliveryFeeInput, readDeliveryFee } from "../public-menu/delivery-fee";
 import { CreateDomainDto } from "./dto/create-domain.dto";
 import { ListCategoriesQueryDto } from "./dto/list-categories-query.dto";
 import { UpdateDashboardSettingsDto } from "./dto/update-dashboard-settings.dto";
@@ -385,30 +386,69 @@ export class DashboardService {
   }
 
   async deleteCategory(restaurantId: string, id: string) {
-    const category = await this.prisma.category.findFirst({
-      where: { id, restaurantId, deletedAt: null },
-      include: { _count: { select: { products: true } } }
-    });
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const category = await transaction.category.findFirst({
+          where: { id, restaurantId, deletedAt: null },
+          include: {
+            products: { select: { id: true } },
+            _count: { select: { products: true } }
+          }
+        });
 
-    if (!category) {
-      throw new BadRequestException("Category not found");
-    }
+        if (!category) {
+          throw new BadRequestException("Category not found");
+        }
 
-    if (category.slug === "all") {
-      throw new BadRequestException("قسم الكل أساسي ولا يمكن حذفه.");
-    }
+        if (category.slug === "all") {
+          throw new BadRequestException("قسم الكل أساسي ولا يمكن حذفه.");
+        }
 
-    if (category._count.products > 0) {
-      throw new BadRequestException("لا يمكن حذف قسم يحتوي منتجات. انقل المنتجات إلى قسم آخر أولاً.");
-    }
+        const categoryProductIds = category.products.map((product) => product.id);
+        if (categoryProductIds.length) {
+          const linkedDependents = await transaction.productConfigurationDependency.findMany({
+            where: {
+              restaurantId,
+              sourceProductId: { in: categoryProductIds }
+            },
+            select: {
+              sourceProductId: true,
+              productId: true,
+              owner: { select: { name: true } }
+            }
+          });
+          if (linkedDependents.length) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: "CATEGORY_PRODUCT_CONFIGURATION_DEPENDENCY_EXISTS",
+              message: "The category contains products used by other product configurations.",
+              dependents: linkedDependents
+            });
+          }
+        }
 
-    return this.prisma.category.update({
-      where: { id },
-      data: {
-        isActive: false,
-        deletedAt: new Date()
+        if (category._count.products > 0) {
+          throw new BadRequestException("لا يمكن حذف قسم يحتوي منتجات. انقل المنتجات إلى قسم آخر أولاً.");
+        }
+
+        return transaction.category.update({
+          where: { id },
+          data: {
+            isActive: false,
+            deletedAt: new Date()
+          }
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+        throw new ConflictException({
+          statusCode: 409,
+          error: "CATEGORY_DELETE_CONFLICT",
+          message: "Category products changed concurrently; reload and retry deletion."
+        });
       }
-    });
+      throw error;
+    }
   }
 
   async reorderCategories(restaurantId: string, items: Array<{ id: string; sortOrder: number }>) {
@@ -692,6 +732,7 @@ export class DashboardService {
         heroImageUrl: restaurant.heroImageUrl,
         currency: restaurant.currency,
         showPrices: dashboardSettings.showPrices ?? true,
+        deliveryFee: readDeliveryFee(dashboardSettings, restaurant.currency),
         productOpenMode: this.normalizeProductOpenMode(dashboardSettings.productOpenMode),
         splashScreen: this.normalizeSplashScreenSettings(
           dashboardSettings.splashScreen,
@@ -717,6 +758,11 @@ export class DashboardService {
       }
     });
     const branch = current.branches[0] ?? null;
+    const existingSettings = this.asJsonObject(current.themeSettings?.settings);
+    const existingDashboardSettings = this.dashboardSettingsFromTheme(existingSettings);
+    const deliveryFee = dto.deliveryFee === undefined
+      ? readDeliveryFee(existingDashboardSettings, dto.currency ?? current.currency)
+      : parseDeliveryFeeInput(dto.deliveryFee, dto.currency ?? current.currency);
 
     const nextRestaurantSlug = allowAdminSettings && dto.slug !== undefined
       ? await this.uniqueRestaurantSlug(restaurantId, dto.slug)
@@ -762,8 +808,6 @@ export class DashboardService {
       ]);
     }
 
-    const existingSettings = this.asJsonObject(current.themeSettings?.settings);
-    const existingDashboardSettings = this.dashboardSettingsFromTheme(existingSettings);
     const nextDashboardSettings = {
       ...existingDashboardSettings,
       ...(dto.phone !== undefined ? { phone: dto.phone } : { phone: existingDashboardSettings.phone ?? "" }),
@@ -773,6 +817,7 @@ export class DashboardService {
       ...(dto.tiktokUrl !== undefined ? { tiktokUrl: dto.tiktokUrl } : { tiktokUrl: existingDashboardSettings.tiktokUrl ?? "" }),
       ...(dto.whatsappUrl !== undefined ? { whatsappUrl: dto.whatsappUrl } : { whatsappUrl: existingDashboardSettings.whatsappUrl ?? "" }),
       ...(dto.showPrices !== undefined ? { showPrices: dto.showPrices } : { showPrices: existingDashboardSettings.showPrices ?? true }),
+      deliveryFee,
       ...(dto.productOpenMode !== undefined
         ? { productOpenMode: this.normalizeProductOpenMode(dto.productOpenMode) }
         : { productOpenMode: this.normalizeProductOpenMode(existingDashboardSettings.productOpenMode) }),
@@ -1129,38 +1174,64 @@ export class DashboardService {
   }
 
   private async ensureAllCategory(restaurantId: string) {
-    const existing = await this.prisma.category.findFirst({
-      where: { restaurantId, slug: "all", deletedAt: null },
-      select: { id: true, isActive: true, sortOrder: true, name: true }
-    });
-
-    if (existing) {
-      if (!existing.isActive || existing.sortOrder !== 0 || existing.name !== "الكل") {
-        await this.prisma.category.update({
-          where: { id: existing.id },
-          data: { name: "الكل", isActive: true, sortOrder: 0 }
+    const where = { restaurantId_slug: { restaurantId, slug: "all" } };
+    // The unique key also covers soft-deleted rows. Reuse the existing row
+    // rather than inserting a conflicting second "all" category.
+    const normalize = async (category: {
+      id: string; name: string; sortOrder: number; isActive: boolean; deletedAt: Date | null;
+    }) => {
+      if (category.deletedAt !== null || !category.isActive
+        || category.sortOrder !== 0 || category.name !== "الكل") {
+        return this.prisma.category.update({
+          where: { id: category.id },
+          data: { deletedAt: null, name: "الكل", isActive: true, sortOrder: 0 }
         });
       }
-      return existing;
-    }
+      return category;
+    };
 
-    return this.prisma.category.create({
-      data: {
-        restaurantId,
-        name: "الكل",
-        slug: "all",
-        description: "كل الأصناف",
-        imagePosition: "78,50",
-        imageWidth: 34,
-        imageHeight: 34,
-        color: "#ed1f2b",
-        backgroundType: "GRADIENT",
-        backgroundValue: "linear-gradient(135deg, #ed1f2b, #7f1118)",
-        visualScrollEnabled: false,
-        sortOrder: 0,
-        isActive: true
-      }
+    const existing = await this.prisma.category.findUnique({
+      where,
+      select: { id: true, name: true, sortOrder: true, isActive: true, deletedAt: true }
     });
+    if (existing) return normalize(existing);
+
+    try {
+      return await this.prisma.category.create({
+        data: {
+          restaurantId,
+          name: "الكل",
+          slug: "all",
+          description: "كل الأصناف",
+          imagePosition: "78,50",
+          imageWidth: 34,
+          imageHeight: 34,
+          color: "#ed1f2b",
+          backgroundType: "GRADIENT",
+          backgroundValue: "linear-gradient(135deg, #ed1f2b, #7f1118)",
+          visualScrollEnabled: false,
+          sortOrder: 0,
+          isActive: true
+        }
+      });
+    } catch (error) {
+      // Concurrent dashboard requests may both observe a missing row. Only
+      // recover the exact (restaurantId, slug) unique race, not unrelated
+      // SQL errors such as another primary-key conflict.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError)
+        || error.code !== "P2002") throw error;
+      const target = error.meta?.target;
+      const slugRace = Array.isArray(target)
+        ? target.length === 2 && target.includes("restaurantId") && target.includes("slug")
+        : target === "Category_restaurantId_slug_key";
+      if (!slugRace) throw error;
+      const created = await this.prisma.category.findUnique({
+        where,
+        select: { id: true, name: true, sortOrder: true, isActive: true, deletedAt: true }
+      });
+      if (!created) throw error;
+      return normalize(created);
+    }
   }
 
   private async nextCategorySortOrder(restaurantId: string) {

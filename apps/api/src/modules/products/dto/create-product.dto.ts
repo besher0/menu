@@ -1,4 +1,4 @@
-import { IsArray, IsBoolean, IsNumber, IsObject, IsOptional, IsString, Min } from "class-validator";
+import { IsArray, IsBoolean, IsIn, IsNumber, IsObject, IsOptional, IsString, Min } from "class-validator";
 
 type IngredientInput = string | {
   name?: string;
@@ -20,6 +20,11 @@ export class CreateProductDto {
   @IsString({ each: true })
   branchIds?: string[];
 
+// POST-only intent. The product remains a hidden Legacy shell until its tree is saved.
+  @IsOptional()
+  @IsIn(["NETWORK_SETUP"])
+  configurationIntent?: "NETWORK_SETUP";
+
   @IsString()
   name: string;
 
@@ -35,9 +40,10 @@ export class CreateProductDto {
   @IsString()
   description?: string;
 
+  @IsOptional()
   @IsNumber()
   @Min(0)
-  basePrice: number;
+  basePrice?: number;
 
   @IsOptional()
   @IsString()

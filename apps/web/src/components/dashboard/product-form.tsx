@@ -1,4 +1,5 @@
 "use client";
+import { displayCurrencyAmount } from "@/lib/currency-display";
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { authHeaders, getBrowserSession, resolveStoredRestaurant, setStoredRestaurant } from "@/lib/session";
+import { ProductConfigurationEditor } from "./product-configuration/product-configuration-editor";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
@@ -121,7 +123,9 @@ type ProductDetails = {
   id: string;
   name: string;
   description?: string | null;
-  basePrice: number;
+  basePrice: number | null;
+  configurationMode?: "LEGACY" | "NETWORK";
+  configurationVersion?: number;
   currency: string;
   isNew?: boolean;
   isFeatured?: boolean;
@@ -275,6 +279,8 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [mealDetailSearch, setMealDetailSearch] = useState("");
   const [mealDetailLibraryStatus, setMealDetailLibraryStatus] = useState<"idle" | "loading" | "error">("idle");
   const [detailIconSearch, setDetailIconSearch] = useState("");
+  const [configurationMode, setConfigurationMode] = useState<"LEGACY" | "NETWORK">("LEGACY");
+  const [configurationDirty, setConfigurationDirty] = useState(false);
   const [form, setForm] = useState<FormState>(() => emptyProductForm());
 
   function update<K extends keyof FormState>(key: K, value: FormState[K]) {
@@ -700,6 +706,7 @@ export function ProductForm({ productId }: { productId?: string }) {
     setUploadStatus("idle");
     setModelUploadStatus("idle");
     setMessage("");
+    setConfigurationMode("LEGACY");
   }, [productId]);
 
   useEffect(() => {
@@ -742,6 +749,8 @@ export function ProductForm({ productId }: { productId?: string }) {
           isPopular: product.isPopular ?? false
         });
         setProductReady(true);
+
+        setConfigurationMode(product.configurationMode ?? "LEGACY");
       } catch (error) {
         setStatus("error");
         setMessage(error instanceof Error ? error.message : "تعذر تحميل المنتج.");
@@ -771,7 +780,9 @@ export function ProductForm({ productId }: { productId?: string }) {
         body: JSON.stringify({
           name: form.name,
           description: form.description,
-          basePrice: Number(form.basePrice),
+          ...(!productId && configurationMode === "NETWORK" ? { configurationIntent: "NETWORK_SETUP" } : {}),
+          ...(configurationMode === "NETWORK" || form.basePrice.trim() === "" ? {} : { basePrice: Number(form.basePrice) }),
+
           allBranches: form.allBranches,
           branchIds: form.allBranches ? [] : form.branchIds.filter(id => branches.some(branch => branch.id === id)),
           currency: form.currency,
@@ -825,8 +836,18 @@ export function ProductForm({ productId }: { productId?: string }) {
       }
 
       setStatus("success");
-      setMessage("تم حفظ المنتج بنجاح.");
-      setTimeout(() => router.push("/dashboard/products"), 700);
+      if (!productId && configurationMode === "NETWORK") {
+        const payload = await response.json().catch(() => null);
+        const createdId = payload?.data?.id ?? payload?.id;
+        if (typeof createdId !== "string" || !createdId) {
+          throw new Error("تم إنشاء الصنف لكن لم يُرجع الخادم معرّفه. افتحه من قائمة المنتجات لإكمال الشبكة.");
+        }
+        setMessage("تم إنشاء شبكة غير مسعّرة وغير متاحة للعامة. أكمل التكوين ثم فعّل التوفر يدويًا.");
+        router.push(`/dashboard/products/${encodeURIComponent(createdId)}/edit`);
+      } else {
+        setMessage("تم حفظ المنتج بنجاح.");
+        if (!configurationDirty) setTimeout(() => router.push("/dashboard/products"), 700);
+      }
     } catch (error) {
       setStatus("error");
       setMessage(error instanceof Error ? error.message : "حدث خطأ أثناء الحفظ.");
@@ -1058,6 +1079,7 @@ export function ProductForm({ productId }: { productId?: string }) {
   }, [detailIconSearch]);
 
   return (
+    <>
     <form className={`product-form-page ${isSuperAdmin ? "" : "owner-product-form"}`} onSubmit={handleSubmit}>
       <section className="products-header">
         <div>
@@ -1065,8 +1087,8 @@ export function ProductForm({ productId }: { productId?: string }) {
             <ArrowRight size={18} />
             المنتجات
           </Link>
-          <h1>إضافة منتج</h1>
-          <p>الحقول هنا مطابقة لمسار API الحالي، وسيتم توسيعها لاحقًا للخيارات والإضافات والوسائط.</p>
+          <h1>{productId ? "تعديل المنتج" : "إضافة منتج"}</h1>
+          <p>{productId ? "عدّل بيانات الصنف هنا، وشبكة التكوين في المحرر أسفل الصفحة." : "أنشئ صنفًا عاديًا أو ابدأ إعداد شبكة ثم أكملها في المحرر."}</p>
         </div>
         <button className="primary-action" type="submit" disabled={status === "saving" || !branchesReady || Boolean(productId && !productReady)}>
           {status === "saving" ? <Loader2 className="spin" size={22} /> : <Save size={22} />}
@@ -1076,6 +1098,14 @@ export function ProductForm({ productId }: { productId?: string }) {
 
       <section className="product-form-layout">
         <div className="product-form-card">
+          {!productId ? (
+            <fieldset className="full product-creation-mode">
+              <legend>نوع الصنف الجديد</legend>
+              <label><input type="radio" name="creation-mode" checked={configurationMode === "LEGACY"} onChange={() => setConfigurationMode("LEGACY")} /> صنف عادي بسعر أساسي</label>
+              <label><input type="radio" name="creation-mode" checked={configurationMode === "NETWORK"} onChange={() => setConfigurationMode("NETWORK")} /> إعداد شبكة تكوين (أحجام، إضافات، كومبوهات)</label>
+              {configurationMode === "NETWORK" ? <p>سيُنشأ الصنف بشبكة فارغة وBase Price بلا قيمة، دون سعر تمهيدي أو إتاحة للعامة. أكمل الأحجام أو الأسعار في المحرر قبل تفعيل التوفر.</p> : null}
+            </fieldset>
+          ) : null}
           <label className="full">
             <span>المطعم</span>
             <input value={selectedRestaurantName || selectedRestaurantId} readOnly required />
@@ -1241,7 +1271,7 @@ export function ProductForm({ productId }: { productId?: string }) {
             )}
           </div>
 
-          <label>
+          {productId || configurationMode === "LEGACY" ? <label>
             <span>السعر</span>
             <input
               className="no-number-spin"
@@ -1249,9 +1279,12 @@ export function ProductForm({ productId }: { productId?: string }) {
               onChange={(event) => update("basePrice", event.target.value)}
               type="number"
               min="0"
-              required
+              step="0.000001"
+              required={!productId}
+              disabled={Boolean(productId && configurationMode === "NETWORK")}
             />
-          </label>
+            {productId && configurationMode === "NETWORK" ? <small className="field-hint">يُدار السعر الأساسي لمنتج Network من محرر الشبكة فقط، ويمكن تركه null دون تحويله إلى صفر.</small> : null}
+          </label> : null}
 
           <label>
             <span>العملة</span>
@@ -1518,10 +1551,24 @@ export function ProductForm({ productId }: { productId?: string }) {
           <p>{form.description || "وصف مختصر للمنتج سيظهر هنا."}</p>
           {form.ingredients.length ? <small>{form.ingredients.map((item) => item.name.trim()).filter(Boolean).join(" - ")}</small> : null}
           <b>
-            {form.basePrice || "0"} {form.currency}
+            {configurationMode === "NETWORK" ? productId ? "السعر من شبكة التكوين" : "شبكة غير مسعّرة بعد" : form.basePrice.trim() ? displayCurrencyAmount(form.basePrice, form.currency) : "لا يوجد سعر أساسي"}
           </b>
         </aside>
       </section>
     </form>
+    {productId && selectedRestaurantId ? (
+      <ProductConfigurationEditor
+        productId={productId}
+        productName={form.name}
+        currency={form.currency}
+        restaurantId={selectedRestaurantId}
+        onDirtyChange={setConfigurationDirty}
+        onSaved={(saved) => {
+          setConfigurationMode(saved.mode);
+          setForm((current) => ({ ...current, basePrice: saved.basePrice ?? "" }));
+        }}
+      />
+    ) : null}
+    </>
   );
 }
