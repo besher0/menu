@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import { describe, expect, it } from "vitest";
@@ -138,7 +139,8 @@ describe("product import parser", () => {
 
   it("accepts a generated template from a restaurant with no configured moods", async () => {
     const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(await workbookBufferWithoutMeta([["", "Item", "Category", 2]]));
+    const bytes = await workbookBufferWithoutMeta([["", "Item", "Category", 2]]);
+    await workbook.xlsx.read(Readable.from([bytes]));
     const meta = workbook.addWorksheet("__meta");
     meta.addRow(["templateVersion", "1"]);
     const file = Buffer.from(await workbook.xlsx.writeBuffer());
