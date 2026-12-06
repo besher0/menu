@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
-import { ArrowLeft, LoaderCircle, LockKeyhole, Mail, Utensils } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, Utensils } from "lucide-react";
 import { saveBrowserSession, type BrowserSession } from "@/lib/session";
 import { API_URL } from "@/lib/client-api";
 import styles from "./login-form.module.css";
@@ -10,6 +10,7 @@ export function LoginForm({ adminPortal }: { adminPortal: boolean }) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const pending = useRef(false);
 
   useEffect(() => {
@@ -61,19 +62,31 @@ export function LoginForm({ adminPortal }: { adminPortal: boolean }) {
   return <main className={styles.page} dir="rtl" lang="ar">
     <div className={styles.setting} aria-hidden="true" />
     <section className={styles.card} aria-labelledby="login-title">
-      <div className={styles.brand}><Utensils size={23} strokeWidth={2} aria-hidden="true" /><bdi>OrderSawa</bdi></div>
+      <div className={styles.brand} dir="ltr">
+        <span className={styles.brandMark}><Utensils size={27} strokeWidth={1.7} aria-hidden="true" /></span>
+        <span>OrderSawa</span>
+      </div>
       <h1 id="login-title">{adminPortal ? "دخول الإدارة" : "دخول صاحب المطعم"}</h1>
       {notice && <p className={styles.notice} role="status">{notice}</p>}
       <form onSubmit={submit} aria-busy={busy}>
         <label className={styles.field}>البريد الإلكتروني
           <span className={styles.control}><Mail aria-hidden size={18}/><input name="email" type="email" autoComplete="username" dir="ltr" autoCapitalize="none" spellCheck={false} required /></span>
         </label>
-        <label className={styles.field}>كلمة المرور
-          <span className={styles.control}><LockKeyhole aria-hidden size={18}/><input name="password" type="password" autoComplete="current-password" dir="auto" required /></span>
-        </label>
+        <div className={styles.field}>
+          <label htmlFor="login-password">كلمة المرور</label>
+          <div className={styles.control}>
+            <LockKeyhole aria-hidden size={18} />
+            <input id="login-password" name="password" type={passwordVisible ? "text" : "password"} autoComplete="current-password" autoCapitalize="none" spellCheck={false} dir="auto" required />
+            <button type="button" className={styles.reveal} aria-controls="login-password"
+              aria-label={passwordVisible ? "إخفاء كلمة المرور" : "إظهار كلمة المرور"}
+              onClick={() => setPasswordVisible(visible => !visible)}>
+              {passwordVisible ? <EyeOff size={19} aria-hidden="true" /> : <Eye size={19} aria-hidden="true" />}
+            </button>
+          </div>
+        </div>
         <label className={styles.remember}><input name="remember" type="checkbox" />أبقني مسجّل الدخول</label>
         {error && <p className={styles.error} role="alert">{error}</p>}
-        <button type="submit" disabled={busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}
+        <button className={styles.submit} type="submit" disabled={busy}>{busy ? "جارٍ تسجيل الدخول…" : "تسجيل الدخول"}
           {busy ? <LoaderCircle size={18} aria-hidden="true" /> : <ArrowLeft size={18} aria-hidden="true" />}
         </button>
       </form>
