@@ -1,6 +1,6 @@
 {
   "deviceSizes": [384, 640, 828, 1080, 1600],
-  "imageSizes": [64, 128, 256],
+  "imageSizes": [64, 128, 160, 256, 320],
   "qualities": [75],
   "formats": ["image/webp"],
   "minimumCacheTTL": 300,
