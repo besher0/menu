@@ -1645,6 +1645,24 @@ function VertigoFeaturedProducts({
   );
 }
 
+const rowPhotoCallbacks = new WeakMap<Element, () => void>();
+let rowPhotoObserver: IntersectionObserver | undefined;
+
+function observeRowPhoto(slot: HTMLElement, reveal: () => void) {
+  if (!("IntersectionObserver" in window)) { reveal(); return; }
+  rowPhotoObserver ??= new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) rowPhotoCallbacks.get(entry.target)?.();
+    }
+  }, { rootMargin: "200px 0px" });
+  rowPhotoCallbacks.set(slot, reveal);
+  rowPhotoObserver.observe(slot);
+  return () => {
+    rowPhotoObserver?.unobserve(slot);
+    rowPhotoCallbacks.delete(slot);
+  };
+}
+
 // Default shallow comparison includes every callback: no stale event closures.
 const MenuProductCard = memo(function MenuProductCard({
   product, productListLayout, productClassName, imagePosition, quantity, showNetworkControl,
@@ -1659,12 +1677,22 @@ const MenuProductCard = memo(function MenuProductCard({
   setManagedNetworkProduct: (product: PublicProduct) => void; setNewNetworkProduct: (product: PublicProduct) => void;
   setProductQuantity: (product: PublicProduct, quantity: number) => void; addToCart: (product: PublicProduct) => void;
 }) {
+    // Keep the first screen in the server HTML. For stable-height list rows
+    // further away, start photo delivery when scrolling brings the row near.
+    const distant = imagePosition < 0 && productListLayout === "single" && !productClassName.includes("card-horizontal-contained");
+    const photoSlot = useRef<HTMLSpanElement>(null);
+    const [approached, setApproached] = useState(false);
+    useEffect(() => {
+      if (!distant || approached || !photoSlot.current) return;
+      return observeRowPhoto(photoSlot.current, () => setApproached(true));
+    }, [distant, approached]);
+    const photo = <ProductImageMedia product={product} sizes={productListLayout === "double" ? "(max-width: 430px) 50vw, 215px" : "142px"}
+      loading={imagePosition >= 0 ? "eager" : "lazy"}
+      fetchPriority={imagePosition === 0 ? "high" : "low"} />;
     const productContent = (
       <>
-        <span className="menu-product-image-link">
-          <ProductImageMedia product={product} sizes={productListLayout === "double" ? "(max-width: 430px) 50vw, 215px" : "142px"}
-            loading={imagePosition >= 0 ? "eager" : "lazy"}
-            fetchPriority={imagePosition === 0 ? "high" : "low"} />
+        <span className="menu-product-image-link" ref={photoSlot}>
+          {!distant || approached || !productImage(product) ? photo : <noscript>{photo}</noscript>}
         </span>
         <div className="menu-product-copy">
           <b dir="auto">{product.name}</b>
