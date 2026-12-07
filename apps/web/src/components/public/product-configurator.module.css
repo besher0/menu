@@ -419,16 +419,8 @@
   font-size: 13px;
 }
 
-.unavailable,
-.state {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 14px;
-  border: 1px solid var(--color-error);
-  border-radius: var(--radius-button, 14px);
-  background: color-mix(in srgb, var(--color-surface) 90%, var(--color-error));
-  color: var(--color-error);
+.unavailable {
+  composes: notice from "./configuration-state.module.css";
 }
 
 .configurator :where(button, a):focus-visible {
@@ -446,17 +438,11 @@
 }
 
 .state {
-  justify-content: center;
-  min-height: 100px;
-  margin: 18px 0;
+  composes: state from "./configuration-state.module.css";
 }
 
 .spin {
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
+  composes: spin from "./configuration-state.module.css";
 }
 
 @media (max-width: 640px) {

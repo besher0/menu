@@ -1,0 +1,26 @@
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 14px;
+  border: 1px solid var(--color-error);
+  border-radius: var(--radius-button, 14px);
+  background: color-mix(in srgb, var(--color-surface) 90%, var(--color-error));
+  color: var(--color-error);
+}
+
+.state {
+  composes: notice;
+  justify-content: center;
+  min-height: 100px;
+  margin: 18px 0;
+}
+
+.spin {
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
