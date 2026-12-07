@@ -47,8 +47,8 @@ export async function renderRestaurantEntry(props: EntryPageProps, view: Restaur
     return <BranchSelectorClient restaurant={entry.restaurant} destination={restaurantPath(slug, path, shortRoutes)} />;
   }
   return <>
-    <PublicSplash key={slug} restaurant={entry.menu.restaurant} primary={entry.menu.theme.colors.primary} />
     <RestaurantShell key={JSON.stringify([slug, entry.menu.selectedBranchId])} initialData={entry.menu}
       shortRoutes={shortRoutes} testEnabled={await networkOrderTestPageEnabled()} />
+    <PublicSplash key={slug} restaurant={entry.menu.restaurant} primary={entry.menu.theme.colors.primary} />
   </>;
 }
