@@ -546,22 +546,50 @@ const menuActionBootstrap = `(() => {
   const menu = document.currentScript.parentElement;
   const pending = [];
   let opening = false;
+  let scope;
+  let pressed;
+  function release() {
+    pressed?.cancel();
+    pressed = undefined;
+  }
+  function clear() {
+    release();
+    pending.length = 0;
+    opening = false;
+  }
+  function cancelOpen(event) {
+    if (event.key !== "Escape" || !opening) return;
+    release();
+    pending.pop();
+    opening = false;
+  }
   function capture(event) {
     if (!menu.isConnected) { menu.takePendingActions(); return; }
     const button = event.target.closest?.("button[data-menu-increase],button[data-menu-open]");
     if (!event.isTrusted || event.defaultPrevented || !button || !menu.contains(button) || button.disabled || menu.hidden) return;
     event.stopPropagation();
-    if (!opening) pending.push(button);
-    if (button.hasAttribute("data-menu-open")) opening = true;
+    if (scope !== location.href) clear();
+    scope = location.href;
+    if (opening) return;
+    pending.push(button);
+    if (button.hasAttribute("data-menu-open")) {
+      opening = true;
+      pressed = button.animate?.([{opacity: 0.82}, {opacity: 0.82}], {duration: 1, fill: "forwards"});
+    }
   }
-  const clear = () => { pending.length = 0; };
   // React delegates at the document root and may intercept a discrete event
   // during hydration. Take ownership before it, only for this menu's buttons.
   window.addEventListener("click", capture, true);
   window.addEventListener("pagehide", clear);
+  window.addEventListener("popstate", clear);
+  window.addEventListener("keydown", cancelOpen);
   menu.takePendingActions = () => {
+    if (scope !== location.href) clear();
+    release();
     window.removeEventListener("click", capture, true);
     window.removeEventListener("pagehide", clear);
+    window.removeEventListener("popstate", clear);
+    window.removeEventListener("keydown", cancelOpen);
     delete menu.takePendingActions;
     return pending;
   };
