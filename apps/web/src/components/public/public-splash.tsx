@@ -1,7 +1,11 @@
 import { createElement, type CSSProperties } from "react";
 import type { PublicMenuData } from "@/lib/api";
 import { safePublicImageSource } from "./public-image-model";
-import { SplashLoader } from "./splash-loader";
+import { splashRuntime } from "./splash-runtime";
+
+export function SplashBootstrap() {
+  return <script dangerouslySetInnerHTML={{ __html: splashRuntime }} />;
+}
 
 export function PublicSplash({ restaurant, primary }: { restaurant: PublicMenuData["restaurant"]; primary: string }) {
   const settings = restaurant.splashScreen;
@@ -20,6 +24,6 @@ export function PublicSplash({ restaurant, primary }: { restaurant: PublicMenuDa
         <span className="public-logo-fallback" hidden={!!logo} suppressHydrationWarning />
       </button>
     </dialog>)}
-    <SplashLoader sessionKey={sessionKey} />
+    <SplashBootstrap />
   </>;
 }

@@ -73,7 +73,7 @@ def main():
                 profile=Path(temp)/"chrome"
                 chrome=subprocess.Popen([browser,"--headless=new","--disable-gpu","--disable-background-networking",
                     "--no-first-run","--window-size=390,850","--no-proxy-server","--user-data-dir="+str(profile),
-                    "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",url],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
                 try:
                     subprocess.run(["node",source/"scripts/browser-dom.cjs",profile,url],env={**os.environ,"BROWSER_SMOKE_REWRITE_SECRET":rewrite_secret},timeout=40,check=True)
                 finally:

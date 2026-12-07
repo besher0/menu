@@ -113,7 +113,9 @@ export class DashboardService {
           (p.id = e.metadata->>'productId' OR
           (e.metadata->>'productId' IS NULL AND p.slug = e.metadata->>'productSlug'))
         WHERE e."restaurantId" = ${restaurantId} AND e.type = 'PRODUCT_VIEWED'
-          AND e."createdAt" BETWEEN ${window.start} AND ${updatedAt}
+          -- AnalyticsEvent stores UTC wall times; raw Prisma Date binds are timestamptz.
+          AND e."createdAt" BETWEEN (${window.start}::timestamptz AT TIME ZONE 'UTC')
+                                AND (${updatedAt}::timestamptz AT TIME ZONE 'UTC')
         GROUP BY p.id ORDER BY views DESC, p.id LIMIT ${rankingOnly ? Prisma.sql`ALL` : Prisma.sql`5`}
       )
       SELECT p.id, p.name, counts.views, (SELECT i.url FROM "ProductImage" i

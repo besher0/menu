@@ -1031,7 +1031,7 @@ describe.skipIf(!url)("Unified editor / disposable PostgreSQL + real authenticat
     expect(JSON.stringify((await existing(forged)).product.ingredients)).not.toContain("Foreign-only");
   });
 
-  it("measures batched library projection on isolated catalogs with 20, 100 and 500 products", async () => {
+  it("measures batched library projection on isolated catalogs with 50, 100 and 500 products", async () => {
     await measureLinkedLibraryReads();
     if (process.env.LIBRARY_A4_FULL_BENCHMARK === "1") {
       await promisify(execFile)(process.execPath,[resolve(__dirname,"../../../prisma/library-market-benchmark.cjs")],{timeout:120_000});
@@ -1538,7 +1538,7 @@ async function measureLinkedLibraryReads() {
     assert.deepEqual(after, original);
     await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
     const address=server.address(); assert(address && typeof address!=="string");
-    for (const n of [20,100,500]) for (const mode of ["stored","linked"]) {
+    for (const n of [50,100,500]) for (const mode of ["stored","linked"]) {
       const url: string="http://127.0.0.1:"+address.port+"/"+mode+"?n="+n;
       const warm: Response=await fetch(url); assert.equal(warm.status,200); await warm.arrayBuffer();
       const elapsed:number[]=[], counts:number[]=[], durations:number[]=[];

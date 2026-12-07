@@ -418,6 +418,41 @@ integration("Stage 6E.2 trusted mixed WhatsApp checkout on disposable PostgreSQL
     await expect(dashboard.updateCategory(tenant, category.id, { name: "ＡＬＬ" })).rejects.toThrow("الكل");
   });
 
+  it.each([
+    ["UTC", "UTC", "2026-12-07T00:09:00Z", "2026-12-07T00:00:00Z"],
+    ["SY", "Asia/Damascus", "2026-12-06T20:59:59Z", "2026-12-05T21:00:00Z"],
+    ["SY", "Asia/Damascus", "2026-12-06T21:00:01Z", "2026-12-06T21:00:00Z"],
+    ["DE", "Europe/Berlin", "2026-03-29T01:30:00Z", "2026-03-28T23:00:00Z"],
+    ["DE", "Europe/Berlin", "2026-10-25T02:30:00Z", "2026-10-24T22:00:00Z"],
+  ])("counts UTC events on both edges of the business day in %s at %s / %s", async (country, zone, now, midnight) => {
+    const tenant = "pb2-report";
+    const productId = "pb2-product";
+    await prisma.restaurant.create({ data: { id: tenant, slug: tenant, name: tenant, country, currency: "USD" } });
+    try {
+      await prisma.product.create({ data: { id: productId, restaurantId: tenant, slug: productId, name: productId, basePrice: 1 } });
+      const service = new DashboardService(prisma as unknown as PrismaService, app.get(FeatureFlagsService));
+      const first = Date.parse(midnight), last = Date.parse(now);
+      await prisma.analyticsEvent.createMany({ data: [first - 1, first, last, last + 1].map(ms => ({
+        restaurantId: tenant, type: "PRODUCT_VIEWED", metadata: { productId }, createdAt: new Date(ms)
+      })) });
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(last));
+      for (const period of ["1", "7", "30"]) {
+        const report = await service.overview(tenant, period);
+        expect(report.zone).toBe(zone);
+        if (period === "1") expect(report.start.getTime()).toBe(first);
+        const expected = period === "1" ? 2 : 3;
+        expect(report.views).toBe(expected);
+        expect(report.lists.topViewedProducts.map(p => [p.id, p.views])).toEqual([[productId, expected]]);
+      }
+    } finally {
+      vi.useRealTimers();
+      await prisma.analyticsEvent.deleteMany({ where: { restaurantId: tenant } });
+      await prisma.product.deleteMany({ where: { restaurantId: tenant } });
+      await prisma.restaurant.delete({ where: { id: tenant } });
+    }
+  });
+
   it("uses restaurant-local calendar boundaries across midnight and DST", async () => {
     const tenant = "s6e2-r1";
     const service = new DashboardService(prisma as unknown as PrismaService, app.get(FeatureFlagsService));

@@ -32,7 +32,7 @@ async function main(){
  const server=http.createServer(app);await new Promise(r=>server.listen(0,"127.0.0.1",r));const host="http://127.0.0.1:"+server.address().port;
  try{
   await metrics.$executeRawUnsafe("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
-  for(const n of [10,20,100,500]){
+  for(const n of [50,100,200,500]){
     const tenant="i1ops"+n, categoryId=tenant+"-category",id=tenant+"-000";
     await db.restaurant.create({data:{id:tenant,slug:tenant,name:"Demo "+n,currency:"SYP",marketId:"market-a"}});
     await db.category.create({data:{id:categoryId,restaurantId:tenant,slug:"demo",name:"Demo"}});
@@ -41,7 +41,7 @@ async function main(){
     const group={type:"SIZE",id:"sizes",label:"Sizes",sizes:[{id:"s",label:"Small",price:"100"}],children:[{type:"OPTIONS",id:"extras",label:"Extras",min:0,max:1,includedQuantity:0,options:[{id:"a",label:"Extra",price:"20",maxQuantity:1}]}]};
     await db.product.update({where:{id},data:{basePrice:null,configurationVersion:1,configurationTree:{schemaVersion:2,productId:id,basePrice:null,revision:1,groups:[group]}}});
     const selection={schemaVersion:2,productId:id,configurationRevision:1,groups:[{type:"SIZE",groupId:"sizes",sizeChoiceId:"s",children:[{type:"OPTIONS",groupId:"extras",instances:[{optionId:"a",instanceId:"1"}]}]}]};
-    for(const action of (n===10?["reorder"]:["firstPage",...(scrollBenchmark&&n>=100?["nextPage","visibleWindow"]:[]),"snapshot200","snapshot304","reorder","quote"])){
+    for(const action of (["firstPage",...(scrollBenchmark&&n>=100?["nextPage","visibleWindow"]:[]),"snapshot200","snapshot304","reorder","quote"])){
      const rows={};
      for(let iteration=0;iteration<7;iteration++){
       const modes=Object.keys(arms);const ordered=modes.slice(iteration%modes.length).concat(modes.slice(0,iteration%modes.length));

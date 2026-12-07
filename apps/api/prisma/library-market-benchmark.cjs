@@ -36,7 +36,7 @@ async function main() {
     assert.equal(await db.product.count({where:{restaurantId:tenant}}),500);
     await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
     const base="http://127.0.0.1:"+server.address().port;
-    for(const n of [20,100,500]){
+    for(const n of [50,100,500]){
       await db.product.updateMany({where:{restaurantId:tenant,slug:{gte:String(n).padStart(3,"0")}},data:{isActive:false}});
       await db.product.updateMany({where:{restaurantId:tenant,slug:{lt:String(n).padStart(3,"0")}},data:{isActive:true}});
       const modes=Object.keys(services);
@@ -65,7 +65,7 @@ async function main() {
           httpP95Ms:elapsed[18],bytes:rows[0].bytes,meanProcessCpuMs:mean("cpuMs")});
       }
     }
-    const deltas=[20,100,500].map(n=>{const arm=name=>result.find(r=>r.products===n && r.mode===name);return arm("I1").queries-arm("B4").queries;});
+    const deltas=[50,100,500].map(n=>{const arm=name=>result.find(r=>r.products===n && r.mode===name);return arm("I1").queries-arm("B4").queries;});
     assert.deepEqual(deltas,[2,2,2]);
     fs.writeFileSync(path.join(path.dirname(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY),"full-library-performance.json"),JSON.stringify({
       revisions,scope:"Same local HTTP handler calls full PublicMenuService.products; three historical public menu services loaded from Git, I1 service from build, shared local dependencies, schema, data and client. Warm, rotating, sequential requests. Process CPU includes HTTP client. Both restaurant rows include the new marketId column.",result},null,2));

@@ -6,7 +6,7 @@ const {once} = require('node:events');
 const {randomBytes} = require('node:crypto');
 const {setTimeout: sleep} = require('node:timers/promises');
 const {PrismaClient} = require('@prisma/client');
-const sizes = [20, 100, 500];
+const sizes = [50, 100, 500];
 
 async function buildFixture(db) {
   const url = new URL(process.env.DATABASE_URL);

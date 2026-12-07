@@ -1,8 +1,6 @@
-import { readFileSync } from "node:fs";
+import { splashRuntime as runtime } from "./splash-runtime";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
-
-const runtime = readFileSync(new URL("../../../public/public-menu-splash-v1.js", import.meta.url), "utf8");
 
 it("keeps the splash scoped to the restaurant and consumes its dismissal", () => {
   vi.useFakeTimers();
@@ -19,7 +17,7 @@ it("keeps the splash scoped to the restaurant and consumes its dismissal", () =>
       querySelector() { return dialog; }
     }
     runInNewContext(runtime, {
-      HTMLElement: Element, customElements: { define: (_: string, c: typeof Tag) => { Tag = c; } },
+      HTMLElement: Element, customElements: { get: () => undefined, define: (_: string, c: typeof Tag) => { Tag = c; } },
       sessionStorage: { getItem: (key: string) => storage.get(key), setItem: (k: string, v: string) => storage.set(k,v) },
       queueMicrotask: (f: () => void) => f(), setTimeout, clearTimeout
     });

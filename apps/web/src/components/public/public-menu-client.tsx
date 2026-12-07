@@ -1664,7 +1664,7 @@ const MenuProductCard = memo(function MenuProductCard({
         <span className="menu-product-image-link">
           <ProductImageMedia product={product} sizes={productListLayout === "double" ? "(max-width: 430px) 50vw, 215px" : "142px"}
             loading={imagePosition >= 0 ? "eager" : "lazy"}
-            fetchPriority={imagePosition === 0 ? "high" : "auto"} />
+            fetchPriority={imagePosition === 0 ? "high" : "low"} />
         </span>
         <div className="menu-product-copy">
           <b dir="auto">{product.name}</b>

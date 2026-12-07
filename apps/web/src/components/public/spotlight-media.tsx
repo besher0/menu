@@ -11,6 +11,7 @@ export function SpotlightMedia({ current, next, previous, active }: {
   current: Frame; next?: Frame; previous?: Frame; active: boolean;
 }) {
   const root = useRef<HTMLSpanElement>(null);
+  const movement = useRef({ key: current.key, lastMove: -Infinity, rapid: false });
   const [prepared, setPrepared] = useState<string[]>([]);
   const currentKey = current.key, nextKey = next?.key, previousKey = previous?.key;
   const frames = [current, next, previous].filter((frame, i, all): frame is Frame =>
@@ -18,10 +19,14 @@ export function SpotlightMedia({ current, next, previous, active }: {
     (i === 0 || (active && prepared.includes(frame.key))));
 
   useEffect(() => {
+    if (movement.current.key !== currentKey) {
+      const now = performance.now();
+      movement.current = { key: currentKey, lastMove: now, rapid: now - movement.current.lastMove < 1000 };
+    }
     if (!active || !root.current) return;
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? "")) return;
-    const order = Array.from(new Set([currentKey, nextKey, ...(connection?.effectiveType === "3g" ? [] : [previousKey])].filter((key): key is string => !!key)));
+    const order = Array.from(new Set([currentKey, nextKey, ...(prepared.includes(previousKey ?? "") ? [previousKey] : [])].filter((key): key is string => !!key)));
     const element = root.current;
     let activeEffect = true;
     let timer: number;
@@ -43,7 +48,9 @@ export function SpotlightMedia({ current, next, previous, active }: {
     }
     function schedule() {
       window.clearTimeout(timer);
-      timer = window.setTimeout(() => void advance(), 80);
+      // The first deliberate step keeps its forward neighbour. During a run
+      // of fast steps, wait for the visible image to load and the user to pause.
+      timer = window.setTimeout(() => void advance(), movement.current.rapid ? 1100 : 80);
     }
     // Remember the current frame for the next move, even at the section edge.
     setPrepared(old => {
