@@ -2262,10 +2262,16 @@ function MenuView({
       return;
     }
 
+    // On touch there may be no hover or focus before navigation. Start the
+    // selected product's normal request alongside the configurator chunk.
+    if (product.id && isNetworkProduct(product)) {
+      preloadProductConfigurator();
+      menuShell?.configurations.prefetch(product, language, product.currency);
+    }
     const returnQuery = menuReturnQueryRef.current;
     const returnHref = `${restaurantPath(data.restaurant.slug, "/menu", useSubdomainRoutes)}${returnQuery ? `?${returnQuery}` : ""}`;
     navigateTo(productHref(data.restaurant.slug, product, returnHref, useSubdomainRoutes));
-  }, [productListLayout, data.restaurant.slug, navigateTo, useSubdomainRoutes]);
+  }, [productListLayout, data.restaurant.slug, navigateTo, useSubdomainRoutes, menuShell, language]);
 
   function handleSpotlightTouchStart(event: TouchEvent<HTMLElement>) {
     spotlightTouchStartX.current = event.touches[0]?.clientX ?? null;
