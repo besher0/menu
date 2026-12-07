@@ -2,7 +2,7 @@
 
 import { Component, lazy, Suspense, type ComponentProps, type ReactNode } from "react";
 import { Loader2 } from "lucide-react";
-import styles from "./configuration-state.module.css";
+import styles from "./product-configurator.module.css";
 
 // Only component code is shared here, never restaurant/configuration data.
 const loadConfigurator = () => import("./product-configurator");
