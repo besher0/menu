@@ -6,6 +6,13 @@ import { canOptimizePublicImage, safePublicImageSource } from "./public-image-mo
 import policy from "../../../public-image-policy.json";
 
 describe("public image delivery boundaries", () => {
+  it("offers a sufficiently detailed list thumbnail at DPR 1, 2 and 3", () => {
+    const sizes = [...policy.imageSizes, ...policy.deviceSizes].sort((a, b) => a - b);
+    const thumbnail = renderToStaticMarkup(<PublicImage src="/assets/public/food.jpg" sizes="142px" alt="Food" />);
+    expect(thumbnail).toContain('sizes="142px"');
+    expect(thumbnail).toContain('srcSet=');
+    expect([1, 2, 3].map(dpr => sizes.find(size => size >= 142 * dpr))).toEqual([160, 320, 640]);
+  });
   it.each(["javascript:alert(1)","//evil.test/x.jpg","https://user:pass@images.pexels.com/photos/1/x.jpg","bogus", "https://ok.test\\evil.jpg", "", null])("rejects malformed/unsafe image %s", src => {
     expect(safePublicImageSource(src)).toBe("");
   });
