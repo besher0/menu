@@ -7,6 +7,7 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
   try {
     const stylesPage = await browser.newPage({ javaScriptEnabled: false });
     try {
+      await stylesPage.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
       for (const [pathname, management] of [[menuPath, false], ["/dashboard/products", true], ["/admin/restaurants", true]]) {
         await stylesPage.goto(origin + pathname);
         const includesBranchEditor = await stylesPage.evaluate(() => Array.from(document.styleSheets).some(sheet => {
