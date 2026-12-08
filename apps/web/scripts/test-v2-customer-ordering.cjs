@@ -30,7 +30,6 @@ async function main(){
  assert(branches.length<=1,'Ordering fixture must resolve without a picker');
  const branchId=branches[0]?.id??null;
  const cartKey='cart:ordering-restaurant:'+(branchId??'main');
- if(!demo)await require('./test-menu-hydration.cjs')({chromium,executable,origin,product:product('ordering-ordinary'),cartKey,note});
  for(const width of demo?[1280]:[1280,1440,430,390,360]){
   browser=await chromium.launch({headless:!demo,executablePath:executable,args:['--no-proxy-server']});const context=await browser.newContext({viewport:{width,height:950},isMobile:width<600,hasTouch:width<600,serviceWorkers:'block'});
   await context.addInitScript(({token})=>{const restaurant={id:'ordering-restaurant',slug:'ordering-restaurant',name:'DEMO مطعم V2'};localStorage.setItem('menu-builder-session',JSON.stringify({accessToken:token,user:{id:'ordering-owner',role:'USER'},memberships:[{role:'OWNER',restaurant}]}));localStorage.setItem('menu-builder-restaurant',JSON.stringify(restaurant));},{token});
@@ -69,6 +68,9 @@ async function main(){
   for(const [mode,layout] of [['grid','double'],['large','single'],['list','single']]){
     const changed=await fetch(api+'/dashboard/theme',{method:'PATCH',headers:{'content-type':'application/json',authorization:'Bearer '+token,'x-restaurant-id':'ordering-restaurant'},body:JSON.stringify({settings:{...settings,layout:{...settings.layout,categoryProductListLayout:layout}}})});
     assert.equal(changed.status,200,await changed.text());
+    if(!demo && width===1280 && (mode==='grid' || mode==='list')) {
+      await require('./test-menu-hydration.cjs')({chromium,executable,origin,product:product('ordering-ordinary'),cartKey,note,layout});
+    }
     await page.goto(origin+'/m/ordering-restaurant/menu?category=all&display='+mode,{waitUntil:'domcontentloaded'});
     if(mode==='grid'){
       await page.locator('.menu-product-grid').first().waitFor();

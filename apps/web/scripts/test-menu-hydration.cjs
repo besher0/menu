@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 
 // Hold the actual production chunks so timing cannot make an early-input test pass by accident.
-module.exports = async function testMenuHydration({ chromium, executable, origin, product, cartKey, note }) {
+module.exports = async function testMenuHydration({ chromium, executable, origin, product, cartKey, note, layout = "single" }) {
   const browser = await chromium.launch({ executablePath: executable });
   const menuPath = "/m/ordering-restaurant/menu?category=all&display=list";
   try {
@@ -20,12 +20,20 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
     } finally {
       await stylesPage.close();
     }
-    for (const action of ["open twice", "Escape", "history back", "branch change", "increase then open"]) {
+    const actions = layout === "double" ? ["open twice"] : ["open twice", "Escape", "history back", "branch change", "increase then open"];
+    for (const action of actions) {
       const context = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
       let releaseScripts;
       const scripts = new Promise(resolve => { releaseScripts = resolve; });
       try {
-        await context.addInitScript(() => sessionStorage.setItem("splash:ordering-restaurant", "1"));
+        await context.addInitScript(() => {
+          sessionStorage.setItem("splash:ordering-restaurant", "1");
+          window.replayedMenuOpens = [];
+          window.addEventListener("click", event => {
+            const button = event.target.closest?.("button[data-menu-open]");
+            if (!event.isTrusted && button) window.replayedMenuOpens.push(button.dataset.menuOpen);
+          }, true);
+        });
         await context.route("**/*", async route => {
           const url = new URL(route.request().url());
           if (url.origin !== origin) return route.abort();
@@ -58,7 +66,8 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
         const opens = action === "open twice" || action === "increase then open";
         if (opens) {
           await page.locator(".product-sheet h1,.product-quick-modal h2").filter({ hasText: product.name }).first().waitFor();
-          assert.equal(await page.evaluate(() => history.length), historyLength + 1);
+          assert.deepEqual(await page.evaluate(() => window.replayedMenuOpens), [product.slug]);
+          assert.equal(await page.evaluate(() => history.length), historyLength + (layout === "double" ? 0 : 1));
         } else {
           await page.waitForFunction(() => {
             const button = document.querySelector("[data-menu-open]");
@@ -66,11 +75,12 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
           });
           assert.equal(new URL(page.url()).pathname, menuPath.split("?")[0]);
           assert.equal(await page.locator(".product-sheet h1,.product-quick-modal h2").count(), 0);
+          assert.deepEqual(await page.evaluate(() => window.replayedMenuOpens), []);
         }
         const items = await page.evaluate(key => JSON.parse(localStorage.getItem(key) || '{"items":[]}').items, cartKey);
         assert.equal(items.length, action === "increase then open" ? 1 : 0);
         if (items.length) assert.equal(items[0].quantity, 1);
-        note("early menu interaction: " + action);
+        note("early menu interaction, " + layout + ": " + action);
       } finally {
         releaseScripts();
         await context.close();
