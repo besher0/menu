@@ -16,6 +16,21 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
             rule.selectorText?.split(",").some(selector => selector.trim() === ".os-product-branch-fields"));
         }));
         assert.equal(includesBranchEditor, management, pathname + " loads the correct route styles");
+        if (!management) {
+          for (const [width, headingSize] of [[390, "16px"], [1280, "19px"]]) {
+            await stylesPage.setViewportSize({ width, height: 844 });
+            const heading = await stylesPage.evaluate(() => {
+              const rail = document.createElement("div");
+              rail.className = "rail-head";
+              const title = rail.appendChild(document.createElement("h2"));
+              document.body.appendChild(rail);
+              const { fontSize, fontWeight } = getComputedStyle(title);
+              rail.remove();
+              return [fontSize, fontWeight];
+            });
+            assert.deepEqual(heading, [headingSize, "800"], "public recommendation heading at " + width);
+          }
+        }
       }
       note("public menu excludes management stylesheet; merchant and admin routes include it");
     } finally {
