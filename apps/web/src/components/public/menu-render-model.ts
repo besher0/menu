@@ -1,4 +1,3 @@
-import type { PublicProduct } from "@/lib/api";
 import type { CartItem } from "./cart-model";
 export { indexPublicCatalog as indexMenuProducts } from "@menu/shared";
 
@@ -11,24 +10,4 @@ export function indexMenuQuantities(cart: readonly CartItem[]) {
     else if (!legacy.has(line.slug)) legacy.set(line.slug, line.quantity);
   }
   return { legacy, network };
-}
-
-type NormalizedIngredient = { name: string; imageUrl?: string | null };
-
-export function isNetworkProduct(product: PublicProduct) {
-  return product.productConfiguration?.mode === "NETWORK";
-}
-
-export function productImage(product: Pick<PublicProduct, "imageUrl" | "images">) {
-  return product.imageUrl ?? product.images?.find((image) => image.url)?.url ?? null;
-}
-
-export function productIngredients(product: PublicProduct): NormalizedIngredient[] {
-  return (product.ingredients ?? [])
-    .map((ingredient) =>
-      typeof ingredient === "string"
-        ? { name: ingredient.trim(), imageUrl: null }
-        : { name: (ingredient.displayName || ingredient.name)?.trim() ?? "", imageUrl: ingredient.imageUrl ?? null }
-    )
-    .filter((ingredient) => ingredient.name || ingredient.imageUrl);
 }

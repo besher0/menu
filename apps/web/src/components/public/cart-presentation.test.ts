@@ -9,7 +9,7 @@ const line = (path: string, nodeId: string, label: string, chargedAmount: string
 
 describe("compact network cart choices", () => {
   it("shows the Legacy name without repeating the adjacent quantity control", () => {
-    const source = readFileSync(new URL("./public-cart-view.tsx", import.meta.url), "utf8");
+    const source = readFileSync(new URL("./public-menu-client.tsx", import.meta.url), "utf8");
     expect(source).toContain('item.mode === "NETWORK" ? networkCartHeading(item) : item.name');
   });
 
