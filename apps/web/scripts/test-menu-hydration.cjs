@@ -5,6 +5,21 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
   const browser = await chromium.launch({ executablePath: executable });
   const menuPath = "/m/ordering-restaurant/menu?category=all&display=list";
   try {
+    const stylesPage = await browser.newPage({ javaScriptEnabled: false });
+    try {
+      for (const [pathname, management] of [[menuPath, false], ["/dashboard/products", true], ["/admin/restaurants", true]]) {
+        await stylesPage.goto(origin + pathname);
+        const includesBranchEditor = await stylesPage.evaluate(() => Array.from(document.styleSheets).some(sheet => {
+          if (!sheet.href || new URL(sheet.href).origin !== location.origin) return false;
+          return Array.from(sheet.cssRules).some(rule =>
+            rule.selectorText?.split(",").some(selector => selector.trim() === ".os-product-branch-fields"));
+        }));
+        assert.equal(includesBranchEditor, management, pathname + " loads the correct route styles");
+      }
+      note("public menu excludes management stylesheet; merchant and admin routes include it");
+    } finally {
+      await stylesPage.close();
+    }
     for (const action of ["open twice", "Escape", "history back", "branch change", "increase then open"]) {
       const context = await browser.newContext({ hasTouch: true, viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
       let releaseScripts;
