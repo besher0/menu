@@ -10,12 +10,13 @@ module.exports = async function testMenuHydration({ chromium, executable, origin
       await stylesPage.route("**/*", route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
       for (const [pathname, management] of [[menuPath, false], ["/dashboard/products", true], ["/admin/restaurants", true]]) {
         await stylesPage.goto(origin + pathname);
-        const includesBranchEditor = await stylesPage.evaluate(() => Array.from(document.styleSheets).some(sheet => {
-          if (!sheet.href || new URL(sheet.href).origin !== location.origin) return false;
-          return Array.from(sheet.cssRules).some(rule =>
-            rule.selectorText?.split(",").some(selector => selector.trim() === ".os-product-branch-fields"));
-        }));
-        assert.equal(includesBranchEditor, management, pathname + " loads the correct route styles");
+        const selectors = await stylesPage.evaluate(() => Array.from(document.styleSheets)
+          .filter(sheet => sheet.href && new URL(sheet.href).origin === location.origin)
+          .flatMap(sheet => Array.from(sheet.cssRules).flatMap(rule =>
+            rule.selectorText?.split(",").map(selector => selector.trim()) ?? [])));
+        for (const selector of [".os-product-branch-fields", ".builder-page", ".media-page", ".dashboard-rail"]) {
+          assert.equal(selectors.includes(selector), management, pathname + " CSS boundary for " + selector);
+        }
         if (!management) {
           for (const [width, headingSize] of [[390, "16px"], [1280, "19px"]]) {
             await stylesPage.setViewportSize({ width, height: 844 });

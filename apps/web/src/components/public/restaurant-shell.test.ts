@@ -51,6 +51,27 @@ describe("bounded configuration cache (not financial authority)", () => {
     one.configurationRevision = 99;
     expect((await cache.load("a", "p", "ar", "EUR")).configurationRevision).toBe(1);
   });
+  it("isolates prefetched reads without extending the original freshness window", async () => {
+    let now = 0;
+    const fetcher = vi.fn(async () => envelope());
+    const cache = new RestaurantConfigurationCache("a", fetcher, () => now);
+    const item = { ...data.products[0], productConfiguration: { mode: "NETWORK" } } as PublicMenuData["products"][number];
+    cache.prefetch(item, "ar", "EUR");
+    cache.prefetch(item, "ar", "EUR");
+    await cache.load("a", "p", "ar", "EUR");
+    now = 29_999;
+    cache.prefetch(item, "ar", "EUR");
+    const local = await cache.load("a", "p", "ar", "EUR");
+    local.configurationRevision = 42;
+    expect((await cache.load("a", "p", "ar", "EUR")).configurationRevision).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    now = 30_000;
+    await cache.load("a", "p", "ar", "EUR");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    cache.clear();
+    await cache.load("a", "p", "ar", "EUR");
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
   it("expires independently of the owner's configuration revision", async () => {
     let now = 0; const fetcher = vi.fn(async () => envelope());
     const cache = new RestaurantConfigurationCache("a", fetcher, () => now);
