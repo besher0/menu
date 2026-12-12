@@ -6,6 +6,7 @@ const {once} = require('node:events');
 const {randomBytes} = require('node:crypto');
 const {setTimeout: sleep} = require('node:timers/promises');
 const {PrismaClient} = require('@prisma/client');
+const { remainingProducts } = require('./perf-catalog.cjs');
 const sizes = [50, 100, 500];
 
 async function buildFixture(db) {
@@ -17,8 +18,10 @@ async function buildFixture(db) {
     throw Error('Fixture identity mismatch');
   await db.restaurant.createMany({data:Array.from({length:1000},(_,i)=>({id:'qa-'+i,name:'Fixture '+i,slug:'qa-'+i}))});
   await db.category.createMany({data:Array.from({length:1000},(_,i)=>({id:'cat-'+i,restaurantId:'qa-'+i,name:'الكل',slug:'all',sortOrder:0}))});
-  for(const n of sizes) {
-    await db.product.createMany({data:Array.from({length:n},(_,i)=>({name:'Product '+i,slug:'p-'+i,restaurantId:'qa-'+n,categoryId:'cat-'+n,sortOrder:i,basePrice:10}))});
+  for(const tenant of [...sizes,...Array.from({length:10},(_,i)=>i)]) {
+    const n=tenant<10 ? 50 : tenant;
+    remainingProducts(n, 0); // New, empty tenant verified above.
+    await db.product.createMany({data:Array.from({length:n},(_,i)=>({name:'Product '+i,slug:'p-'+i,restaurantId:'qa-'+tenant,categoryId:'cat-'+tenant,sortOrder:i,basePrice:10}))});
   }
 }
 
@@ -68,8 +71,10 @@ async function measureHttp(root,release,round,rows) {
       return {ttfb,completeMs:performance.now()-start};
     }
     for(const n of sizes)for(let i=0;i<18;i++)rows.push({release,round,n,i,...await read(n,n)});
+    // Keep the empty-menu tenant isolation check separate from the catalog benchmark.
+    await Promise.all(Array.from({length:100},(_,i)=>read(10+i%10,0)));
     const start=performance.now();
-    const samples=await Promise.all(Array.from({length:100},(_,i)=>read(i%10,0)));
+    const samples=await Promise.all(Array.from({length:100},(_,i)=>read(i%10,50)));
     rows.push({release,round,concurrent:100,tenantsQueried:10,tenantsInDatabase:1000,ms:performance.now()-start,samples});
   } finally {if(proc.exitCode===null)proc.kill();await exit;}
 }

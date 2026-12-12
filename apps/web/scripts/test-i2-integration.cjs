@@ -43,9 +43,10 @@ async function journey({browser, host, db, out, publicJourney, catalogs}) {
     if(size===100)scenarios.push(...(baseline?["equal count"]:["equal count","delete before","delete after","insert","reorder","category","edit","Excel","second session","late response","change during resync"]));
     for(const scenario of scenarios){
       pageRequests.length=0;
-      const start=performance.now();
+      const timed=size===100 && scenario==="stable";
+      const start=timed ? performance.now() : 0;
       await page.goto(url);await count(20);
-      const firstMs=performance.now()-start;
+      const firstMs=timed ? performance.now()-start : null;
       const navigationStart=await page.evaluate(()=>{
         window.scrollTestEmpty=false;
         new MutationObserver(()=>{if(!document.querySelector("[data-product-row]"))window.scrollTestEmpty=true;})
@@ -99,7 +100,7 @@ async function journey({browser, host, db, out, publicJourney, catalogs}) {
           await route.fulfill({response:r});
         });
       }
-      const afterMutation=performance.now();
+      const afterMutation=timed ? performance.now() : 0;
       const total=(await expected(tenant)).length;
       for(let n=40;n-20<total;n+=20){await loadMore();await count(Math.min(n,total));}
       const actual=await ids(),wanted=await expected(tenant);
@@ -107,7 +108,7 @@ async function journey({browser, host, db, out, publicJourney, catalogs}) {
       const rendering=await page.evaluate(()=>({navigationStart:performance.timeOrigin,emptyWindow:window.scrollTestEmpty}));
       assert.equal(rendering.navigationStart,navigationStart);
       if(scenario!=="late response")assert.equal(rendering.emptyWindow,false);
-      evidence.push({scenario,size,width,rendering,firstMs,scrollMs:performance.now()-afterMutation,pageRequests:[...pageRequests],rows:actual.length,unique:new Set(actual).size,orderedIdsMatch:matches,missing:wanted.filter(id=>!actual.includes(id)),extra:actual.filter(id=>!wanted.includes(id))});save();
+      evidence.push({scenario,size,width,rendering,...(timed ? {firstMs,scrollMs:performance.now()-afterMutation} : {}),pageRequests:[...pageRequests],rows:actual.length,unique:new Set(actual).size,orderedIdsMatch:matches,missing:wanted.filter(id=>!actual.includes(id)),extra:actual.filter(id=>!wanted.includes(id))});save();
       assert.equal(matches,!(baseline&&scenario==="equal count"),scenario);
       if(scenario==="edit")assert.equal(await page.getByRole("textbox",{name:"اسم Edited in place",exact:true}).inputValue(),"Edited in place");
       if(scenario==="equal count")await page.screenshot({path:path.join(out,"equal-count-"+(baseline?"before":"after")+"-"+width+".png")});

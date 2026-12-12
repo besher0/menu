@@ -122,14 +122,14 @@ async function catalogs(browser,host){
   await row.getByRole("link",{name:"تعديل",exact:true}).click();await page.getByLabel("اسم المنتج",{exact:true}).waitFor();
   await page.getByRole("button",{name:"اختيار المكونات من المكتبة",exact:true}).click();
   await page.locator(".library-choice").first().click();await page.screenshot({path:path.join(out,"deep-editor-"+n+".png")});
-  const restoreStart=performance.now();
+  const restoreStart=n===500 ? performance.now() : null;
   const written=page.waitForResponse(r=>r.request().method()==="PUT"&&r.url().endsWith("/editor"));
   await page.getByRole("button",{name:"حفظ المنتج",exact:true}).click();assert.equal((await written).status(),200);
   const dialog=page.getByRole("dialog").first();await dialog.getByRole("button",{name:/إغلاق|إلغاء/}).first().click();await dialog.waitFor({state:"hidden"});
   await count(n);const after=await page.evaluate(()=>scrollY);
   assert(Math.abs(after-y)<110,"deep return scroll "+y+" -> "+after);
   const persisted=await db.product.findUniqueOrThrow({where:{id}});assert(persisted.ingredients.some(x=>x.libraryId));
-  checks.push({name:"deep edit and library save",n,width,unique:ids.length,scrollBefore:y,scrollAfter:after,saveToListMs:performance.now()-restoreStart});save();
+  checks.push({name:"deep edit and library save",n,width,unique:ids.length,scrollBefore:y,scrollAfter:after,...(restoreStart===null ? {} : {saveToListMs:performance.now()-restoreStart})});save();
   const search=page.getByRole("textbox",{name:"ابحث عن صنف",exact:true});await search.fill("DEMO Meal "+(n-1));await count(1);assert.equal(await rows.first().getAttribute("data-product-row"),tenant+"-"+(n-1));
   if(n===507){
    const seen=[];page.on("request",r=>{const url=new URL(r.url());if(url.searchParams.get("view")==="choices")seen.push(url.searchParams.get("page"));});

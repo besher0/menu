@@ -410,14 +410,30 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
   expect(JSON.stringify(row.cartSnapshot)).toContain('Synthetic area');expect(row.whatsappMessage).toContain('Synthetic note');
  });
 
- it('measures V2 Quote and Prepare at 10, 100 and 1000 catalog products without order writes',async()=>{
+ const { catalogSizes, remainingProducts } = require("../../../../../scripts/perf-catalog.cjs");
+
+ it('bounds performance fixtures by total catalog size before inserting products',()=>{
+  expect(catalogSizes).toEqual([50,100,200,500]);
+  expect(remainingProducts(50,4)).toBe(46);
+  expect(remainingProducts(500,500)).toBe(0);
+  for(const [target,existing] of [[10,0],[501,0],[50,51],[500,-1],[100,0.5]]) {
+   expect(()=>remainingProducts(target,existing)).toThrow(/PERF-TEST-001/);
+  }
+ });
+
+ it('measures V2 Quote and Prepare at approved total catalog sizes without order writes',async()=>{
   const measurements=[];const orders=await prisma.order.count();
-  try{for(const count of [10,100,1000]){
+  const where={restaurantId:'ordering-restaurant'};
+  try{for(const target of catalogSizes){
    await prisma.product.deleteMany({where:{id:{startsWith:'retirement-bench-'}}});
-   await prisma.product.createMany({data:Array.from({length:count},(_,i)=>({id:'retirement-bench-'+i,restaurantId:'ordering-restaurant',categoryId:'ordering-category',name:'Synthetic benchmark '+i,slug:'retirement-bench-'+i,basePrice:'100',currency:'SYP'}))});
+   const existing=await prisma.product.count({where});
+   const count=remainingProducts(target,existing);
+   if(count) await prisma.product.createMany({data:Array.from({length:count},(_,i)=>({id:'retirement-bench-'+i,restaurantId:'ordering-restaurant',categoryId:'ordering-category',name:'Synthetic benchmark '+i,slug:'retirement-bench-'+i,basePrice:'100',currency:'SYP'}))});
+   const total=await prisma.product.count({where});
+   expect(total).toBe(target);
    const req=await currentRequest(),start=performance.now(),q=await quote((req.items[0] as any).selection),quoted=performance.now(),p=await prepare(req);
    expect(q.status).toBe(200);expect(p.status).toBe(200);expect(q.body.trustedTotal).toBe('12750');
-   measurements.push({additionalProducts:count,quoteMs:quoted-start,prepareMs:performance.now()-quoted});
+   measurements.push({total,existing,additionalProducts:count,quoteMs:quoted-start,prepareMs:performance.now()-quoted});
   }expect(await prisma.order.count()).toBe(orders);
    console.info('V2_CATALOG_MEASUREMENTS',JSON.stringify(measurements));
   }finally{await prisma.product.deleteMany({where:{id:{startsWith:'retirement-bench-'}}});}

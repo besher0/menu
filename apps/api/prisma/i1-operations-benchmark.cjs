@@ -32,7 +32,9 @@ async function main(){
  const server=http.createServer(app);await new Promise(r=>server.listen(0,"127.0.0.1",r));const host="http://127.0.0.1:"+server.address().port;
  try{
   await metrics.$executeRawUnsafe("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
-  for(const n of [50,100,200,500]){
+  const { catalogSizes, remainingProducts } = require("../../../scripts/perf-catalog.cjs");
+  for(const n of catalogSizes){
+    remainingProducts(n, 0); // Each iteration creates a distinct new tenant.
     const tenant="i1ops"+n, categoryId=tenant+"-category",id=tenant+"-000";
     await db.restaurant.create({data:{id:tenant,slug:tenant,name:"Demo "+n,currency:"SYP",marketId:"market-a"}});
     await db.category.create({data:{id:categoryId,restaurantId:tenant,slug:"demo",name:"Demo"}});

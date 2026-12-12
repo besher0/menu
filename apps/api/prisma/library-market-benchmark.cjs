@@ -33,10 +33,12 @@ async function main() {
   try {
     const [pg]=await db.$queryRaw`SHOW data_directory`;
     assert.equal(path.resolve(pg.data_directory).toLowerCase(),path.resolve(process.env.UNIFIED_SAVE_TEST_DATA_DIRECTORY).toLowerCase());
+    const { remainingProducts } = require("../../../scripts/perf-catalog.cjs");
     assert.equal(await db.product.count({where:{restaurantId:tenant}}),500);
     await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));
     const base="http://127.0.0.1:"+server.address().port;
     for(const n of [50,100,500]){
+      remainingProducts(n, 0);
       await db.product.updateMany({where:{restaurantId:tenant,slug:{gte:String(n).padStart(3,"0")}},data:{isActive:false}});
       await db.product.updateMany({where:{restaurantId:tenant,slug:{lt:String(n).padStart(3,"0")}},data:{isActive:true}});
       const modes=Object.keys(services);

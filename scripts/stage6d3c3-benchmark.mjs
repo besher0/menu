@@ -45,9 +45,10 @@ const otherRestaurant = "s6d3c3-other";
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const limitMs = 45_000;
 const rssLimitMb = 1_200;
+const { catalogSizes, remainingProducts } = require("./perf-catalog.cjs");
 const onlySize = process.env.STAGE6D3C3_ONLY_SIZE;
 const diagnosticMode = process.env.STAGE6D3C3_DIAG === "1";
-if (onlySize && !["10", "100", "1000", "10000"].includes(onlySize)) {
+if (onlySize && !catalogSizes.map(String).includes(onlySize)) {
   throw new Error("STAGE6D3C3_ONLY_SIZE must be one approved bounded catalog size");
 }
 const result = { environment: {}, catalog: [], concurrency: [], complex: [], locking: [], correctness: [], stopped: null };
@@ -221,6 +222,7 @@ async function seedBase() {
 
 async function growCatalog(target, tenantId = restaurantId) {
   const current = await observer.product.count({ where: { restaurantId: tenantId } });
+  remainingProducts(target, current);
   const started = performance.now();
   for (let index = current; index < target; index += 500) {
     const batch = Array.from({ length: Math.min(500, target - index) }, (_, offset) => {
@@ -606,7 +608,7 @@ async function probeOnlyRun() {
 async function diagnosticRun() {
   await seedDiagnosticVariants();
   const diagnostics = { waves: [], storage: [], idempotency: null };
-  for (const size of [100, 1_000]) {
+  for (const size of [100, 500]) {
     for (const tenantId of diagnosticTenants) await growCatalog(size, tenantId);
     for (const scenario of ["pizza", "different_products", "different_selections", "different_tenants"]) {
       for (const concurrency of [1, 5, 10, 25]) {
@@ -637,16 +639,16 @@ try {
   await correctnessChecks();
   if (process.env.STAGE6D3C3_DIAG === "probe") await probeOnlyRun();
   else if (diagnosticMode) await diagnosticRun();
-  else for (const size of (onlySize ? [Number(onlySize)] : [10, 100, 1_000, 10_000])) {
+  else for (const size of (onlySize ? [Number(onlySize)] : catalogSizes)) {
     const fixtureMs = await growCatalog(size);
     process.stdout.write(`${JSON.stringify({ catalogReady: size, fixtureMs })}\n`);
     for (const kind of ["quote", "prepare", "create"]) {
-      const measured = await series(kind, "pizza", size, 1, size === 10_000 ? 5 : 9);
+      const measured = await series(kind, "pizza", size, 1, 9);
       if (measured) result.catalog.push({ ...measured, fixtureMsExcluded: fixtureMs });
       if (result.stopped) break;
     }
     if (result.stopped) break;
-    if (size === 100 || size === 1_000) {
+    if (size === 100 || size === 500) {
       for (const concurrency of [1, 5, 10, 25]) {
         for (const kind of ["quote", "prepare", "create"]) {
           const measured = await series(kind, "pizza", size, concurrency, concurrency === 1 ? 5 : 2);
@@ -658,7 +660,7 @@ try {
       if (result.stopped) break;
       for (const concurrency of [1, 5]) await lockTrial(size, concurrency);
     }
-    if (size === 1_000) {
+    if (size === 500) {
       for (const scenario of (runtimeGuardMode ? ["combo", "ten", "fifty"] : ["combo", "fifty"])) {
         for (const kind of ["quote", "prepare", "create"]) {
           if (scenario === "fifty" && kind === "quote") continue; // Quote accepts one selected Product, not an Order.
