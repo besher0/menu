@@ -1455,13 +1455,12 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, admin:
   const sampleMenu=async()=>{
     const samples=[];
     for(let i=0;i<6;i++){
-      const start=performance.now();
       const response=await fetch(origin+"/public/menus/"+tenant+"?track=0");
       expect(response.status).toBe(200);
       const menu=(await response.json()).data;
       const visible=menu.products.filter((row:{name:string})=>row.name.startsWith("Bulk ")).length;
       expect([0,500]).toContain(visible);
-      samples.push({ms:performance.now()-start,visible});
+      samples.push({visible}); // Atomic visibility only, outside the performance catalog sizes.
     }
     return samples;
   };
