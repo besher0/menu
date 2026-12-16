@@ -1,7 +1,7 @@
-.modal{width:min(1180px,97vw);max-width:97vw;max-height:92vh;padding:0;border:1px solid #e4e7e7;border-radius:15px;background:#fff;box-shadow:0 18px 50px #2e353a2e;overflow:hidden;color:#2e353a;font-size:15px;font-family:"Noto Sans Arabic UI","Noto Sans Arabic",Tahoma,Arial,sans-serif;line-height:1.55}
+.modal{width:min(1180px,97vw);max-width:97vw;max-height:92dvh;padding:0;border:1px solid #e4e7e7;border-radius:15px;background:#fff;box-shadow:0 18px 50px #2e353a2e;overflow:hidden;color:#2e353a;font-size:15px;font-family:"Noto Sans Arabic UI","Noto Sans Arabic",Tahoma,Arial,sans-serif;line-height:1.55}
 .modal::backdrop{background:#2e353a57}
 .modal *{box-sizing:border-box}
-.form{display:flex;flex-direction:column;max-height:calc(92vh - 2px);margin:0;min-width:0}
+.form{display:flex;flex-direction:column;max-height:calc(92dvh - 2px);margin:0;min-width:0}
 .header{min-height:60px;padding:13px 18px;display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid #e4e7e7;flex:0 1 auto}
 .header h3{font-family:inherit;margin:0;font-size:18px;overflow-wrap:anywhere}
 .modal button,.modal input,.modal select,.modal textarea{font-family:inherit}

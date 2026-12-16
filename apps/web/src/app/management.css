@@ -1077,6 +1077,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .admin-sidebar {
@@ -3486,6 +3487,7 @@ button.table-link {
   grid-column: 2;
   grid-row: 1;
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 .admin-main {
@@ -5493,7 +5495,7 @@ button.table-link {
 }
 
 .product-import-modal {
-  max-height: min(760px, calc(100vh - 36px));
+  max-height: min(760px, calc(100dvh - 36px));
   max-width: 880px;
   overflow: auto;
   width: min(880px, 100%);

@@ -527,6 +527,7 @@ img {
   justify-content: center;
   max-width: 100%;
   min-height: 100vh;
+  min-height: 100dvh;
   overflow-x: clip;
   width: 100%;
 }
@@ -542,6 +543,8 @@ body:has(.public-page)::-webkit-scrollbar {
 }
 
 .public-screen {
+  --public-nav-height: 78px;
+  --public-outer-gap: 0px;
   --color-primary: #e51f2a;
   --color-background: #ffffff;
   --color-secondary: #f59e0b;
@@ -4790,13 +4793,23 @@ html:has(.public-splash[open]) {
   }
 }
 
+/* The fixed bar is viewport-relative. The outer page inset already
+   contributes to its clearance. Floating controls reserve their own room. */
+.public-screen.template-default.footer-default:is(.view-menu, .view-home):has(.public-bottom-nav):not(:has(.sticky-cart-button)) {
+  padding-bottom: calc(var(--public-nav-height) - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
+}
+
+.public-screen.template-default.view-product:has(.product-bottom-cart:not(.product-bottom-cart-network)) {
+  padding-bottom: calc(80px - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
+}
+
 .public-bottom-nav {
   background: var(--color-surface);
   border-top: 1px solid #eef0f4;
   bottom: 0;
   display: grid;
   grid-template-columns: repeat(var(--bottom-nav-count, 2), 1fr);
-  height: 78px;
+  height: var(--public-nav-height);
   left: 50%;
   max-width: 430px;
   position: fixed;
@@ -4939,13 +4952,15 @@ html:has(.public-splash[open]) {
 
 @media (min-width: 760px) {
   .public-page {
-    padding: 28px;
+    --page-inset: 28px;
+    padding: var(--page-inset);
   }
 
   .public-screen {
     border-radius: 34px;
     box-shadow: 0 18px 70px rgb(0 0 0 / 30%);
-    min-height: calc(100dvh - 56px);
+    min-height: calc(100dvh - 2 * var(--page-inset));
+    --public-outer-gap: var(--page-inset);
   }
 }
 
