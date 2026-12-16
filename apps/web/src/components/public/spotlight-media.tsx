@@ -3,6 +3,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Image as ImageIcon } from "lucide-react";
 
+// Reserve the long pause for flings. Reading a card for half a second
+// should still give the next image time to arrive.
+export function isSpotlightBurst(intervalMs: number) {
+  return intervalMs < 320;
+}
+
 type Frame = { key: string; media: ReactNode };
 
 // Keep only the displayed frame and its immediate neighbours. Promoting a
@@ -21,7 +27,7 @@ export function SpotlightMedia({ current, next, previous, active }: {
   useEffect(() => {
     if (movement.current.key !== currentKey) {
       const now = performance.now();
-      movement.current = { key: currentKey, lastMove: now, rapid: now - movement.current.lastMove < 1000 };
+      movement.current = { key: currentKey, lastMove: now, rapid: isSpotlightBurst(now - movement.current.lastMove) };
     }
     if (!active || !root.current) return;
     const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
