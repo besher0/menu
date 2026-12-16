@@ -591,7 +591,13 @@ body:has(.public-page)::-webkit-scrollbar {
   user-select: none;
 }
 
+html:has(.public-splash[open]) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 .public-splash {
+  overflow: clip;
   border: 0;
   padding: 0;
   margin: 0;
@@ -621,6 +627,8 @@ body:has(.public-page)::-webkit-scrollbar {
 .public-splash::backdrop { background: transparent; }
 .public-splash [hidden] { display: none; }
 .public-splash > button {
+  /* No inline baseline below the full-height hit target. */
+  display: block;
   background: transparent;
   border: 0;
   width: 100%;
