@@ -24,13 +24,20 @@ export const splashRuntime = String.raw`if (!customElements.get("ordersawa-splas
         // even if another finger lands during the short manual dismissal.
         const held = new Set();
         let expired = false;
+        let awaitingClick = false;
         const close = () => {
           expired = true;
-          if (!held.size) dialog.close();
+          if (!held.size && !awaitingClick) dialog.close();
+        };
+        const release = () => {
+          clearTimeout(this.releaseTimer);
+          awaitingClick = false;
+          if (expired) close();
         };
         const dismiss = event => {
           event.preventDefault();
           event.stopPropagation();
+          release();
           if (expired || dialog.classList.contains("closing")) return;
           dialog.classList.add("closing");
           clearTimeout(this.timer);
@@ -40,10 +47,17 @@ export const splashRuntime = String.raw`if (!customElements.get("ordersawa-splas
           held.add(e.pointerId);
           button.setPointerCapture(e.pointerId);
         };
-        button.onpointerup = button.onpointercancel = e => {
+        button.onpointerup = e => {
           held.delete(e.pointerId);
-          // Keep the synthesized click inside the modal.
-          if (expired && !held.size) this.timer = setTimeout(close, 0);
+          // A zero-delay task can run before the browser targets its click.
+          // End on the click itself, with a fallback for drags that omit it.
+          awaitingClick = true;
+          clearTimeout(this.releaseTimer);
+          this.releaseTimer = setTimeout(release, 180);
+        };
+        button.onpointercancel = e => {
+          held.delete(e.pointerId);
+          if (expired) close();
         };
         button.onclick = dismiss;
         dialog.oncancel = dismiss;
@@ -51,6 +65,6 @@ export const splashRuntime = String.raw`if (!customElements.get("ordersawa-splas
         this.timer = setTimeout(close, 3000);
       });
     }
-    disconnectedCallback() { clearTimeout(this.timer); }
+    disconnectedCallback() { clearTimeout(this.timer); clearTimeout(this.releaseTimer); }
   });
 }`;
