@@ -14,6 +14,24 @@ function createService(prisma: Record<string, any>) {
 }
 
 describe("ProductsService product-configuration compatibility", () => {
+  it("reserves Excel slugs using only the transaction snapshot, including name collisions", async () => {
+    const tx = { product: { create: vi.fn(async ({ data }) => data), findFirst: vi.fn() },
+      restaurant: { findUnique: vi.fn() } };
+    const products = createService(tx);
+    const batch = { restaurant: { id: "local", currency: "SYP" }, occupiedSlugs: new Set(["meal", "meal-2"]) };
+    const insert = (name: string, restaurant = "local", basePrice = "25") =>
+      products.createImportedProduct(tx as never, restaurant, { name, basePrice, currency: "SYP",
+        categoryId: "c", isPopular: false, isNew: false, moodKeys: [], ingredients: [],
+        nutrition: {}, images: [], sortOrder: 1 }, batch);
+    expect((await insert("Meal")).slug).toBe("meal-3");
+    expect((await insert("Meal!")).slug).toBe("meal-4");
+    await expect(insert("Foreign", "other")).rejects.toMatchObject({ status: 404 });
+    await expect(insert("Invalid", "local", "5.5")).rejects.toMatchObject({ status: 400 });
+    expect(tx.product.create).toHaveBeenCalledTimes(2);
+    expect(tx.product.findFirst).not.toHaveBeenCalled();
+    expect(tx.restaurant.findUnique).not.toHaveBeenCalled();
+  });
+
   it("rejects fractional SYP quick prices without mutating a legacy product", async () => {
     const prisma = { restaurant: { findUnique: vi.fn().mockResolvedValue({ currency: "SYP" }) },
       product: { findFirst: vi.fn().mockResolvedValue({ id: "legacy", configurationTree: null, configurationVersion: 0 }),
