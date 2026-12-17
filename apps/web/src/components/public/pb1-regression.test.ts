@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ABO_MALEK_THEME, themeToCssVariables } from "@menu/shared";
+import { ABO_MALEK_THEME, VERTIGO_THEME, themeToCssVariables } from "@menu/shared";
 import type { PublicMenuData } from "@/lib/api";
 import { PublicMenuClient } from "./public-menu-client";
 import { SpotlightMedia } from "./spotlight-media";
@@ -11,6 +11,18 @@ vi.mock("next/navigation", () => ({
 }));
 
 describe("public home collections", () => {
+  it.each([false, true])("only shows actual featured items in Vertigo (featured=%s)", isFeatured => {
+    const data: PublicMenuData = { restaurant: { slug: "fixture", name: "Fixture", currency: "SYP" },
+      theme: VERTIGO_THEME, menus: [], categories: [], products: [
+        { id: "a", slug: "a", name: "Popular only", currency: "SYP", isPopular: true, isFeatured: false },
+        { id: "b", slug: "b", name: "Featured candidate", currency: "SYP", isPopular: false, isFeatured }
+      ] };
+    const html = renderToStaticMarkup(createElement(PublicMenuClient, { data, view: "home" }));
+    expect(html.includes('class="vertigo-featured-products"')).toBe(isFeatured);
+    expect(html.includes("Featured candidate")).toBe(isFeatured);
+    expect(html).not.toContain("Popular only");
+  });
+
   it.each([[false, false], [true, false], [false, true], [true, true]])(
     "renders the complete section only for eligible flags new=%s popular=%s", (isNew, isPopular) => {
       const data: PublicMenuData = { restaurant: { slug: "fixture", name: "Fixture", currency: "SYP" },

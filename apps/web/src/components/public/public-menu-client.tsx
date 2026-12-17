@@ -1583,7 +1583,7 @@ function HomeView({
       {isVertigo && featuredCardVariant === "featured-overlay-large" ? (
         <VertigoFeaturedProducts
           title={featuredSection?.settings?.title || "الأصناف المميزة"}
-          products={active ? (featured.length ? featured : popular) : []}
+          products={active ? featured : []}
           restaurantSlug={data.restaurant.slug}
           showPrices={showPrices}
           returnHref={homeReturnHref}
