@@ -14,8 +14,8 @@ describe("public home collections", () => {
   it.each([false, true])("only shows actual featured items in Vertigo (featured=%s)", isFeatured => {
     const data: PublicMenuData = { restaurant: { slug: "fixture", name: "Fixture", currency: "SYP" },
       theme: VERTIGO_THEME, menus: [], categories: [], products: [
-        { id: "a", slug: "a", name: "Popular only", currency: "SYP", isPopular: true, isFeatured: false },
-        { id: "b", slug: "b", name: "Featured candidate", currency: "SYP", isPopular: false, isFeatured }
+        { id: "a", slug: "a", name: "Popular only", basePrice: 100, currency: "SYP", isPopular: true, isFeatured: false },
+        { id: "b", slug: "b", name: "Featured candidate", basePrice: 100, currency: "SYP", isPopular: false, isFeatured }
       ] };
     const html = renderToStaticMarkup(createElement(PublicMenuClient, { data, view: "home" }));
     expect(html.includes('class="vertigo-featured-products"')).toBe(isFeatured);
