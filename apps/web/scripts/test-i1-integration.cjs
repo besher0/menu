@@ -150,6 +150,15 @@ async function catalogs(browser,host){
    await toggle.selectOption('linked');const linked=page.getByLabel('المنتج المرتبط',{exact:true});await linked.selectOption('i1-507-506');
    await page.waitForFunction(()=>document.querySelector('select[aria-label="المنتج المرتبط"]')?.value==='i1-507-506');
    assert.equal(await linked.locator('option').count(),508);assert.equal(await page.getByLabel('طريقة استخدام خيارات المنتج',{exact:true}).inputValue(),'ORIGINAL');note('V2 selects network item 507 and reads original source');
+   const choiceSearch=page.getByRole('searchbox',{name:'بحث في المنتج المرتبط'});
+   await choiceSearch.fill('FR1-MISSING');
+   assert.equal(await linked.inputValue(),'i1-507-506');
+   assert.equal(await linked.locator('option:not(:disabled)').count(),2);
+   await choiceSearch.fill('');const lateName=await linked.locator('option[value="i1-507-504"]').textContent();
+   await choiceSearch.fill(lateName.split(' — ')[0].trim());
+   assert.equal(await linked.locator('option[value="i1-507-504"]').count(),1);
+   assert.equal(await linked.inputValue(),'i1-507-506');
+   await choiceSearch.fill('');
    await linked.selectOption('i1-507-504');await page.waitForFunction(()=>document.querySelector('select[aria-label="المنتج المرتبط"]')?.value==='i1-507-504');
    assert.equal(await page.getByLabel('طريقة استخدام خيارات المنتج',{exact:true}).inputValue(),'CUSTOM');
    note('legacy item beyond page one retains CUSTOM; no page exceptions');

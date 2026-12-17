@@ -1,4 +1,5 @@
 "use client";
+import { ProductChoiceSelect } from "../product-choice-select";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X, Star } from "lucide-react";
 import type { ProductConfigurationV2 as Config, SizeGroupV2, OptionChoiceV2 as Option, LocalPrice } from "@menu/shared";
@@ -128,12 +129,12 @@ export function Inspector({ configuration, selected, sources, candidates, restau
           else change(n => { if ("maxQuantity" in n) n.linkedProduct = { mode: "ORIGINAL", sourceProductId: "", originalPriceOverrides: {} }; });
         }}><option value="manual">خيار يدوي</option><option value="linked">منتج مرتبط</option></select></label>}
         {!original && linked ? <>
-          <label>المنتج المرتبط<select aria-label="المنتج المرتبط" value={linked.sourceProductId} onChange={e => {
-            const source = candidates.find(p => p.id === e.target.value);
-            void onLink(selected!, e.target.value, source?.configurationMode === "LEGACY" ? "CUSTOM" : linked.mode);
-          }}>
-            <option value="">اختر منتجًا…</option>{candidates.map(p => <option key={p.id} value={p.id}>{p.name}{p.configurationMode === "LEGACY" ? " — عادي (CUSTOM)" : ""}</option>)}
-          </select></label>
+          <ProductChoiceSelect key={JSON.stringify([restaurantId, selected?.path, selected?.id])}
+            label="المنتج المرتبط" empty="اختر منتجًا…" value={linked.sourceProductId} rows={candidates}
+            onChange={id => {
+              const source = candidates.find(p => p.id === id);
+              void onLink(selected!, id, source?.configurationMode === "LEGACY" ? "CUSTOM" : linked.mode);
+            }} />
 
         </> : label("اسم الخيار", option.label, value => change(n => { n.label = value; }), { disabled: original, placeholder: "مثال: جبنة إضافية" })}
         <div className="config-field-grid">

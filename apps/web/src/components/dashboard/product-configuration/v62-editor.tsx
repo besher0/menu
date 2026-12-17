@@ -23,6 +23,8 @@ export type V62EditorProps = {
 };
 export function ProductConfigurationEditor(props: V62EditorProps) {
   const [selected, setSelected] = useState<Ref | null>(null), [sources, setSources] = useState<Map<string, ProductEditorAggregate>>(new Map());
+  const [choiceAttempt, retryChoices] = useState(0);
+  const [choicesFailed, setChoicesFailed] = useState(false);
   const [candidates, setCandidates] = useState<ProductChoice[]>([]);
   const [loading, setLoading] = useState(0), [message, setMessage] = useState("");
   const [deletion, setDeletion] = useState<Ref | null>(null);
@@ -79,16 +81,17 @@ export function ProductConfigurationEditor(props: V62EditorProps) {
   const needsCatalog = Boolean(props.configuration);
   useEffect(() => {
     setCandidates([]);
+    setChoicesFailed(false);
     if (!needsCatalog) return;
     const controller = new AbortController();
     const { productId, request } = latest.current;
     const timer = setTimeout(() => {
       void loadProductChoices(request, controller.signal).then(rows => {
         if (!controller.signal.aborted) setCandidates(rows.filter(row => row.id !== productId));
-      }).catch(error => { if (!controller.signal.aborted) setMessage((error as Error).message); });
+      }).catch(() => { if (!controller.signal.aborted) setChoicesFailed(true); });
     }, 180);
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [props.restaurantId, props.productId, needsCatalog]);
+  }, [props.restaurantId, props.productId, needsCatalog, choiceAttempt]);
   useEffect(() => {
     if (!props.configuration) return;
     const ids = new Set<string>();
@@ -171,6 +174,8 @@ export function ProductConfigurationEditor(props: V62EditorProps) {
               })),
               onMove: (ref, target) => attempt(() => { props.onChange(moveNode(config, ref, target, sources)); })
             }} />
+          {choicesFailed && <div role="alert">تعذر تحميل قائمة الأصناف. <button type="button"
+            onClick={() => retryChoices(n => n + 1)}>إعادة المحاولة</button></div>}
           <div className="config-live" role="status" aria-live="polite">{loading > 0 ? "جارٍ تحميل الأصناف المرتبطة…" : message && (/configuration\.|Error|Exception|\$/.test(message) ? "تعذر تعديل هذا العنصر. راجع بياناته ثم حاول مجددًا." : message)}</div>
         </div>
         <div><Inspector configuration={config} selected={selected} sources={sources} candidates={candidates}

@@ -1,4 +1,5 @@
 "use client";
+import { ProductChoiceSelect } from "./product-choice-select";
 
 import { LibraryIconPicker } from "./library-icon-picker";
 import { libraryIconImageStyle, libraryIconTransformStyle } from "../public/menu-card-style";
@@ -967,15 +968,9 @@ export function MenuBuilderClient() {
                           <span>الشارة</span>
                           <input value={banner.badge ?? ""} onChange={(event) => updateAdBanner(index, "badge", event.target.value)} />
                         </label>
-                        <label>
-                          <span>الوجبة المستهدفة</span>
-                          <select value={banner.targetProductId ?? ""} onChange={(event) => updateAdBanner(index, "targetProductId", event.target.value)}>
-                            <option value="">بدون اختيار</option>
-                            {products.map((product) => (
-                              <option key={product.id} value={product.id}>{product.name}</option>
-                            ))}
-                          </select>
-                        </label>
+                        <ProductChoiceSelect key={selectedRestaurantId} label="الوجبة المستهدفة" empty="بدون اختيار"
+                          value={banner.targetProductId ?? ""} rows={products.map(({id,name}) => ({id,name}))}
+                          onChange={id => updateAdBanner(index, "targetProductId", id)} />
                         <label>
                           <span>الرابط</span>
                           <input value={banner.targetUrl ?? ""} onChange={(event) => updateAdBanner(index, "targetUrl", event.target.value)} />
