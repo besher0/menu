@@ -28,3 +28,5 @@ Consult `docs/decisions/DEFERRED_FEATURES.md` before transferring prototype feat
 **النطاق**
 
 - تلتزم بهذه السياسة جميع مهام اختبار وتحسين أداء المنيو، بما فيها PF2 والمراحل التالية. تظل متطلبات الاختبارات الوظيفية واختبارات صحة البيانات المستقلة عن الأداء سارية.
+
+For any future dashboard transfer, follow the [founder decision on V62.66 and branches](docs/decisions/V62_66_DASHBOARD_PRECEDENCE.md). No transfer is authorized by UX2.

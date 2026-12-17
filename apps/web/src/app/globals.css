@@ -635,6 +635,7 @@ html:has(.public-splash[open]) {
 .public-splash::backdrop { background: transparent; }
 .public-splash [hidden] { display: none; }
 .public-splash > button {
+  -webkit-tap-highlight-color: transparent;
   /* No inline baseline below the full-height hit target. */
   display: block;
   background: transparent;
@@ -4798,14 +4799,13 @@ html:has(.public-splash[open]) {
   }
 }
 
-/* The fixed bar is viewport-relative. The outer page inset already
-   contributes to its clearance. Floating controls reserve their own room. */
+/* Keep the design gap above each fixed bar. Count the desktop inset once. */
 .public-screen.template-default.footer-default:is(.view-menu, .view-home):has(.public-bottom-nav):not(:has(.sticky-cart-button)) {
-  padding-bottom: calc(var(--public-nav-height) - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--public-nav-height) + 18px - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
 }
 
 .public-screen.template-default.view-product:has(.product-bottom-cart:not(.product-bottom-cart-network)) {
-  padding-bottom: calc(80px - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(80px + 16px - var(--public-outer-gap) + env(safe-area-inset-bottom, 0px));
 }
 
 .public-bottom-nav {
