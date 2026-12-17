@@ -54,8 +54,24 @@ describe("product configuration Admin API client", () => {
     }
   });
 
+  it("reads beyond page one and rejects a different window or overlapping rows", async () => {
+    const reply = (page: number, version: string, start: number) => Response.json({ data: {
+      data: Array.from({ length: page === 1 ? 100 : 1 }, (_, i) => ({ id: String(i + start) })),
+      meta: { page, pages: 2, total: 101, windowSignature: version }
+    } });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    for (const [version, start] of [["a",100],["b",100],["a",99]] as const) {
+      fetchMock.mockResolvedValueOnce(reply(1,"a",0)).mockResolvedValueOnce(reply(2,version,start));
+      const result = searchRestaurantProducts("صنف");
+      if (version === "a" && start === 100) expect((await result)[100].id).toBe("100");
+      else await expect(result).rejects.toThrow();
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
   it("uses the existing tenant-scoped product list for linked-product search", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { data: [], meta: {} } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: { data: [], meta: { page: 1, total: 0, pages: 1, windowSignature: "empty" } } }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetchMock);
     await searchRestaurantProducts("pizza");
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/dashboard\/products\?/);

@@ -66,9 +66,28 @@ export function saveProductConfiguration(
   });
 }
 
-export async function searchRestaurantProducts(search = "") {
-  const params = new URLSearchParams({ view: "page", page: "1", limit: "100", sort: "sortOrder" });
+export async function searchRestaurantProducts(search = "", signal?: AbortSignal) {
+  type Page = { data: ProductCandidate[]; meta: { page: number; pages: number; total: number; windowSignature: string } };
+  const params = new URLSearchParams({ view: "page", consistency: "window", limit: "100", sort: "sortOrder" });
   if (search.trim()) params.set("search", search.trim());
-  const result = await configurationFetch<{ data: ProductCandidate[] }>(`/dashboard/products?${params.toString()}`);
-  return Array.isArray(result) ? result as unknown as ProductCandidate[] : result.data;
+  const rows = new Map<string, ProductCandidate>();
+  let first: Page["meta"] | undefined;
+  const changed = () => new Error("تغيرت القائمة أثناء التحميل. أعد المحاولة.");
+  for (let page = 1; ; page++) {
+    signal?.throwIfAborted();
+    params.set("page", String(page));
+    const result = await configurationFetch<Page>("/dashboard/products?" + params, { signal });
+    signal?.throwIfAborted();
+    first ??= result.meta;
+    if (!Number.isSafeInteger(first.total) || first.total < 0 ||
+        result.meta.page !== page || result.meta.total !== first.total ||
+        result.meta.pages !== Math.max(1, Math.ceil(first.total / 100)) ||
+        !first.windowSignature || result.meta.windowSignature !== first.windowSignature ||
+        result.data.length !== Math.min(100, first.total - rows.size)) throw changed();
+    for (const row of result.data) {
+      if (rows.has(row.id)) throw changed();
+      rows.set(row.id, row);
+    }
+    if (page === first.pages) return Array.from(rows.values());
+  }
 }

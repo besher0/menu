@@ -247,7 +247,7 @@ function LinkedProductEditor({
   const [message, setMessage] = useState("");
   const linked = option.linkedProduct;
   const source = linked ? sourceConfigurations.get(linked.sourceProductId) : undefined;
-  const filtered = (search.trim() ? searchResults : candidates).filter((candidate) => candidate.id !== currentProductId).slice(0, 30);
+  const filtered = (search.trim() ? searchResults : candidates).filter((candidate) => candidate.id !== currentProductId);
 
   useEffect(() => {
     if (!search.trim()) {
@@ -255,19 +255,20 @@ function LinkedProductEditor({
       setSearchLoading(false);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
+    setSearchResults([]);
     setSearchLoading(true);
     const timer = window.setTimeout(() => {
-      void searchRestaurantProducts(search).then((products) => {
-        if (!cancelled) setSearchResults(products);
+      void searchRestaurantProducts(search, controller.signal).then(products => {
+        if (!controller.signal.aborted) setSearchResults(products);
       }).catch(() => {
-        if (!cancelled) setMessage("تعذر البحث عن الأصناف حاليًا.");
+        if (!controller.signal.aborted) setMessage("تعذر البحث عن الأصناف حاليًا.");
       }).finally(() => {
-        if (!cancelled) setSearchLoading(false);
+        if (!controller.signal.aborted) setSearchLoading(false);
       });
     }, 250);
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
     };
   }, [search, candidates]);
