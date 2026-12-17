@@ -442,6 +442,7 @@ integration("Stage 6E.2 trusted mixed WhatsApp checkout on disposable PostgreSQL
         expect(report.zone).toBe(zone);
         if (period === "1") expect(report.start.getTime()).toBe(first);
         const expected = period === "1" ? 2 : 3;
+        if (!("views" in report)) throw new Error("Expected the full dashboard overview");
         expect(report.views).toBe(expected);
         expect(report.lists.topViewedProducts.map(p => [p.id, p.views])).toEqual([[productId, expected]]);
       }
