@@ -463,12 +463,15 @@ export class ProductsService {
       nutrition: Prisma.InputJsonValue;
       images: Array<{ url: string; mediaId?: string; altText?: string }>;
       sortOrder: number;
-    }
+    },
+    batch?: { restaurant: { id: string; currency: string }; occupiedSlugs: Set<string> }
   ) {
-    const restaurant = await tx.restaurant.findUnique({ where: { id: restaurantId }, select: { currency: true } });
-    if (!restaurant) throw new NotFoundException("Restaurant not found");
+    const restaurant = batch?.restaurant ?? await tx.restaurant.findUnique({
+      where: { id: restaurantId }, select: { id: true, currency: true }
+    });
+    if (!restaurant || restaurant.id !== restaurantId) throw new NotFoundException("Restaurant not found");
     this.assertCurrencyPrice(input.basePrice, restaurant.currency);
-    const slug = await this.uniqueProductSlug(restaurantId, input.name, undefined, tx);
+    const slug = await this.uniqueProductSlug(restaurantId, input.name, undefined, tx, batch?.occupiedSlugs);
 
     return tx.product.create({
       data: {
@@ -870,13 +873,14 @@ export class ProductsService {
     restaurantId: string,
     value: string,
     excludeId?: string,
-    client: Pick<PrismaService, "product"> | Prisma.TransactionClient = this.prisma
+    client: Pick<PrismaService, "product"> | Prisma.TransactionClient = this.prisma,
+    occupiedSlugs?: Set<string>
   ) {
     const base = slugify(value) || "product";
     let candidate = base;
     let suffix = 2;
 
-    while (await client.product.findFirst({
+    while (occupiedSlugs ? occupiedSlugs.has(candidate) : await client.product.findFirst({
       where: {
         restaurantId,
         slug: candidate,
@@ -888,6 +892,7 @@ export class ProductsService {
       suffix += 1;
     }
 
+    occupiedSlugs?.add(candidate);
     return candidate;
   }
 

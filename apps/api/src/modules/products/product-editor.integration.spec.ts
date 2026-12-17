@@ -1448,6 +1448,16 @@ async function verifyExcelRoundTrip(prisma: PrismaClient, origin: string, admin:
   expect(await snapshot()).toEqual(last);
   expect(await definitions()).toEqual(beforeDefinitions);
   expect((await upload(Buffer.from("not an xlsx"))).status).toBe(400);
+  // Distinct names can normalize to the same URL. Even a retired row reserves its slug.
+  await prisma.product.create({ data: { restaurantId: tenant, name: "Retired", slug: "fr1-slug",
+    categoryId: "excel-cat", basePrice: 3, currency: "SYP", deletedAt: new Date() } });
+  const collisions = new ExcelJS.Workbook();
+  const collisionRows = collisions.addWorksheet("Products");
+  collisionRows.addRows([[...PRODUCT_IMPORT_COLUMNS], ["", "FR1/Slug", "وجبات", 2], ["", "FR1+Slug", "وجبات", 2]]);
+  await accepted(collisions, "import");
+  expect(await prisma.product.findMany({ where: { restaurantId: tenant, slug: { startsWith: "fr1-slug" }, deletedAt: null },
+    orderBy: { sortOrder: "asc" }, select: { slug: true } })).toEqual([{ slug: "fr1-slug-2" }, { slug: "fr1-slug-3" }]);
+  expect((await upload(collisions, "import")).status).toBe(400);
   const bulk=new ExcelJS.Workbook(), bulkSheet=bulk.addWorksheet("Products");
   bulkSheet.addRow([...PRODUCT_IMPORT_COLUMNS]);
   for(let i=0;i<500;i++) bulkSheet.addRow(["","Bulk "+i,"وجبات",i]);

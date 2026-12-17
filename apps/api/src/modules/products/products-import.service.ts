@@ -272,6 +272,11 @@ export class ProductsImportService {
       const count = await this.prisma.$transaction(async tx => {
         const context = await this.loadContext(restaurantId, tx);
         const rows = this.requireValid(await this.plan(parsed, context, tx));
+        // The slug constraint covers soft-deleted products too. Keep this snapshot
+        // inside the same serializable transaction as validation and inserts.
+        const occupiedSlugs = new Set(rows.some(row => !row.existingId)
+          ? (await tx.product.findMany({ where: { restaurantId }, select: { slug: true } })).map(product => product.slug)
+          : []);
         let nextSortOrder = context.nextSortOrder;
         for (const row of rows) {
           if (row.existingId) {
@@ -302,7 +307,7 @@ export class ProductsImportService {
               altText: `${row.name} ${imageIndex + 1}`
             })),
             sortOrder: nextSortOrder++
-          });
+          }, { restaurant: context.restaurant, occupiedSlugs });
         }
         return rows.length;
       }, {
