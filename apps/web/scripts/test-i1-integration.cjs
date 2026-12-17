@@ -111,6 +111,10 @@ async function catalogs(browser,host){
   await count(20);
   for(let target=40;target-20<n;target+=20){
    await page.locator("[data-product-pagination-sentinel]").evaluate(el=>el.scrollIntoView({block:"end"}));await count(Math.min(n,target));
+   if (target === 60) {
+    const belowViewport = await page.locator("[data-product-pagination-sentinel]").evaluate(el => el.getBoundingClientRect().top - innerHeight);
+    assert(belowViewport > 240, "loading a full page must move the sentinel outside the prefetch margin");
+   }
   }
   const rows=page.locator("[data-product-row]"),ids=await rows.evaluateAll(rr=>rr.map(r=>r.dataset.productRow));
   assert.equal(new Set(ids).size,n);assert.equal(ids.length,n);

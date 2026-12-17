@@ -594,6 +594,11 @@ body:has(.public-page)::-webkit-scrollbar {
   user-select: none;
 }
 
+/* Appending a dashboard page must not pull the load sentinel back into view. */
+:root:has([data-product-pagination-sentinel]) {
+  overflow-anchor: none;
+}
+
 html:has(.public-splash[open]) {
   overflow: hidden;
   overscroll-behavior: none;
