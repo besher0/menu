@@ -187,6 +187,8 @@ export function ProductForm({ productId }: { productId?: string }) {
   const [previewStyle,setPreviewStyle]=useState<React.CSSProperties>();
   const [moodOptions, setMoodOptions] = useState<MoodOption[]>([]);
   const [ingredientSuggestions, setIngredientSuggestions] = useState<IngredientSuggestion[]>([]);
+  const [ingredientAttempt, retryIngredients] = useState(0);
+  const [detailAttempt, retryDetails] = useState(0);
   const [ingredientLibraryStatus, setIngredientLibraryStatus] = useState<"idle" | "loading" | "error">("idle");
   const [mealDetailSuggestions, setMealDetailSuggestions] = useState<MealDetailSuggestion[]>([]);
   const [mealDetailLibraryStatus, setMealDetailLibraryStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -445,14 +447,14 @@ export function ProductForm({ productId }: { productId?: string }) {
       return;
     }
 
-    let cancelled = false;
-
+    const controller = new AbortController();
+    setIngredientSuggestions([]);
     async function loadIngredientSuggestions() {
       setIngredientLibraryStatus("loading");
       try {
         const response = await dashboardFetch(`${API_URL}/dashboard/media/ingredients`, {
           headers: selectedRestaurantHeaders(),
-          cache: "no-store"
+          cache: "no-store", signal: controller.signal
         });
         const payload = await response.json().catch(() => null);
 
@@ -462,7 +464,7 @@ export function ProductForm({ productId }: { productId?: string }) {
 
         const body = payload?.data ?? payload ?? [];
         const nextSuggestions = (Array.isArray(body) ? body : body.data ?? []) as IngredientSuggestion[];
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIngredientSuggestions(
             nextSuggestions
               .map((item) => ({
@@ -480,7 +482,7 @@ export function ProductForm({ productId }: { productId?: string }) {
           setIngredientLibraryStatus("idle");
         }
       } catch {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setIngredientSuggestions([]);
           setIngredientLibraryStatus("error");
         }
@@ -490,9 +492,9 @@ export function ProductForm({ productId }: { productId?: string }) {
     void loadIngredientSuggestions();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [selectedRestaurantId, restaurants]);
+  }, [selectedRestaurantId, ingredientAttempt]);
 
   useEffect(() => {
     if (!selectedRestaurantId) {
@@ -501,14 +503,14 @@ export function ProductForm({ productId }: { productId?: string }) {
       return;
     }
 
-    let cancelled = false;
-
+    const controller = new AbortController();
+    setMealDetailSuggestions([]);
     async function loadMealDetailSuggestions() {
       setMealDetailLibraryStatus("loading");
       try {
         const response = await dashboardFetch(`${API_URL}/dashboard/media/meal-details`, {
           headers: selectedRestaurantHeaders(),
-          cache: "no-store"
+          cache: "no-store", signal: controller.signal
         });
         const payload = await response.json().catch(() => null);
 
@@ -518,7 +520,7 @@ export function ProductForm({ productId }: { productId?: string }) {
 
         const body = payload?.data ?? payload ?? [];
         const nextSuggestions = (Array.isArray(body) ? body : body.data ?? []) as MealDetailSuggestion[];
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setMealDetailSuggestions(
             nextSuggestions
               .map((item) => ({
@@ -539,7 +541,7 @@ export function ProductForm({ productId }: { productId?: string }) {
           setMealDetailLibraryStatus("idle");
         }
       } catch {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setMealDetailSuggestions([]);
           setMealDetailLibraryStatus("error");
         }
@@ -549,9 +551,9 @@ export function ProductForm({ productId }: { productId?: string }) {
     void loadMealDetailSuggestions();
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
-  }, [selectedRestaurantId, restaurants]);
+  }, [selectedRestaurantId, detailAttempt]);
 
   useEffect(() => {
     if (productId) {
@@ -785,6 +787,7 @@ export function ProductForm({ productId }: { productId?: string }) {
 
       <ProductEditorFields draft={form} patch={patchFields} categories={categories} moods={moodOptions}
         ingredients={ingredientSuggestions} details={mealDetailSuggestions}
+        retryLibrary={kind => kind === "ingredients" ? retryIngredients(n => n + 1) : retryDetails(n => n + 1)}
         ingredientStatus={ingredientLibraryStatus} detailStatus={mealDetailLibraryStatus}
         disabled={!hydrated || status === "saving"} sizesControlBase={sizesControlBase} baseReadOnly={!!form.configuration && !canManageConfiguration}
         uploading={uploadStatus === "uploading"} uploadError={uploadStatus === "error"}

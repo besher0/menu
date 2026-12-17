@@ -11,7 +11,7 @@ const icons = { scale: Scale, flame: Flame, wheat: Wheat, drumstick: Drumstick, 
 function Photo({ url, label, icon }: { url?: string; label: string; icon?: string }) {
   const Icon = icons[icon as keyof typeof icons] ?? Utensils;
   const [failedUrl, setFailedUrl] = useState<string>();
-  return url && failedUrl !== url ? <img src={url} alt={label} draggable={false} onError={() => setFailedUrl(url)} /> : icon ? <Icon size={28} aria-hidden /> : <span className="library-empty-photo" aria-hidden>◈</span>;
+  return url && failedUrl !== url ? <img loading="lazy" src={url} alt={label} draggable={false} onError={() => setFailedUrl(url)} /> : icon ? <Icon size={28} aria-hidden /> : <span className="library-empty-photo" aria-hidden>◈</span>;
 }
 function Sortable({ scope, index, label, disabled, move, children, className = "" }: {
   scope: string; index: number; count: number; label: string; disabled: boolean; move: (from: number, to: number) => void; children: ReactNode; className?: string;
@@ -119,11 +119,12 @@ function LibraryPickerButton({ disabled, onOpen, children }: { disabled: boolean
   }, []);
   return <button ref={button} type="button" className="field-button" disabled={disabled} aria-label={typeof children === "string" ? children : undefined} onClick={onOpen}>اختيار من المكتبة</button>;
 }
-export function ProductEditorFields({ draft, patch, categories, moods, ingredients, details, ingredientStatus, detailStatus, disabled,
+export function ProductEditorFields({ draft, patch, categories, moods, ingredients, details, ingredientStatus, detailStatus, retryLibrary, disabled,
   sizesControlBase, baseReadOnly = false, uploading, uploadError, onUpload, onDismissUploadError }: {
   draft: FormState; patch: (patch: Partial<FormState>) => void;
   categories: Array<{ id: string; name: string }>; moods: Array<{ key: string; label: string }>;
   ingredients: IngredientItem[]; details: DetailItem[]; ingredientStatus: string; detailStatus: string;
+  retryLibrary?: (kind: "ingredients" | "details") => void;
   disabled: boolean; sizesControlBase: boolean; baseReadOnly?: boolean; uploading: boolean; uploadError: boolean;
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void; onDismissUploadError: () => void;
 }) {
@@ -234,7 +235,8 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
       </div>
       <div className="library-body">
       {(picker === "ingredients" ? ingredientStatus : detailStatus) === "loading" && <p role="status">جارٍ تحميل المكتبة…</p>}
-      {(picker === "ingredients" ? ingredientStatus : detailStatus) === "error" && <p role="alert">تعذر تحميل المكتبة. لم تُحذف اختيارات المنتج.</p>}
+      {(picker === "ingredients" ? ingredientStatus : detailStatus) === "error" && <p role="alert">تعذر تحميل المكتبة. لم تُحذف اختيارات المنتج. {retryLibrary && picker &&
+        <button type="button" onClick={() => retryLibrary(picker)}>إعادة المحاولة</button>}</p>}
       <div className="library-grid">{choices.map(item => <button key={libraryIdentity(item)} type="button" className="library-choice" disabled={disabled} onClick={() => {
         if (picker === "ingredients") patch({ ingredients: chooseIngredient(draft.ingredients, item as IngredientItem) });
         else patch({ mealDetails: chooseDetail(draft.mealDetails, item as DetailItem) });

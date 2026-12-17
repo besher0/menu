@@ -38,7 +38,7 @@ function Picture({ item, kind }: { item: Item; kind: Kind }) {
   const [failedUrl, setFailedUrl] = useState<string>();
   const Icon = icons[item.icon as keyof typeof icons]?.[0] ?? Utensils;
   if (isIconKind(kind)) return <LibraryIconVisual kind={kind} src={item.imageUrl} name={item.displayName} imageTransform={item.imageTransform}/>;
-  return <div className={styles.visual}>{url && failedUrl !== url ? <img src={url} alt={item.displayName} onError={()=>setFailedUrl(url)}/> : kind === "ingredients" ? <span aria-hidden>▣</span> : <Icon aria-hidden size={32}/>}</div>;
+  return <div className={styles.visual}>{url && failedUrl !== url ? <img loading="lazy" src={url} alt={item.displayName} onError={()=>setFailedUrl(url)}/> : kind === "ingredients" ? <span aria-hidden>▣</span> : <Icon aria-hidden size={32}/>}</div>;
 }
 
 function DeleteDefinitionDialog({ target, marketId, close, deleted }: {
@@ -247,36 +247,32 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
   const [importNotice, setImportNotice] = useState("");
   const [active, setActive] = useState(true);
   const [query, setQuery] = useState("");
-  const [catalog, setCatalog] = useState<Partial<Record<Kind, Item[]>>>({});
-  const [errors, setErrors] = useState<Partial<Record<Kind, string>>>({});
+  const [loaded, setLoaded] = useState<{ kind: Kind; rows: Item[]; error?: string }>();
   const [revision, refresh] = useState(0);
   const [editing, setEditing] = useState<Editing | null>(null);
   const [deleting, setDeleting] = useState<Deleting | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    setCatalog({});
-    setErrors({});
-    for (const key of Object.keys(kinds) as Kind[]) {
-      if (!admin && isIconKind(key)) continue;
-      const path = admin
-        ? "/admin/library/" + key + "?marketId=" + encodeURIComponent(marketId)
-        : "/dashboard/media/" + key;
-      request<Item[] | {data: Item[]}>(path, { signal: controller.signal }).then(result => {
-        if (controller.signal.aborted) return;
-        const rows = Array.isArray(result) ? result : result.data;
-        setCatalog(current => ({ ...current, [key]: rows.map(row=>libraryRow(key,row)) }));
-      }).catch(e => {
-        if (!controller.signal.aborted) setErrors(current => ({ ...current, [key]: e.message }));
-      });
-    }
+    setLoaded(undefined);
+    const path = admin
+      ? "/admin/library/" + kind + "?marketId=" + encodeURIComponent(marketId)
+      : "/dashboard/media/" + kind;
+    request<Item[] | {data: Item[]}>(path, { signal: controller.signal }).then(result => {
+      if (controller.signal.aborted) return;
+      const rows = Array.isArray(result) ? result : result.data;
+      setLoaded({ kind, rows: rows.map(row => libraryRow(kind, row)) });
+    }).catch(e => {
+      if (!controller.signal.aborted) setLoaded({ kind, rows: [], error: e.message });
+    });
     return () => controller.abort();
-  }, [admin, marketId, revision]);
-  const items = catalog[kind] ?? [];
-  const error = errors[kind];
-  const loading = !error && !catalog[kind];
+  }, [admin, marketId, revision, kind]);
+  const current = loaded?.kind === kind ? loaded : undefined;
+  const items = current?.rows ?? [];
+  const error = current?.error;
+  const loading = !current;
   const search = query.trim().toLocaleLowerCase();
   const visible = items.filter(item=>item.isActive === active && [item.adminName,item.displayName].some(v=>v.toLocaleLowerCase().includes(search)));
-  function close() { setEditing(null); refresh(r=>r+1); }
+  function close() { setEditing(null); }
   return <section className={styles.library} dir="rtl" aria-label="مكتبة الأصناف">
     <header><h1>المكتبة</h1>
       {admin && <button className="primary-action" onClick={()=>setEditing({kind,action:"edit"})}><Plus size={16}/>إضافة عنصر</button>}</header>
@@ -301,7 +297,7 @@ function LibraryPanel({admin,marketId}: {admin:boolean;marketId:string}) {
     {admin && kind === "ingredients" && importNotice && <p role="status">{importNotice}</p>}
     {admin && kind === "ingredients" && importOpen && <WorkbookImportModal ingredientMarket={marketId}
       onClose={()=>setImportOpen(false)} onImported={count=>{setImportOpen(false);setImportNotice(count ? "تمت إضافة "+count+" مكون." : "لا توجد مكونات جديدة.");refresh(r=>r+1);}}/>}
-    {editing && <DefinitionDialog marketId={marketId} editing={editing} close={close} saved={()=>{setActive(editing.action === "status" ? !editing.item?.isActive : editing.item?.isActive ?? true);close();}}/>}
+    {editing && <DefinitionDialog marketId={marketId} editing={editing} close={close} saved={()=>{setActive(editing.action === "status" ? !editing.item?.isActive : editing.item?.isActive ?? true);close();refresh(r=>r+1);}}/>}
     {deleting && <DeleteDefinitionDialog marketId={marketId} target={deleting} close={()=>setDeleting(null)}
       deleted={()=>{setDeleting(null);refresh(r=>r+1);}}/>}
   </section>;
@@ -312,5 +308,5 @@ export function MediaLibraryClient({ libraryMarketId }: { libraryMarketId: strin
   useEffect(() => setAdmin(getBrowserSession()?.user.role === "SUPER_ADMIN"), []);
   if (admin === null) return null;
   if (admin && !libraryMarketId) return <p role="alert">المكتبة غير مهيأة.</p>;
-  return <LibraryPanel admin={admin} marketId={admin ? libraryMarketId : ""}/>;
+  return <LibraryPanel key={admin ? libraryMarketId : "restaurant"} admin={admin} marketId={admin ? libraryMarketId : ""}/>;
 }

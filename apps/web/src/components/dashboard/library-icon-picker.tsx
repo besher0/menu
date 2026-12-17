@@ -38,7 +38,7 @@ export function LibraryIconPicker({kind,selected,headers,onSelect}: {
       <header className={styles.pickerHead}><h2>اختيار أيقونة من المكتبة</h2><button type="button" aria-label="إغلاق" onClick={()=>dialog.current?.close()}><X size={16}/></button></header>
       <input type="search" aria-label="البحث عن أيقونة" placeholder="ابحث عن أيقونة..." value={query} onChange={e=>setQuery(e.target.value)}
         onKeyDown={e=>{if(e.key==="Enter")e.preventDefault();if(e.key==="Escape"){e.preventDefault();dialog.current?.close();}}}/>
-      {state==="loading" ? <p role="status">جارٍ تحميل المكتبة…</p> : state==="error" ? <p role="alert">تعذّر تحميل الأيقونات.</p> :
+      {state==="loading" ? <p role="status">جارٍ تحميل المكتبة…</p> : state==="error" ? <p role="alert">تعذّر تحميل الأيقونات. <button type="button" onClick={open}>إعادة المحاولة</button></p> :
         visible.length ? <div className={styles.pickerGrid}>{visible.map(row=><button type="button" key={row.id} aria-pressed={selected===row.id}
           onClick={()=>choose(row)}><LibraryIconVisual kind={kind} src={row.imageUrl} name={row.name} imageTransform={row.imageTransform}/>{row.name}</button>)}</div> : <p>لا توجد أيقونات مطابقة.</p>}
     </dialog>
