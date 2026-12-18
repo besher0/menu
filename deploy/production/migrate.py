@@ -102,7 +102,7 @@ def query(env,sql):
     return run_private([executable("psql"),"-X","-qAt","-v","ON_ERROR_STOP=1"],env,data).decode().strip()
 
 def structure(env):
-    return {k:sha(query(env,"SELECT row_to_json(v) FROM ("+q+") v").encode()) for k,q in SCHEMA_SQL.items()}
+    return {k:sha(query(env,"SELECT row_to_json(v) FROM ("+q+") v").replace("\r\n","\n").replace("\n","\r\n").encode()) for k,q in SCHEMA_SQL.items()}
 
 def schema_columns(env):
     result=query(env,"""SELECT json_build_array(table_name,column_name,data_type) FROM information_schema.columns

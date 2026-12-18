@@ -4,22 +4,26 @@ const { setTimeout: sleep } = require('node:timers/promises');
 
 async function check() {
   const [profile, url] = process.argv.slice(2);
-  let tab;
-  for (let attempt=0; attempt<100 && !tab; attempt++) {
+  // The initial tab belongs to Chrome startup. Discover only the loopback
+  // endpoint here, then create exactly one test target and navigate it once.
+  let endpoint;
+  for (let attempt=0; attempt<100 && !endpoint; attempt++) {
     await sleep(100);
     try {
       const data = await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8');
-      const list = await fetch('http://127.0.0.1:'+Number(data.split('\n')[0])+'/json/list');
-      tab = (await list.json()).find(t=>t.type==='page' && t.url==='about:blank');
+      const [port, route] = data.trim().split(/\r?\n/);
+      if (/^\d+$/.test(port) && /^\/devtools\/browser\/[a-f0-9-]+$/i.test(route))
+        endpoint = 'ws://127.0.0.1:'+port+route;
     } catch { /* Chrome is still starting. */ }
   }
-  if (!tab) throw Error('Fixture tab did not open');
-  const ws = new WebSocket(tab.webSocketDebuggerUrl);
+  if (!endpoint) throw Error('Chrome endpoint did not open');
+  let sessionId;
+  const ws = new WebSocket(endpoint);
   await new Promise((resolve,reject)=>{ws.onopen=resolve;ws.onerror=()=>reject(Error('Chrome debugging connection failed'));});
   let id=0, phase='fixture setup', pageState='about:blank';
   const pending=new Map();
   function diagnostic(method, reason) {
-    return Error(`${reason}: method=${method} phase=${phase} target=${tab.id} page=${pageState} socket=${ws.readyState}`);
+    return Error(`${reason}: method=${method} phase=${phase} page=${pageState} socket=${ws.readyState}`);
   }
   ws.addEventListener('message', event => {
     const message=JSON.parse(event.data);
@@ -49,10 +53,13 @@ async function check() {
         reject(diagnostic(method,'CDP timeout'));
       },5000);
       pending.set(requestId,{method,timer,resolve,reject});
-      ws.send(JSON.stringify({id:requestId,method,params}));
+      ws.send(JSON.stringify({id:requestId,method,params,sessionId}));
     });
   }
   try {
+    const {browserContextId}=await send('Target.createBrowserContext',{disposeOnDetach:true});
+    const {targetId}=await send('Target.createTarget',{url:'about:blank',browserContextId});
+    ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
     await send('Page.enable');
     if(process.env.BROWSER_SMOKE_REWRITE_SECRET){
       const target=new URL(url);
@@ -69,8 +76,8 @@ async function check() {
       if(r.result.value===true)return;
       await sleep(100);
     }
-    const diagnostic=await send('Runtime.evaluate',{expression: `JSON.stringify({title:document.title,location:location.href,articles:document.querySelectorAll('article').length,quantityActions:document.querySelectorAll('button[data-menu-increase]').length,fixturePresent:document.body.textContent.includes('QA-Meal-Only'),screen:document.querySelector('.public-screen')?.className,card:document.querySelector('article')?.className})`,returnByValue:true});
-    throw Error('Menu product and quantity action missing in Chrome: '+diagnostic.result.value);
+    const snapshot=await send('Runtime.evaluate',{expression: `JSON.stringify({title:document.title,location:location.href,articles:document.querySelectorAll('article').length,quantityActions:document.querySelectorAll('button[data-menu-increase]').length,fixturePresent:document.body.textContent.includes('QA-Meal-Only'),screen:document.querySelector('.public-screen')?.className,card:document.querySelector('article')?.className})`,returnByValue:true});
+    throw Error('Menu product and quantity action missing in Chrome: '+snapshot.result.value);
   } finally {
     // Python owns this Chrome process. Close its browser gracefully, without waiting
     // for a protocol response from a process that is already shutting down.

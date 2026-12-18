@@ -43,12 +43,13 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 def failure_code(stderr):
     # Emit only controlled markers. Browser stderr may contain URLs or headers.
     for pattern, code in (
-        (b"Cannot access 'diagnostic'", 'navigation-diagnostic-shadowed'),
         (b'No usable sandbox', 'no-usable-sandbox'),
         (b'Failed to move to new namespace', 'namespace-denied'),
         (b'SUID sandbox helper binary', 'sandbox-helper'),
         (b'error while loading shared libraries', 'missing-library'),
-        (b'Fixture tab did not open', 'tab-startup'),
+        (b'Chrome endpoint did not open', 'endpoint-unavailable'),
+        (b'net::ERR_ABORTED', 'navigation-aborted'),
+        (b'net::ERR_CONNECTION_REFUSED', 'connection-refused'),
         (b'Chrome debugging connection failed', 'cdp-connect'),
         (b'Chrome disconnected', 'cdp-disconnected'),
         (b'CDP timeout', 'cdp-timeout'),
@@ -98,13 +99,20 @@ def main():
                     subprocess.run(["node",source/"scripts/browser-dom.cjs",profile,url],env={**os.environ,"BROWSER_SMOKE_REWRITE_SECRET":rewrite_secret},timeout=40,check=True,stderr=subprocess.PIPE)
                 except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
                     browser_log.seek(0)
-                    print("smoke-"+failure_code(browser_log.read(65536)),chrome.poll() or 0,flush=True)
+                    browser_error=failure_code(browser_log.read(65536))
+                    if browser_error!='unknown':
+                        print("smoke-"+browser_error,chrome.poll() or 0,flush=True)
                     print("smoke-"+failure_code(exc.stderr or b""),1,flush=True)
                     raise
                 finally:
-                    if chrome.poll() is None:
+                    # browser-dom requests Browser.close. Do not interrupt profile
+                    # flushing with terminate() before Chrome can exit on its own.
+                    try:
+                        chrome.wait(timeout=15)
+                    except subprocess.TimeoutExpired:
                         chrome.terminate()
-                    chrome.wait(timeout=15)
+                        chrome.wait(timeout=15)
+                        raise
                 print("Chrome DOM smoke passed (390px)")
             finally:
                 proc.terminate()

@@ -45,6 +45,10 @@ for name,folder in [('shared','packages/shared'),('api-unit','apps/api'),('web',
  if data['numFailedTests'] or data['numPendingTests'] or not data['numPassedTests']:raise RuntimeError('Unit failure/skip: '+name)
 # Preserve startup, schema drift, populated ordinary upgrade, restore, API benchmark and readiness checks.
 run('operations',[sys.executable,s/'scripts/test-isolated.py','--operations-only'])
+for marker in ('release-schema-verified 0','release-schema-drift-rejected 0'):
+ if marker not in (b/'operations.log').read_text('utf8',errors='replace').splitlines():
+  raise RuntimeError('Missing schema check result')
+ print(marker,flush=True)
 # The unified gate runs the retained FC history benchmarks on its disposable PostgreSQL fixture.
 env.update(I1_OPERATIONS_BENCHMARK="1", LIBRARY_A4_FULL_BENCHMARK="1")
 env.update(UNIFIED_V62_BROWSER_SCRIPT=str(s/'apps/web/scripts/test-product-editor-fields.cjs'),UNIFIED_V62_BROWSER_OUTPUT=str(b/'editor-browser'),ORDERING_BROWSER_OUTPUT=str(b/'ordering-browser'))

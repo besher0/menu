@@ -55,6 +55,19 @@ try:
  ver=sql('postgres',"select current_setting('server_version_num')")
  assert int(ver)//10000 in (16,18),'Operations rehearsal supports PostgreSQL 16/18 only'
  (d/'cluster.json').write_text(json.dumps(dict(verified=True,host='127.0.0.1',port=port,systemIdentifier=ident,serverVersion=sql('postgres','show server_version'),dataDirectory=str(data),operationsOnly=True)))
+ # Exercise the actual release gate on a clone in this verified loopback cluster.
+ probe_db='mf5_fingerprint_probe'
+ sql('postgres','create database '+probe_db+' template '+template)
+ check(probe_db)
+ probe_env={**env,'PATH':str(pg)+os.pathsep+env['PATH'],'DATABASE_URL':url(probe_db),'DIRECT_URL':url(probe_db)}
+ command=[sys.executable,str(s/'deploy/production/migrate.py'),'check','--local']
+ report=json.loads(call(*command,env=probe_env))
+ assert report['structureMatched'] and report['initialStage']=='U1'
+ sql(probe_db,'ALTER TABLE "Product" ADD COLUMN qa_unexpected integer')
+ rejected=subprocess.run(command,env=probe_env,capture_output=True,timeout=60)
+ assert rejected.returncode==1 and b'Physical schema differs' in rejected.stderr, 'Schema drift guard failed'
+ print('release-schema-verified 0',flush=True)
+ print('release-schema-drift-rejected 0',flush=True)
  # Production startup must be tested with an ordinary role in this same verified disposable cluster.
  from production_boot import verify
  app_db='ordersawa_credential_probe'
