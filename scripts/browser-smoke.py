@@ -40,6 +40,26 @@ class Fixture(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+def failure_code(stderr):
+    # Emit only controlled markers. Browser stderr may contain URLs or headers.
+    for pattern, code in (
+        (b"Cannot access 'diagnostic'", 'navigation-diagnostic-shadowed'),
+        (b'No usable sandbox', 'no-usable-sandbox'),
+        (b'Failed to move to new namespace', 'namespace-denied'),
+        (b'SUID sandbox helper binary', 'sandbox-helper'),
+        (b'error while loading shared libraries', 'missing-library'),
+        (b'Fixture tab did not open', 'tab-startup'),
+        (b'Chrome debugging connection failed', 'cdp-connect'),
+        (b'Chrome disconnected', 'cdp-disconnected'),
+        (b'CDP timeout', 'cdp-timeout'),
+        (b'CDP error', 'cdp-error'),
+        (b'Menu product and quantity action missing', 'missing-product-action'),
+    ):
+        if pattern in stderr:
+            return code
+    return 'unknown'
+
+
 def main():
     fixture["theme"] = json.loads(subprocess.check_output(["node", "-e", "console.log(JSON.stringify(require('@menu/shared').ABO_MALEK_THEME))"], cwd=source))
     fixture["theme"].setdefault("publicUi", {})["whatsappOrderingEnabled"] = True
@@ -57,7 +77,7 @@ def main():
         rewrite_secret=secrets.token_hex(32)
         internal_headers={'x-ordersawa-internal-restaurant-rewrite':rewrite_secret,'x-ordersawa-internal-restaurant-slug':'preview-ordersawa'}
         next_bin=source/"node_modules/next/dist/bin/next"
-        with (Path(temp)/"next.log").open("wb") as log:
+        with (Path(temp)/"next.log").open("wb") as log, tempfile.TemporaryFile() as browser_log:
             proc=subprocess.Popen(["node",next_bin,"start","-H","127.0.0.1","-p",str(port)],cwd=source/"apps/web",
                 env={**os.environ,"INTERNAL_RESTAURANT_REWRITE_SECRET":rewrite_secret,"ORDERSAWA_PREVIEW_INTERNAL_API_URL":f"http://127.0.0.1:{api.server_port}"},stdout=log,stderr=log)
             try:
@@ -69,13 +89,18 @@ def main():
                             if marker.encode() in response.read(): break
                     except urllib.error.URLError: pass
                     time.sleep(.2)
-                else: raise RuntimeError("Fixture menu did not render: "+(Path(temp)/"next.log").read_text(errors="replace")[-1200:])
+                else: raise RuntimeError("Fixture menu did not render")
                 profile=Path(temp)/"chrome"
                 chrome=subprocess.Popen([browser,"--headless=new","--disable-gpu","--disable-background-networking",
                     "--no-first-run","--window-size=390,850","--no-proxy-server","--user-data-dir="+str(profile),
-                    "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","about:blank"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                    "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0","about:blank"],stdout=subprocess.DEVNULL,stderr=browser_log)
                 try:
-                    subprocess.run(["node",source/"scripts/browser-dom.cjs",profile,url],env={**os.environ,"BROWSER_SMOKE_REWRITE_SECRET":rewrite_secret},timeout=40,check=True)
+                    subprocess.run(["node",source/"scripts/browser-dom.cjs",profile,url],env={**os.environ,"BROWSER_SMOKE_REWRITE_SECRET":rewrite_secret},timeout=40,check=True,stderr=subprocess.PIPE)
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+                    browser_log.seek(0)
+                    print("smoke-"+failure_code(browser_log.read(65536)),chrome.poll() or 0,flush=True)
+                    print("smoke-"+failure_code(exc.stderr or b""),1,flush=True)
+                    raise
                 finally:
                     if chrome.poll() is None:
                         chrome.terminate()
@@ -86,4 +111,14 @@ def main():
                 proc.wait(timeout=15)
                 api.shutdown()
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as exc:
+        print("smoke-os-error",exc.errno or 0,flush=True)
+        raise
+    except RuntimeError as exc:
+        print("smoke-web-start" if str(exc).startswith(("Smoke web", "Fixture menu")) else "smoke-runtime",1,flush=True)
+        raise
+    except subprocess.TimeoutExpired:
+        print("smoke-timeout",1,flush=True)
+        raise
