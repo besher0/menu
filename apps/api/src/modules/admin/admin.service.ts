@@ -1,6 +1,6 @@
 import { isReservedCategoryName } from "../../common/system-category";
 import { BadRequestException, ConflictException, Inject, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { BUSINESS_TYPE_LABELS, businessTypeForTemplate, defaultThemeForTemplate, FEATURE_KEYS, PublicTemplateKey, resolvePublicTemplate, templateForBusinessType } from "@menu/shared";
+import { BUSINESS_TYPES, BUSINESS_TYPE_LABELS, BusinessType, businessTypeForTemplate, defaultThemeForTemplate, FEATURE_KEYS, PublicTemplateKey, resolvePublicTemplate, templateForBusinessType } from "@menu/shared";
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { toString as qrSvg } from "qrcode";
@@ -157,7 +157,6 @@ export class AdminService {
     const restaurants = await this.prisma.restaurant.findMany({
       where: { deletedAt: null },
       include: {
-        themeSettings: { select: { settings: true } },
         subscription: {
           include: { plan: true }
         },
@@ -178,7 +177,7 @@ export class AdminService {
       slug: restaurant.slug,
       city: restaurant.city,
       type: restaurant.type,
-      businessType: businessTypeForTemplate(resolvePublicTemplate(restaurant.businessType, restaurant.type, restaurant.themeSettings?.settings)),
+      businessType: restaurant.businessType,
       isActive: restaurant.isActive,
       logoUrl: restaurant.logoUrl,
       createdAt: restaurant.createdAt,
@@ -199,8 +198,8 @@ export class AdminService {
     }
     const businessType = businessTypeForTemplate(requestedTemplateKey);
     const designSource = dto.copyFromRestaurantId ? await this.loadRestaurantDesignSource(dto.copyFromRestaurantId) : null;
-    if (designSource && resolvePublicTemplate(designSource.businessType, designSource.type, designSource.themeSettings?.settings) !== requestedTemplateKey) {
-      throw new BadRequestException("يمكن نسخ التصميم فقط من منشأة من نفس النوع");
+    if (designSource && designSource.businessType !== businessType) {
+      throw new BadRequestException("يمكن نسخ التصميم فقط من منشأة مصنفة من نفس النوع");
     }
 
     if (dto.slug) {
@@ -478,6 +477,68 @@ export class AdminService {
       planKey: subscription.plan.key,
       status: subscription.status
     };
+  }
+
+  async updateRestaurantBusinessType(restaurantId: string, value: unknown) {
+    if (typeof value !== "string" || !BUSINESS_TYPES.includes(value as BusinessType)) {
+      throw new BadRequestException("اختر نوع منشأة صالحاً");
+    }
+    const businessType = value as BusinessType;
+    const template = templateForBusinessType(businessType);
+    return this.prisma.$transaction(async tx => {
+      // Serialize with the dashboard's theme and settings writes.
+      await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${restaurantId} FOR UPDATE`;
+      const restaurant = await tx.restaurant.findFirst({
+        where: { id: restaurantId, deletedAt: null },
+        select: { id: true, name: true, type: true, businessType: true, heroImageUrl: true, themeSettings: { select: { settings: true } } }
+      });
+      if (!restaurant) throw new BadRequestException("المنشأة غير موجودة");
+      if (restaurant.businessType === businessType) {
+        return { id: restaurant.id, businessType, type: restaurant.type };
+      }
+      const previousTemplate = resolvePublicTemplate(restaurant.businessType, restaurant.type, restaurant.themeSettings?.settings);
+      const defaults = defaultThemeForTemplate(template);
+      const settings = this.cloneJsonObject(restaurant.themeSettings?.settings ?? defaults);
+      settings.publicUi = { ...this.cloneJsonObject(settings.publicUi), template };
+      if (previousTemplate !== template) {
+        // Only reset presentation choices tied to the selected template; keep
+        // colors, fonts, prices, splash, contact info, custom CSS and icons.
+        settings.publicUi.headerVariant = defaults.publicUi?.headerVariant;
+        settings.publicUi.footerVariant = defaults.publicUi?.footerVariant;
+        settings.layout = {
+          ...this.cloneJsonObject(settings.layout),
+          categoryProductListLayout: defaults.layout.categoryProductListLayout
+        };
+      }
+      await tx.restaurantThemeSettings.upsert({
+        where: { restaurantId },
+        create: { restaurantId, settings: settings as Prisma.InputJsonObject },
+        update: { settings: settings as Prisma.InputJsonObject }
+      });
+      if (previousTemplate !== template && template !== "cafe") {
+        // A cafe may have no home sections. Add a minimal real home hero only
+        // when there are no active home sections; never remove existing content.
+        const pages = await tx.menuPage.findMany({
+          where: { menu: { restaurantId, status: "PUBLISHED" }, status: "PUBLISHED" },
+          select: { id: true, isHome: true, sections: { select: { type: true, isActive: true, sortOrder: true } } },
+          orderBy: [{ isHome: "desc" }, { sortOrder: "asc" }, { id: "asc" }]
+        });
+        if (pages.length && !pages.some(page => page.sections.some(section => section.isActive && ["HERO", "MOOD_STRIP", "FEATURED_PRODUCTS"].includes(section.type)))) {
+          const page = pages[0];
+          await tx.menuSection.create({
+            data: {
+              pageId: page.id, type: "HERO", sortOrder: Math.min(0, ...page.sections.map(section => section.sortOrder)) - 1,
+              settings: { title: restaurant.name, ...(restaurant.heroImageUrl ? { backgroundImageUrl: restaurant.heroImageUrl } : {}) }
+            }
+          });
+        }
+      }
+      return tx.restaurant.update({
+        where: { id: restaurantId },
+        data: { businessType, type: BUSINESS_TYPE_LABELS[businessType] },
+        select: { id: true, businessType: true, type: true }
+      });
+    });
   }
 
   async updateRestaurantStatus(restaurantId: string, isActive: boolean) {

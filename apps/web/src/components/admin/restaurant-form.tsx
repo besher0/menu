@@ -29,7 +29,7 @@ type RestaurantOption = {
   id: string;
   name: string;
   slug: string;
-  businessType: BusinessType;
+  businessType: BusinessType | null;
 };
 
 export function RestaurantForm() {

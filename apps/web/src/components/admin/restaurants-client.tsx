@@ -15,7 +15,7 @@ type Restaurant = {
   slug: string;
   city?: string | null;
   type?: string | null;
-  businessType?: BusinessType;
+  businessType?: BusinessType | null;
   isActive: boolean;
   logoUrl?: string | null;
   createdAt: string;
@@ -34,10 +34,12 @@ type Plan = {
 };
 
 export function RestaurantsClient() {
-  const [typeFilter, setTypeFilter] = useState<BusinessType | "ALL">("ALL");
+  const [typeFilter, setTypeFilter] = useState<BusinessType | "ALL" | "UNCLASSIFIED">("ALL");
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [typeCandidate, setTypeCandidate] = useState<{ restaurant: Restaurant; businessType: BusinessType } | null>(null);
+  const [savingType, setSavingType] = useState(false);
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [savingStatusId, setSavingStatusId] = useState<string | null>(null);
   const [deletingRestaurantId, setDeletingRestaurantId] = useState<string | null>(null);
@@ -87,7 +89,7 @@ export function RestaurantsClient() {
   }, [restaurants]);
 
 
-  const filteredRestaurants = typeFilter === "ALL" ? restaurants : restaurants.filter(restaurant => restaurant.businessType === typeFilter);
+  const filteredRestaurants = typeFilter === "ALL" ? restaurants : restaurants.filter(restaurant => typeFilter === "UNCLASSIFIED" ? !restaurant.businessType : restaurant.businessType === typeFilter);
 
   function dashboardHref(restaurant: Restaurant) {
     const params = new URLSearchParams({
@@ -97,6 +99,25 @@ export function RestaurantsClient() {
     });
 
     return `/dashboard?${params.toString()}`;
+  }
+
+  async function updateBusinessType() {
+    if (!typeCandidate) return;
+    const { restaurant, businessType } = typeCandidate;
+    setSavingType(true);
+    setMessage("");
+    try {
+      const updated = await apiFetch<{ id: string; businessType: BusinessType; type: string }>(`/admin/restaurants/${restaurant.id}/business-type`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ businessType })
+      });
+      setRestaurants(current => current.map(item => item.id === updated.id ? { ...item, businessType: updated.businessType, type: updated.type } : item));
+      setTypeCandidate(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر تغيير نوع المنشأة.");
+      setTypeCandidate(null);
+    } finally { setSavingType(false); }
   }
 
   async function updatePlan(restaurant: Restaurant, planKey: string) {
@@ -190,8 +211,9 @@ export function RestaurantsClient() {
       </div>
 
       <div className="toolbar-row">
-        <select className="table-select" aria-label="نوع المنشأة" value={typeFilter} onChange={event => setTypeFilter(event.target.value as BusinessType | "ALL")}>
+        <select className="table-select" aria-label="نوع المنشأة" value={typeFilter} onChange={event => setTypeFilter(event.target.value as BusinessType | "ALL" | "UNCLASSIFIED")}>
           <option value="ALL">كل المنشآت</option>
+          <option value="UNCLASSIFIED">غير مصنفة</option>
           {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
         </select>
         <Link className="primary-action" href="/admin/restaurants/new">
@@ -237,7 +259,17 @@ export function RestaurantsClient() {
                     <span className="table-avatar" />
                     <strong>{restaurant.name}</strong>
                   </td>
-                  <td>{restaurant.businessType ? BUSINESS_TYPE_LABELS[restaurant.businessType] : restaurant.type ?? "—"}</td>
+                  <td>
+                    <select className="table-select" aria-label={`نوع ${restaurant.name}`} title={restaurant.type ?? undefined}
+                      value={restaurant.businessType ?? ""} disabled={savingType}
+                      onChange={event => {
+                        const businessType = event.target.value as BusinessType;
+                        if (BUSINESS_TYPES.includes(businessType) && businessType !== restaurant.businessType) setTypeCandidate({ restaurant, businessType });
+                      }}>
+                      {!restaurant.businessType && <option value="" disabled>غير مصنف</option>}
+                      {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
+                    </select>
+                  </td>
                   <td>{restaurant.city ?? "-"}</td>
                   <td>
                     <select
@@ -310,6 +342,11 @@ export function RestaurantsClient() {
           </table>
         ) : null}
       </section>
+      {typeCandidate ? (
+        <ConfirmDialog busy={savingType} destructive={false} title="تغيير نوع المنشأة" confirmLabel="حفظ النوع"
+          message={`تغيير نوع "${typeCandidate.restaurant.name}" إلى ${BUSINESS_TYPE_LABELS[typeCandidate.businessType]} يغير قالب عرض المينيو مع الاحتفاظ بالمنتجات والبيانات والألوان.`}
+          onCancel={() => setTypeCandidate(null)} onConfirm={updateBusinessType} />
+      ) : null}
       {deleteCandidate ? (
         <ConfirmDialog
           busy={deletingRestaurantId === deleteCandidate.id}
@@ -335,6 +372,7 @@ function EmptyState({ title, text }: { title: string; text: string }) {
 
 function ConfirmDialog({
   busy,
+  destructive = true,
   cancelLabel = "إلغاء",
   confirmLabel = "تأكيد",
   message,
@@ -343,6 +381,7 @@ function ConfirmDialog({
   onConfirm
 }: {
   busy?: boolean;
+  destructive?: boolean;
   cancelLabel?: string;
   confirmLabel?: string;
   message: string;
@@ -357,7 +396,7 @@ function ConfirmDialog({
         <p>{message}</p>
         <div className="confirm-actions">
           <button className="ghost-action" disabled={busy} type="button" onClick={onCancel}>{cancelLabel}</button>
-          <button className="danger-action" disabled={busy} type="button" onClick={() => void onConfirm()}>
+          <button className={destructive ? "danger-action" : "primary-action"} disabled={busy} type="button" onClick={() => void onConfirm()}>
             {busy ? "جار التنفيذ..." : confirmLabel}
           </button>
         </div>
