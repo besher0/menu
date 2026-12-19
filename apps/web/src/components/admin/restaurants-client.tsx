@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Download, ExternalLink, Plus, Power, PowerOff, Store, Trash2 } from "lucide-react";
+import { BUSINESS_TYPES, BUSINESS_TYPE_LABELS, type BusinessType } from "@menu/shared";
 import { apiFetch } from "@/lib/client-api";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
 import { SkeletonTable } from "@/components/ui/skeleton";
@@ -14,6 +15,7 @@ type Restaurant = {
   slug: string;
   city?: string | null;
   type?: string | null;
+  businessType?: BusinessType;
   isActive: boolean;
   logoUrl?: string | null;
   createdAt: string;
@@ -32,6 +34,7 @@ type Plan = {
 };
 
 export function RestaurantsClient() {
+  const [typeFilter, setTypeFilter] = useState<BusinessType | "ALL">("ALL");
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -83,6 +86,8 @@ export function RestaurantsClient() {
     return { active, inactive, products };
   }, [restaurants]);
 
+
+  const filteredRestaurants = typeFilter === "ALL" ? restaurants : restaurants.filter(restaurant => restaurant.businessType === typeFilter);
 
   function dashboardHref(restaurant: Restaurant) {
     const params = new URLSearchParams({
@@ -185,6 +190,10 @@ export function RestaurantsClient() {
       </div>
 
       <div className="toolbar-row">
+        <select className="table-select" aria-label="نوع المنشأة" value={typeFilter} onChange={event => setTypeFilter(event.target.value as BusinessType | "ALL")}>
+          <option value="ALL">كل المنشآت</option>
+          {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
+        </select>
         <Link className="primary-action" href="/admin/restaurants/new">
           <Plus size={22} />
           إضافة مطعم
@@ -203,15 +212,16 @@ export function RestaurantsClient() {
         {status === "error" ? <EmptyState title="تعذر تحميل المطاعم" text={message} /> : null}
         {status === "ready" && message ? <p className="form-message">{message}</p> : null}
 
-        {status === "ready" && restaurants.length === 0 ? (
+        {status === "ready" && filteredRestaurants.length === 0 ? (
           <EmptyState title="لا توجد مطاعم" text="ابدأ بإضافة مطعم جديد، وبعدها ستظهر قائمة المطاعم هنا." />
         ) : null}
 
-        {status === "ready" && restaurants.length > 0 ? (
+        {status === "ready" && filteredRestaurants.length > 0 ? (
           <table className="admin-table">
             <thead>
               <tr>
-                <th>المطعم</th>
+                <th>المنشأة</th>
+                <th>النوع</th>
                 <th>المدينة</th>
                 <th>الباقة</th>
                 <th>المنتجات</th>
@@ -221,12 +231,13 @@ export function RestaurantsClient() {
               </tr>
             </thead>
             <tbody>
-              {restaurants.map((restaurant) => (
+              {filteredRestaurants.map((restaurant) => (
                 <tr key={restaurant.id}>
                   <td>
                     <span className="table-avatar" />
                     <strong>{restaurant.name}</strong>
                   </td>
+                  <td>{restaurant.businessType ? BUSINESS_TYPE_LABELS[restaurant.businessType] : restaurant.type ?? "—"}</td>
                   <td>{restaurant.city ?? "-"}</td>
                   <td>
                     <select

@@ -1,7 +1,7 @@
 import { marketTimeZone } from "../../common/market-time-zone";
 import { productReviewWhere } from "../products/product-review-filter";
 import { isReservedCategoryName } from "../../common/system-category";
-import { feedbackMode, restaurantMapsUrl, googleMapsShareUrl } from "@menu/shared";
+import { feedbackMode, restaurantMapsUrl, googleMapsShareUrl, templateForBusinessType } from "@menu/shared";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { bannerSection, defaultSectionSettings } from "@menu/shared";
 import { Prisma } from "@prisma/client";
@@ -565,8 +565,10 @@ export class DashboardService {
     await this.featureFlags.assertFeature(restaurantId, "CUSTOM_THEMES");
     return this.editRestaurant(restaurantId, async tx => {
       const existing = await tx.restaurantThemeSettings.findUnique({
-        where: { restaurantId }
+        where: { restaurantId },
+        include: { restaurant: { select: { businessType: true } } }
       });
+      const businessType = existing?.restaurant?.businessType ?? (existing ? null : (await tx.restaurant.findUnique({ where: { id: restaurantId }, select: { businessType: true } }))?.businessType);
       const existingSettings = this.asJsonObject(existing?.settings);
       const themeSettings = this.themeOwnedSettings(dto.settings);
       const nextSettings = {
@@ -575,6 +577,13 @@ export class DashboardService {
           group, { ...this.asJsonObject(existingSettings[group]), ...this.asJsonObject(fields as Prisma.JsonValue) }
         ]))
       };
+
+      if (businessType) {
+        const requested = this.asJsonObject(themeSettings.publicUi as Prisma.JsonValue).template;
+        const template = templateForBusinessType(businessType);
+        if (requested !== undefined && requested !== template) throw new BadRequestException("القالب لا يتوافق مع نوع المنشأة");
+        nextSettings.publicUi = { ...this.asJsonObject(nextSettings.publicUi as Prisma.JsonValue), template };
+      }
 
       return tx.restaurantThemeSettings.upsert({
         where: { restaurantId },
@@ -716,6 +725,7 @@ export class DashboardService {
         name: restaurant.name,
         ...(includeAdminControls ? { slug: restaurant.slug } : {}),
         type: restaurant.type,
+        businessType: restaurant.businessType,
         description: restaurant.description,
         city: restaurant.city,
         country: restaurant.country,

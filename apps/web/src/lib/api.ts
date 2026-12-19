@@ -6,6 +6,7 @@ import {
   type PriceLine,
   type ProductConfigurationV2,
   type ProductSelectionV2,
+  type BusinessType,
   type ThemeSettings
 } from "@menu/shared";
 
@@ -161,6 +162,7 @@ export type PublicMenuData = {
     slug: string;
     name: string;
     type?: string | null;
+    businessType?: BusinessType | null;
     city?: string | null;
     country?: string | null;
     whatsappPhone?: string | null;

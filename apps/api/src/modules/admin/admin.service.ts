@@ -1,6 +1,6 @@
 import { isReservedCategoryName } from "../../common/system-category";
 import { BadRequestException, ConflictException, Inject, Injectable, ServiceUnavailableException } from "@nestjs/common";
-import { ABO_MALEK_THEME, FEATURE_KEYS, PublicTemplateKey, VERTIGO_THEME } from "@menu/shared";
+import { BUSINESS_TYPE_LABELS, businessTypeForTemplate, defaultThemeForTemplate, FEATURE_KEYS, PublicTemplateKey, resolvePublicTemplate, templateForBusinessType } from "@menu/shared";
 import { Prisma } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { toString as qrSvg } from "qrcode";
@@ -157,6 +157,7 @@ export class AdminService {
     const restaurants = await this.prisma.restaurant.findMany({
       where: { deletedAt: null },
       include: {
+        themeSettings: { select: { settings: true } },
         subscription: {
           include: { plan: true }
         },
@@ -177,6 +178,7 @@ export class AdminService {
       slug: restaurant.slug,
       city: restaurant.city,
       type: restaurant.type,
+      businessType: businessTypeForTemplate(resolvePublicTemplate(restaurant.businessType, restaurant.type, restaurant.themeSettings?.settings)),
       isActive: restaurant.isActive,
       logoUrl: restaurant.logoUrl,
       createdAt: restaurant.createdAt,
@@ -189,7 +191,17 @@ export class AdminService {
   async createRestaurant(dto: CreateRestaurantDto) {
     const baseSlug = slugify(dto.slug || dto.name);
     const slug = dto.slug ? baseSlug : await this.nextRestaurantSlug(baseSlug);
-    const requestedTemplateKey = this.resolveTemplateKey(dto.templateKey, dto.type);
+    const requestedTemplateKey = dto.businessType
+      ? templateForBusinessType(dto.businessType)
+      : resolvePublicTemplate(undefined, dto.type, { publicUi: { template: dto.templateKey } });
+    if (dto.businessType && dto.templateKey && dto.templateKey !== requestedTemplateKey) {
+      throw new BadRequestException("القالب لا يتوافق مع نوع المنشأة");
+    }
+    const businessType = businessTypeForTemplate(requestedTemplateKey);
+    const designSource = dto.copyFromRestaurantId ? await this.loadRestaurantDesignSource(dto.copyFromRestaurantId) : null;
+    if (designSource && resolvePublicTemplate(designSource.businessType, designSource.type, designSource.themeSettings?.settings) !== requestedTemplateKey) {
+      throw new BadRequestException("يمكن نسخ التصميم فقط من منشأة من نفس النوع");
+    }
 
     if (dto.slug) {
       const existingRestaurant = await this.prisma.restaurant.findUnique({
@@ -210,9 +222,6 @@ export class AdminService {
     const plan = await this.prisma.subscriptionPlan.findUnique({
       where: { key: dto.planKey ?? "BASIC" }
     });
-    const designSource = dto.copyFromRestaurantId && requestedTemplateKey === "default"
-      ? await this.loadRestaurantDesignSource(dto.copyFromRestaurantId)
-      : null;
 
     try {
       return await this.prisma.$transaction(async (tx) => {
@@ -242,7 +251,8 @@ export class AdminService {
           data: {
             name: dto.name,
             slug,
-            type: dto.type ?? "مطعم",
+            type: dto.type ?? BUSINESS_TYPE_LABELS[businessType],
+            businessType,
             city: dto.city,
             country: dto.country ?? "سوريا",
             whatsappPhone: dto.whatsappPhone,
@@ -284,7 +294,7 @@ export class AdminService {
         }
 
         if (designSource) {
-          await this.copyRestaurantDesign(tx, designSource, restaurant.id, restaurant.branches[0]?.id ?? null);
+          await this.copyRestaurantDesign(tx, designSource, restaurant.id, restaurant.branches[0]?.id ?? null, requestedTemplateKey);
         } else {
           await this.createDefaultRestaurantDesign(
             tx,
@@ -572,13 +582,14 @@ export class AdminService {
     tx: Prisma.TransactionClient,
     source: RestaurantDesignSource,
     restaurantId: string,
-    branchId: string | null
+    branchId: string | null,
+    templateKey: PublicTemplateKey
   ) {
     await tx.restaurantThemeSettings.create({
       data: {
         restaurantId,
         themeId: source.themeSettings?.themeId,
-        settings: this.sanitizeCopiedThemeSettings(source.themeSettings?.settings),
+        settings: this.sanitizeCopiedThemeSettings(source.themeSettings?.settings, templateKey),
         iconSettings: this.cloneJsonValue(source.themeSettings?.iconSettings),
         customCss: source.themeSettings?.customCss
       }
@@ -616,7 +627,7 @@ export class AdminService {
     }
 
     if (!source.menus.length) {
-      await this.createDefaultMenu(tx, restaurantId, branchId);
+      await this.createDefaultMenu(tx, restaurantId, branchId, undefined, undefined, templateKey);
       return;
     }
 
@@ -713,19 +724,16 @@ export class AdminService {
   }
 
   private defaultThemeSettings(templateKey: PublicTemplateKey) {
-    return templateKey === "vertigo" ? VERTIGO_THEME : ABO_MALEK_THEME;
-  }
-
-  private resolveTemplateKey(templateKey?: PublicTemplateKey, restaurantType?: string | null): PublicTemplateKey {
-    const normalizedType = restaurantType?.trim().toLowerCase() ?? "";
-    if (templateKey === "vertigo" || normalizedType.includes("vertigo") || normalizedType.includes("فيرتيغو")) {
-      return "vertigo";
-    }
-
-    return "default";
+    return defaultThemeForTemplate(templateKey);
   }
 
   private defaultMenuSections(pageId: string, restaurantName?: string, heroImageUrl?: string, templateKey: PublicTemplateKey = "default") {
+    if (templateKey === "cafe") {
+      return [
+        { pageId, type: "CATEGORY_GRID", sortOrder: 0, settings: { layout: "text-tabs", categoryNavVariant: "text-tabs", showLandingCategories: false, showNestedCategoryStrip: true } },
+        { pageId, type: "PRODUCT_LIST", sortOrder: 1, settings: { title: "القائمة", layout: "grid" } }
+      ];
+    }
     if (templateKey === "vertigo") {
       return [
         {
@@ -826,8 +834,9 @@ export class AdminService {
     };
   }
 
-  private sanitizeCopiedThemeSettings(settings: Prisma.JsonValue | null | undefined) {
-    const cloned = this.cloneJsonObject(settings ?? ABO_MALEK_THEME);
+  private sanitizeCopiedThemeSettings(settings: Prisma.JsonValue | null | undefined, templateKey: PublicTemplateKey) {
+    const cloned = this.cloneJsonObject(settings ?? defaultThemeForTemplate(templateKey));
+    cloned.publicUi = { ...this.cloneJsonObject(cloned.publicUi), template: templateKey };
     const dashboardSettings = this.cloneJsonObject(cloned.dashboardSettings);
 
     delete dashboardSettings.phone;

@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
+import { BUSINESS_TYPES, BUSINESS_TYPE_LABELS, templateForBusinessType, type BusinessType } from "@menu/shared";
 import Link from "next/link";
 import { ArrowRight, Building2, Loader2, Save } from "lucide-react";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
@@ -11,14 +12,13 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 type RestaurantFormState = {
   name: string;
   slug: string;
-  type: string;
+  businessType: BusinessType;
   city: string;
   country: string;
   whatsappPhone: string;
   logoUrl: string;
   heroImageUrl: string;
   planKey: string;
-  templateKey: "default" | "vertigo";
   ownerName: string;
   ownerEmail: string;
   ownerPassword: string;
@@ -29,6 +29,7 @@ type RestaurantOption = {
   id: string;
   name: string;
   slug: string;
+  businessType: BusinessType;
 };
 
 export function RestaurantForm() {
@@ -40,20 +41,20 @@ export function RestaurantForm() {
   const [form, setForm] = useState<RestaurantFormState>({
     name: "",
     slug: "",
-    type: "مطعم",
+    businessType: "FAST_FOOD",
     city: "حلب",
     country: "سوريا",
     whatsappPhone: "",
     logoUrl: "",
     heroImageUrl: "",
     planKey: "BASIC",
-    templateKey: "default",
     ownerName: "",
     ownerEmail: "",
     ownerPassword: "",
     copyFromRestaurantId: ""
   });
-  const sourceRestaurant = restaurants.find((restaurant) => restaurant.id === form.copyFromRestaurantId);
+  const eligibleRestaurants = restaurants.filter(restaurant => restaurant.businessType === form.businessType);
+  const sourceRestaurant = eligibleRestaurants.find((restaurant) => restaurant.id === form.copyFromRestaurantId);
 
   useEffect(() => {
     let mounted = true;
@@ -108,6 +109,8 @@ export function RestaurantForm() {
         },
         body: JSON.stringify({
           ...form,
+          type: BUSINESS_TYPE_LABELS[form.businessType],
+          templateKey: templateForBusinessType(form.businessType),
           slug: form.slug || undefined,
           copyFromRestaurantId: form.copyFromRestaurantId || undefined,
           ownerPassword: form.ownerPassword
@@ -167,7 +170,9 @@ export function RestaurantForm() {
 
           <label>
             <span>النوع</span>
-            <input value={form.type} onChange={(event) => update("type", event.target.value)} />
+            <select value={form.businessType} onChange={event => setForm(current => ({ ...current, businessType: event.target.value as BusinessType, copyFromRestaurantId: "" }))}>
+              {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
+            </select>
           </label>
 
           <label>
@@ -197,10 +202,7 @@ export function RestaurantForm() {
 
           <label>
             <span>قالب الواجهة</span>
-            <select value={form.templateKey} onChange={(event) => update("templateKey", event.target.value as RestaurantFormState["templateKey"])}>
-              <option value="default">القالب الحالي</option>
-              <option value="vertigo">Vertigo</option>
-            </select>
+            <input readOnly value={form.businessType === "RESTAURANT" ? "Vertigo" : form.businessType === "CAFE" ? "صفحة واحدة" : "القالب الحالي (أبو مالك)"} />
           </label>
 
           <label>
@@ -236,11 +238,11 @@ export function RestaurantForm() {
             <span>نسخ التصميم من</span>
             <select
               value={form.copyFromRestaurantId}
-              disabled={restaurantsStatus === "loading" || restaurants.length === 0}
+              disabled={restaurantsStatus === "loading" || eligibleRestaurants.length === 0}
               onChange={(event) => update("copyFromRestaurantId", event.target.value)}
             >
               <option value="">بدون نسخ</option>
-              {restaurants.map((restaurant) => (
+              {eligibleRestaurants.map((restaurant) => (
                 <option key={restaurant.id} value={restaurant.id}>
                   {restaurant.name}
                 </option>
@@ -262,7 +264,7 @@ export function RestaurantForm() {
             <span>ما سيتم إنشاؤه</span>
           </div>
           <h2>{form.name || "مطعم جديد"}</h2>
-          <p>فرع رئيسي في {form.city || "المدينة"}، باقة {planName(form.planKey)}، وقالب {form.templateKey === "vertigo" ? "Vertigo" : "القالب الحالي"}.</p>
+          <p>فرع رئيسي في {form.city || "المدينة"}، باقة {planName(form.planKey)}، وقالب {form.businessType === "RESTAURANT" ? "Vertigo" : form.businessType === "CAFE" ? "صفحة واحدة" : "القالب الحالي"}.</p>
           {sourceRestaurant ? <p>سيتم نسخ التصميم والصفحات من {sourceRestaurant.name}.</p> : null}
           <b>{preferredRestaurantUrl(form.slug || "auto-slug")}</b>
         </aside>
