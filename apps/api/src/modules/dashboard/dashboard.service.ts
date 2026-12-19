@@ -1,11 +1,16 @@
+import { marketTimeZone } from "../../common/market-time-zone";
+import { productReviewWhere } from "../products/product-review-filter";
+import { isReservedCategoryName } from "../../common/system-category";
+import { feedbackMode, restaurantMapsUrl, googleMapsShareUrl } from "@menu/shared";
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from "@nestjs/common";
-import { defaultSectionSettings } from "@menu/shared";
+import { bannerSection, defaultSectionSettings } from "@menu/shared";
 import { Prisma } from "@prisma/client";
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import { resolveTxt } from "dns/promises";
 import { slugify } from "../../common/slugify";
 import { FeatureFlagsService } from "../feature-flags/feature-flags.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { parseDeliveryFeeInput, readDeliveryFee } from "../public-menu/delivery-fee";
 import { CreateDomainDto } from "./dto/create-domain.dto";
 import { ListCategoriesQueryDto } from "./dto/list-categories-query.dto";
 import { UpdateDashboardSettingsDto } from "./dto/update-dashboard-settings.dto";
@@ -24,6 +29,8 @@ type DashboardBanner = {
   isActive: boolean;
   sortOrder: number;
 };
+
+export { marketTimeZone } from "../../common/market-time-zone";
 
 @Injectable()
 export class DashboardService {
@@ -59,6 +66,7 @@ export class DashboardService {
       id: restaurant.id,
       name: restaurant.name,
       slug: restaurant.slug,
+      currency: restaurant.currency,
       type: restaurant.type,
       logoUrl: restaurant.logoUrl,
       heroImageUrl: restaurant.heroImageUrl,
@@ -86,79 +94,51 @@ export class DashboardService {
     };
   }
 
-  async overview(restaurantId: string) {
-    const [
-      products,
-      categories,
-      branches,
-      orders,
-      visits,
-      todayVisits,
-      whatsappClicks,
-      features,
-      newProducts,
-      unavailableProducts,
-      viewedEvents
-    ] = await Promise.all([
-      this.prisma.product.count({ where: { restaurantId, deletedAt: null } }),
-      this.prisma.category.count({ where: { restaurantId, deletedAt: null } }),
-      this.prisma.branch.count({ where: { restaurantId, deletedAt: null } }),
-      this.prisma.order.count({ where: { restaurantId } }),
-      this.prisma.analyticsEvent.count({ where: { restaurantId, type: "MENU_VIEWED" } }),
-      this.prisma.analyticsEvent.count({
-        where: { restaurantId, type: "MENU_VIEWED", createdAt: { gte: this.startOfToday() } }
-      }),
-      this.prisma.analyticsEvent.count({ where: { restaurantId, type: "WHATSAPP_ORDER_CLICKED" } }),
-      this.featureFlags.listFeatures(restaurantId),
-      this.prisma.product.findMany({
-        where: { restaurantId, deletedAt: null, isNew: true },
-        include: { category: true, images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } } },
-        orderBy: { createdAt: "desc" },
-        take: 8
-      }),
-      this.prisma.product.findMany({
-        where: { restaurantId, deletedAt: null, isAvailable: false },
-        include: { category: true, images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } } },
-        orderBy: [{ sortOrder: "asc" }, { createdAt: "desc" }],
-        take: 8
-      }),
-      this.prisma.analyticsEvent.findMany({
-        where: { restaurantId, type: "PRODUCT_VIEWED" },
-        orderBy: { createdAt: "desc" },
-        take: 500
-      })
-    ]);
-    const topViewed = await this.topViewedProducts(restaurantId, viewedEvents);
-
-    return {
-      cards: {
-        todayViews: todayVisits,
-        menuViews: visits,
-        productsCount: products,
-        products,
-        categories,
-        branches,
-        orders,
-        visits,
-        todayVisits,
-        whatsappClicks
-      },
-      lists: {
-        topViewedProducts: topViewed,
-        topViewed,
-        newProducts: newProducts.map((product) => this.serializeProductSummary(product)),
-        unavailableProducts: unavailableProducts.map((product) => this.serializeProductSummary(product))
-      },
-      lockedHighlights: [
-        "PRODUCT_VR_VIEWER",
-        "CUSTOM_DOMAIN",
-        "WHITE_LABEL",
-        "ANALYTICS_ADVANCED"
-      ].map((key) => ({
-        key,
-        locked: !features.some((feature) => feature.key === key && feature.enabled)
-      }))
+  async overview(restaurantId: string, period = "1", showFeedback = false, rankingOnly = false) {
+    if (!["1", "7", "30"].includes(period)) throw new BadRequestException("Invalid period");
+    const { country, currency } = await this.prisma.restaurant.findUniqueOrThrow({
+      where: { id: restaurantId }, select: { country: true, currency: true }
+    });
+    const zone = marketTimeZone(country, currency);
+    const updatedAt = new Date();
+    const [window] = await this.prisma.$queryRaw<Array<{ start: Date }>>`
+      SELECT (((timezone(${zone}, ${updatedAt}::timestamptz)::date - ${Number(period) - 1}::int)
+        ::timestamp AT TIME ZONE ${zone}) AT TIME ZONE 'UTC') AS start`;
+    const createdAt = { gte: window.start, lte: updatedAt };
+    const ranking = await this.prisma.$queryRaw<Array<{ id: string; name: string; views: number; imageUrl: string | null }>>`
+      WITH counts AS (
+        SELECT p.id, COUNT(*)::int AS views FROM "AnalyticsEvent" e
+        JOIN "Product" p ON p."restaurantId" = e."restaurantId" AND p."deletedAt" IS NULL AND
+          (p.id = e.metadata->>'productId' OR
+          (e.metadata->>'productId' IS NULL AND p.slug = e.metadata->>'productSlug'))
+        WHERE e."restaurantId" = ${restaurantId} AND e.type = 'PRODUCT_VIEWED'
+          AND e."createdAt" BETWEEN ${window.start} AND ${updatedAt}
+        GROUP BY p.id ORDER BY views DESC, p.id LIMIT ${rankingOnly ? Prisma.sql`ALL` : Prisma.sql`5`}
+      )
+      SELECT p.id, p.name, counts.views, (SELECT i.url FROM "ProductImage" i
+        WHERE i."productId" = p.id AND i."isActive" ORDER BY i."sortOrder", i.id LIMIT 1) AS "imageUrl"
+      FROM counts JOIN "Product" p USING (id) ORDER BY counts.views DESC, p.id`;
+    const summary = { zone, updatedAt, start: window.start, lists: { topViewedProducts: ranking } };
+    if (rankingOnly) return summary;
+    const review = async (condition: Prisma.ProductWhereInput) => {
+      const where = { restaurantId, deletedAt: null, ...condition };
+      const [count, items] = await Promise.all([
+        this.prisma.product.count({ where }),
+        this.prisma.product.findMany({ where, select: { id: true, name: true }, orderBy: { id: "asc" }, take: 3 })
+      ]);
+      return { count, items };
     };
+    const [visits, views, unavailable, missingImage, feedback] = await Promise.all([
+      this.prisma.analyticsEvent.count({ where: { restaurantId, createdAt, type: "MENU_VIEWED" } }),
+      this.prisma.analyticsEvent.count({ where: { restaurantId, createdAt, type: "PRODUCT_VIEWED" } }),
+      review(productReviewWhere("unavailable")), review(productReviewWhere("missingImage")),
+      showFeedback ? this.prisma.restaurantFeedback.findMany({
+        where: { restaurantId }, take: 3, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, stars: true, comment: true, createdAt: true }
+      }) : null
+    ]);
+    return { ...summary, visits, views, unavailable, missingImage,
+      feedback: feedback?.map(row => ({ ...row, comment: row.comment?.slice(0, 140) })) ?? null };
   }
 
   branches(restaurantId: string) {
@@ -228,26 +208,30 @@ export class DashboardService {
   }
 
   async deleteBranch(restaurantId: string, id: string) {
-    const branchCount = await this.prisma.branch.count({ where: { restaurantId, deletedAt: null } });
+    return this.prisma.$transaction(async (tx) => {
+      // Serialize branch removals per tenant before counting its live branches.
+      await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${restaurantId} FOR UPDATE`;
+      const branchCount = await tx.branch.count({ where: { restaurantId, deletedAt: null } });
 
-    if (branchCount <= 1) {
-      throw new BadRequestException("Restaurant must keep at least one branch");
-    }
-
-    const branch = await this.prisma.branch.findFirst({
-      where: { id, restaurantId, deletedAt: null }
-    });
-
-    if (!branch) {
-      throw new BadRequestException("Branch not found");
-    }
-
-    return this.prisma.branch.update({
-      where: { id },
-      data: {
-        isActive: false,
-        deletedAt: new Date()
+      if (branchCount <= 1) {
+        throw new BadRequestException("Restaurant must keep at least one branch");
       }
+
+      const branch = await tx.branch.findFirst({
+        where: { id, restaurantId, deletedAt: null }
+      });
+
+      if (!branch) {
+        throw new BadRequestException("Branch not found");
+      }
+
+      return tx.branch.update({
+        where: { id },
+        data: {
+          isActive: false,
+          deletedAt: new Date()
+        }
+      });
     });
   }
 
@@ -297,8 +281,7 @@ export class DashboardService {
     const slug = slugify(dto.slug || dto.name);
     const sortOrder = dto.sortOrder === undefined ? await this.nextCategorySortOrder(restaurantId) : Math.max(1, dto.sortOrder);
 
-    if (slug === "all") {
-      await this.ensureAllCategory(restaurantId);
+    if (slug === "all" || isReservedCategoryName(dto.name) || isReservedCategoryName(dto.slug)) {
       throw new BadRequestException("قسم الكل موجود تلقائياً ولا يمكن إنشاء نسخة ثانية منه.");
     }
 
@@ -356,6 +339,9 @@ export class DashboardService {
     }
 
     const isAllCategory = category.slug === "all";
+    if (!isAllCategory && (isReservedCategoryName(dto.name) || isReservedCategoryName(dto.slug) || (dto.slug && slugify(dto.slug) === "all"))) {
+      throw new BadRequestException("اسم قسم الكل محجوز.");
+    }
 
     return this.prisma.category.update({
       where: { id },
@@ -385,54 +371,87 @@ export class DashboardService {
   }
 
   async deleteCategory(restaurantId: string, id: string) {
-    const category = await this.prisma.category.findFirst({
-      where: { id, restaurantId, deletedAt: null },
-      include: { _count: { select: { products: true } } }
-    });
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const category = await transaction.category.findFirst({
+          where: { id, restaurantId, deletedAt: null },
+          include: {
+            products: { select: { id: true } },
+            _count: { select: { products: true } }
+          }
+        });
 
-    if (!category) {
-      throw new BadRequestException("Category not found");
-    }
+        if (!category) {
+          throw new BadRequestException("Category not found");
+        }
 
-    if (category.slug === "all") {
-      throw new BadRequestException("قسم الكل أساسي ولا يمكن حذفه.");
-    }
+        if (category.slug === "all") {
+          throw new BadRequestException("قسم الكل أساسي ولا يمكن حذفه.");
+        }
 
-    if (category._count.products > 0) {
-      throw new BadRequestException("لا يمكن حذف قسم يحتوي منتجات. انقل المنتجات إلى قسم آخر أولاً.");
-    }
+        const categoryProductIds = category.products.map((product) => product.id);
+        if (categoryProductIds.length) {
+          const linkedDependents = await transaction.productConfigurationDependency.findMany({
+            where: {
+              restaurantId,
+              sourceProductId: { in: categoryProductIds }
+            },
+            select: {
+              sourceProductId: true,
+              productId: true,
+              owner: { select: { name: true } }
+            }
+          });
+          if (linkedDependents.length) {
+            throw new ConflictException({
+              statusCode: 409,
+              error: "CATEGORY_PRODUCT_CONFIGURATION_DEPENDENCY_EXISTS",
+              message: "The category contains products used by other product configurations.",
+              dependents: linkedDependents
+            });
+          }
+        }
 
-    return this.prisma.category.update({
-      where: { id },
-      data: {
-        isActive: false,
-        deletedAt: new Date()
+        if (category._count.products > 0) {
+          throw new BadRequestException("لا يمكن حذف قسم يحتوي منتجات. انقل المنتجات إلى قسم آخر أولاً.");
+        }
+
+        return transaction.category.update({
+          where: { id },
+          data: {
+            isActive: false,
+            deletedAt: new Date()
+          }
+        });
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034") {
+        throw new ConflictException({
+          statusCode: 409,
+          error: "CATEGORY_DELETE_CONFLICT",
+          message: "Category products changed concurrently; reload and retry deletion."
+        });
       }
-    });
+      throw error;
+    }
   }
 
   async reorderCategories(restaurantId: string, items: Array<{ id: string; sortOrder: number }>) {
-    const categories = await this.prisma.category.findMany({
-      where: { restaurantId, id: { in: items.map((item) => item.id) }, deletedAt: null },
-      select: { id: true, slug: true }
-    });
-    const ownedIds = new Set(categories.map((category) => category.id));
-    const protectedIds = new Set(categories.filter((category) => category.slug === "all").map((category) => category.id));
-
-    if (ownedIds.size !== items.length) {
-      throw new NotFoundException("One or more categories were not found");
-    }
-
-    await this.prisma.$transaction(
-      items.map((item) =>
-        this.prisma.category.update({
-          where: { id: item.id },
-          data: { sortOrder: protectedIds.has(item.id) ? 0 : Math.max(1, item.sortOrder) }
-        })
-      )
-    );
-
-    await this.ensureAllCategory(restaurantId);
+    await this.prisma.$transaction(async tx => {
+      const catalog = await tx.category.findMany({
+        where: { restaurantId, deletedAt: null }, select: { id: true, slug: true }
+      });
+      const ranks = new Map(items.map(item => [item.id, item.sortOrder]));
+      const selected = catalog.filter(row => ranks.has(row.id));
+      if (!items.length || selected.length !== items.length) throw new BadRequestException("Invalid reorder scope");
+      if (new Set(ranks.values()).size !== items.length) throw new BadRequestException("Duplicate ranks");
+      if (catalog.length !== items.length || catalog.some(row => row.slug === "all" ? ranks.get(row.id) !== 0 : ranks.get(row.id) === 0)) {
+        throw new BadRequestException("Submit the complete category order with All first");
+      }
+      for (const item of items) {
+        await tx.category.update({ where: { id: item.id, restaurantId }, data: { sortOrder: item.sortOrder } });
+      }
+    }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 
     return this.categories(restaurantId, { page: 1, limit: Math.max(items.length, 20), sort: "sortOrder" });
   }
@@ -490,7 +509,7 @@ export class DashboardService {
     }
 
     const dnsVerified = await this.hasDomainVerificationTxt(domain.domain, domain.verificationToken);
-    const allowDevBypass = process.env.DOMAIN_VERIFY_BYPASS === "true";
+    const allowDevBypass = process.env.NODE_ENV === "development" && process.env.DOMAIN_VERIFY_BYPASS === "true";
 
     if (!dnsVerified && !allowDevBypass) {
       return this.prisma.customDomain.update({
@@ -535,30 +554,41 @@ export class DashboardService {
     });
   }
 
+  private editRestaurant<T>(restaurantId: string, write: (tx: Prisma.TransactionClient) => Promise<T>) {
+    return this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Restaurant" WHERE id = ${restaurantId} FOR UPDATE`;
+      return write(tx);
+    });
+  }
+
   async updateTheme(restaurantId: string, dto: UpdateThemeDto) {
     await this.featureFlags.assertFeature(restaurantId, "CUSTOM_THEMES");
-    const existing = await this.prisma.restaurantThemeSettings.findUnique({
-      where: { restaurantId }
-    });
-    const existingSettings = this.asJsonObject(existing?.settings);
-    const themeSettings = this.themeOwnedSettings(dto.settings);
-    const nextSettings = {
-      ...existingSettings,
-      ...themeSettings
-    };
+    return this.editRestaurant(restaurantId, async tx => {
+      const existing = await tx.restaurantThemeSettings.findUnique({
+        where: { restaurantId }
+      });
+      const existingSettings = this.asJsonObject(existing?.settings);
+      const themeSettings = this.themeOwnedSettings(dto.settings);
+      const nextSettings = {
+        ...existingSettings,
+        ...Object.fromEntries(Object.entries(themeSettings).map(([group, fields]) => [
+          group, { ...this.asJsonObject(existingSettings[group]), ...this.asJsonObject(fields as Prisma.JsonValue) }
+        ]))
+      };
 
-    return this.prisma.restaurantThemeSettings.upsert({
-      where: { restaurantId },
-      create: {
-        restaurantId,
-        settings: nextSettings as Prisma.InputJsonObject,
-        customCss: dto.customCss
-      },
-      update: {
-        settings: nextSettings as Prisma.InputJsonObject,
-        customCss: dto.customCss
-      },
-      include: { theme: true }
+      return tx.restaurantThemeSettings.upsert({
+        where: { restaurantId },
+        create: {
+          restaurantId,
+          settings: nextSettings as Prisma.InputJsonObject,
+          customCss: dto.customCss
+        },
+        update: {
+          settings: nextSettings as Prisma.InputJsonObject,
+          customCss: dto.customCss
+        },
+        include: { theme: true }
+      });
     });
   }
 
@@ -594,65 +624,74 @@ export class DashboardService {
   }
 
   async banners(restaurantId: string) {
-    const section = await this.ensureHeroSection(restaurantId);
-    return this.extractBanners(section.settings);
+    const section = await this.findBannerSection(restaurantId);
+    return section ? this.extractBanners(section.settings) : [];
   }
 
   async createBanner(restaurantId: string, dto: UpsertDashboardBannerDto) {
-    const section = await this.ensureHeroSection(restaurantId);
-    const current = this.extractBanners(section.settings);
-    const banner: DashboardBanner = {
-      id: randomBytes(8).toString("hex"),
-      title: dto.title,
-      subtitle: dto.subtitle,
-      imageUrl: dto.imageUrl,
-      targetUrl: dto.targetUrl,
-      badge: dto.badge,
-      isActive: dto.isActive ?? true,
-      sortOrder: dto.sortOrder ?? current.length
-    };
+    return this.editRestaurant(restaurantId, async tx => {
+      const section = await this.ensureHeroSection(restaurantId, tx);
+      const current = this.extractBanners(section.settings);
+      const banner: DashboardBanner = {
+        id: randomBytes(8).toString("hex"),
+        title: dto.title,
+        subtitle: dto.subtitle,
+        imageUrl: dto.imageUrl,
+        targetUrl: dto.targetUrl,
+        badge: dto.badge,
+        isActive: dto.isActive ?? true,
+        sortOrder: dto.sortOrder ?? current.length
+      };
 
-    return this.saveHeroBanners(section.id, [...current, banner]);
+      return this.saveHeroBanners(tx, section.id, [...current, banner]);
+    });
   }
 
   async updateBanner(restaurantId: string, id: string, dto: UpsertDashboardBannerDto) {
-    const section = await this.ensureHeroSection(restaurantId);
-    const current = this.extractBanners(section.settings);
+    return this.editRestaurant(restaurantId, async tx => {
+      const section = await this.findBannerSection(restaurantId, tx);
+      if (!section) throw new NotFoundException("Banner not found");
+      const current = this.extractBanners(section.settings);
 
-    if (!current.some((banner) => banner.id === id)) {
-      throw new NotFoundException("Banner not found");
-    }
+      if (!current.some((banner) => banner.id === id)) {
+        throw new NotFoundException("Banner not found");
+      }
 
-    const next = current.map((banner) =>
-      banner.id === id
-        ? {
-            ...banner,
-            title: dto.title,
-            subtitle: dto.subtitle,
-            imageUrl: dto.imageUrl,
-            targetUrl: dto.targetUrl,
-            badge: dto.badge,
-            isActive: dto.isActive ?? banner.isActive,
-            sortOrder: dto.sortOrder ?? banner.sortOrder
-          }
-        : banner
-    );
+      const next = current.map((banner) =>
+        banner.id === id
+          ? {
+              ...banner,
+              title: dto.title ?? banner.title,
+              subtitle: dto.subtitle ?? banner.subtitle,
+              imageUrl: dto.imageUrl,
+              targetUrl: dto.targetUrl ?? banner.targetUrl,
+              badge: dto.badge ?? banner.badge,
+              isActive: dto.isActive ?? banner.isActive,
+              sortOrder: dto.sortOrder ?? banner.sortOrder
+            }
+          : banner
+      );
 
-    return this.saveHeroBanners(section.id, next);
+      return this.saveHeroBanners(tx, section.id, next);
+    });
   }
 
   async deleteBanner(restaurantId: string, id: string) {
-    const section = await this.ensureHeroSection(restaurantId);
-    const current = this.extractBanners(section.settings);
+    return this.editRestaurant(restaurantId, async tx => {
+      const section = await this.findBannerSection(restaurantId, tx);
+      if (!section) throw new NotFoundException("Banner not found");
+      const current = this.extractBanners(section.settings);
 
-    if (!current.some((banner) => banner.id === id)) {
-      throw new NotFoundException("Banner not found");
-    }
+      if (!current.some((banner) => banner.id === id)) {
+        throw new NotFoundException("Banner not found");
+      }
 
-    return this.saveHeroBanners(
-      section.id,
-      current.filter((banner) => banner.id !== id)
-    );
+      return this.saveHeroBanners(
+        tx,
+        section.id,
+        current.filter((banner) => banner.id !== id)
+      );
+    });
   }
 
   async settings(restaurantId: string, includeAdminControls = false) {
@@ -681,6 +720,10 @@ export class DashboardService {
         city: restaurant.city,
         country: restaurant.country,
         address: branch?.address ?? "",
+        latitude: branch?.latitude ?? null,
+        longitude: branch?.longitude ?? null,
+        feedbackMode: feedbackMode(dashboardSettings.feedbackMode),
+        googleMapsUrl: googleMapsShareUrl(dashboardSettings.googleMapsUrl) ?? "",
         whatsappPhone: restaurant.whatsappPhone,
         phone: dashboardSettings.phone ?? "",
         email: dashboardSettings.email ?? "",
@@ -689,9 +732,9 @@ export class DashboardService {
         tiktokUrl: dashboardSettings.tiktokUrl ?? "",
         whatsappUrl: dashboardSettings.whatsappUrl ?? "",
         logoUrl: restaurant.logoUrl,
-        heroImageUrl: restaurant.heroImageUrl,
         currency: restaurant.currency,
         showPrices: dashboardSettings.showPrices ?? true,
+        deliveryFee: readDeliveryFee(dashboardSettings, restaurant.currency),
         productOpenMode: this.normalizeProductOpenMode(dashboardSettings.productOpenMode),
         splashScreen: this.normalizeSplashScreenSettings(
           dashboardSettings.splashScreen,
@@ -709,109 +752,100 @@ export class DashboardService {
   }
 
   async updateSettings(restaurantId: string, dto: UpdateDashboardSettingsDto, allowAdminSettings = false) {
-    const current = await this.prisma.restaurant.findUniqueOrThrow({
-      where: { id: restaurantId },
-      include: {
-        branches: { where: { deletedAt: null }, orderBy: { createdAt: "asc" }, take: 1 },
-        themeSettings: true
-      }
-    });
-    const branch = current.branches[0] ?? null;
-
-    const nextRestaurantSlug = allowAdminSettings && dto.slug !== undefined
-      ? await this.uniqueRestaurantSlug(restaurantId, dto.slug)
-      : undefined;
-
-    await this.prisma.restaurant.update({
-      where: { id: restaurantId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name } : {}),
-        ...(nextRestaurantSlug !== undefined ? { slug: nextRestaurantSlug } : {}),
-        ...(dto.type !== undefined ? { type: dto.type } : {}),
-        ...(dto.description !== undefined ? { description: dto.description } : {}),
-        ...(dto.city !== undefined ? { city: dto.city } : {}),
-        ...(dto.country !== undefined ? { country: dto.country } : {}),
-        ...(dto.whatsappPhone !== undefined ? { whatsappPhone: dto.whatsappPhone } : {}),
-        ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
-        ...(dto.heroImageUrl !== undefined ? { heroImageUrl: dto.heroImageUrl } : {}),
-        ...(dto.currency !== undefined ? { currency: dto.currency } : {})
-      }
-    });
-
-    if (branch && dto.address !== undefined) {
-      await this.prisma.branch.update({
-        where: { id: branch.id },
-        data: { address: dto.address }
+    await this.editRestaurant(restaurantId, async tx => {
+      const current = await tx.restaurant.findUniqueOrThrow({
+        where: { id: restaurantId },
+        include: {
+          branches: { where: { deletedAt: null }, orderBy: { createdAt: "asc" }, take: 1 },
+          themeSettings: true
+        }
       });
-    }
+      const branch = current.branches[0] ?? null;
+      if (dto.googleMapsUrl?.trim() && !googleMapsShareUrl(dto.googleMapsUrl)) throw new BadRequestException("Invalid Google Maps URL");
+      const changesLocation = dto.latitude !== undefined || dto.longitude !== undefined;
+      const latitude = dto.latitude !== undefined ? dto.latitude : branch?.latitude;
+      const longitude = dto.longitude !== undefined ? dto.longitude : branch?.longitude;
+      if (changesLocation && (latitude != null || longitude != null) && (!branch || !restaurantMapsUrl(latitude, longitude))) {
+        throw new BadRequestException("Provide a valid latitude and longitude together");
+      }
+      const existingSettings = this.asJsonObject(current.themeSettings?.settings);
+      const existingDashboardSettings = this.dashboardSettingsFromTheme(existingSettings);
+      const deliveryFee = dto.deliveryFee === undefined
+        ? readDeliveryFee(existingDashboardSettings, dto.currency ?? current.currency)
+        : parseDeliveryFeeInput(dto.deliveryFee, dto.currency ?? current.currency);
 
-    if (branch && dto.openingHours) {
-      await this.prisma.$transaction([
-        this.prisma.branchOpeningHour.deleteMany({ where: { branchId: branch.id } }),
-        ...dto.openingHours.map((hour) =>
-          this.prisma.branchOpeningHour.create({
-            data: {
-              branchId: branch.id,
-              day: hour.day,
-              opensAt: hour.opensAt,
-              closesAt: hour.closesAt,
-              isClosed: hour.isClosed ?? false
-            }
-          })
-        )
-      ]);
-    }
+      const nextRestaurantSlug = allowAdminSettings && dto.slug !== undefined
+        ? await this.uniqueRestaurantSlug(restaurantId, dto.slug, tx)
+        : undefined;
 
-    const existingSettings = this.asJsonObject(current.themeSettings?.settings);
-    const existingDashboardSettings = this.dashboardSettingsFromTheme(existingSettings);
-    const nextDashboardSettings = {
-      ...existingDashboardSettings,
-      ...(dto.phone !== undefined ? { phone: dto.phone } : { phone: existingDashboardSettings.phone ?? "" }),
-      ...(dto.email !== undefined ? { email: dto.email } : { email: existingDashboardSettings.email ?? "" }),
-      ...(dto.instagramUrl !== undefined ? { instagramUrl: dto.instagramUrl } : { instagramUrl: existingDashboardSettings.instagramUrl ?? "" }),
-      ...(dto.facebookUrl !== undefined ? { facebookUrl: dto.facebookUrl } : { facebookUrl: existingDashboardSettings.facebookUrl ?? "" }),
-      ...(dto.tiktokUrl !== undefined ? { tiktokUrl: dto.tiktokUrl } : { tiktokUrl: existingDashboardSettings.tiktokUrl ?? "" }),
-      ...(dto.whatsappUrl !== undefined ? { whatsappUrl: dto.whatsappUrl } : { whatsappUrl: existingDashboardSettings.whatsappUrl ?? "" }),
-      ...(dto.showPrices !== undefined ? { showPrices: dto.showPrices } : { showPrices: existingDashboardSettings.showPrices ?? true }),
-      ...(dto.productOpenMode !== undefined
-        ? { productOpenMode: this.normalizeProductOpenMode(dto.productOpenMode) }
-        : { productOpenMode: this.normalizeProductOpenMode(existingDashboardSettings.productOpenMode) }),
-      ...(allowAdminSettings && dto.splashScreen !== undefined
-        ? {
-            splashScreen: this.normalizeSplashScreenSettings(dto.splashScreen, existingDashboardSettings.splashScreen)
-          }
-        : existingDashboardSettings.splashScreen !== undefined
-          ? { splashScreen: this.normalizeSplashScreenSettings(existingDashboardSettings.splashScreen) }
-          : {})
-    };
-
-    await this.prisma.restaurantThemeSettings.upsert({
-      where: { restaurantId },
-      create: {
-        restaurantId,
-        settings: {
-          ...existingSettings,
-          dashboardSettings: nextDashboardSettings
+      await tx.restaurant.update({
+        where: { id: restaurantId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(nextRestaurantSlug !== undefined ? { slug: nextRestaurantSlug } : {}),
+          ...(dto.type !== undefined ? { type: dto.type } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          ...(dto.city !== undefined ? { city: dto.city } : {}),
+          ...(dto.country !== undefined ? { country: dto.country } : {}),
+          ...(dto.whatsappPhone !== undefined ? { whatsappPhone: dto.whatsappPhone } : {}),
+          ...(dto.logoUrl !== undefined ? { logoUrl: dto.logoUrl } : {}),
+          ...(dto.currency !== undefined ? { currency: dto.currency } : {})
         }
-      },
-      update: {
-        settings: {
-          ...existingSettings,
-          dashboardSettings: nextDashboardSettings
+      });
+
+      if (branch && (dto.address !== undefined || changesLocation)) {
+        await tx.branch.update({
+          where: { id: branch.id },
+          data: { ...(dto.address !== undefined ? {address: dto.address} : {}), ...(changesLocation ? {latitude,longitude} : {}) }
+        });
+      }
+
+      if (branch && dto.openingHours) {
+        await tx.branchOpeningHour.deleteMany({ where: { branchId: branch.id } });
+        if (dto.openingHours.length) {
+          await tx.branchOpeningHour.createMany({
+            data: dto.openingHours.map(hour => ({
+              branchId: branch.id, day: hour.day, opensAt: hour.opensAt,
+              closesAt: hour.closesAt, isClosed: hour.isClosed ?? false
+            }))
+          });
         }
       }
-    });
 
+      const patch: Record<string, Prisma.InputJsonValue | null> = {};
+      for (const field of ["phone", "email", "instagramUrl", "facebookUrl", "tiktokUrl", "whatsappUrl", "showPrices"] as const) {
+        if (dto[field] !== undefined) patch[field] = dto[field];
+      }
+      if (dto.feedbackMode !== undefined) patch.feedbackMode = feedbackMode(dto.feedbackMode);
+      if (dto.googleMapsUrl !== undefined) patch.googleMapsUrl = googleMapsShareUrl(dto.googleMapsUrl) ?? "";
+      if (dto.deliveryFee !== undefined) patch.deliveryFee = deliveryFee;
+      if (dto.productOpenMode !== undefined) patch.productOpenMode = this.normalizeProductOpenMode(dto.productOpenMode);
+      if (allowAdminSettings && dto.splashScreen !== undefined) {
+        patch.splashScreen = {
+          ...this.asJsonObject(existingDashboardSettings.splashScreen),
+          ...this.normalizeSplashScreenSettings(dto.splashScreen, existingDashboardSettings.splashScreen)
+        };
+      }
+      if (Object.keys(patch).length) {
+        const settings = {
+          ...existingSettings,
+          dashboardSettings: { ...existingDashboardSettings, ...patch }
+        };
+        await tx.restaurantThemeSettings.upsert({
+          where: { restaurantId }, create: { restaurantId, settings }, update: { settings }
+        });
+      }
+    });
     return this.settings(restaurantId, allowAdminSettings);
   }
 
-  private async uniqueRestaurantSlug(restaurantId: string, input: string) {
+  private async uniqueRestaurantSlug(restaurantId: string, input: string, tx: Prisma.TransactionClient) {
     const slug = slugify(input);
     if (!slug) {
       throw new BadRequestException("Restaurant slug is required");
     }
 
-    const existing = await this.prisma.restaurant.findUnique({
+    const existing = await tx.restaurant.findUnique({
       where: { slug },
       select: { id: true }
     });
@@ -843,89 +877,40 @@ export class DashboardService {
   private async hasDomainVerificationTxt(domain: string, token: string) {
     try {
       const records = await resolveTxt(domain);
-      return records.flat().some((record) => record.includes(token));
+      return Boolean(token) && records.some((chunks) => chunks.join("") === token);
     } catch {
       return false;
     }
   }
 
-  private startOfToday() {
-    const date = new Date();
-    date.setHours(0, 0, 0, 0);
-    return date;
-  }
-
-  private async topViewedProducts(restaurantId: string, events: Array<{ metadata: Prisma.JsonValue }>) {
-    const counts = new Map<string, number>();
-
-    for (const event of events) {
-      const metadata = this.asJsonObject(event.metadata);
-      const key =
-        typeof metadata.productId === "string"
-          ? `id:${metadata.productId}`
-          : typeof metadata.productSlug === "string"
-            ? `slug:${metadata.productSlug}`
-            : null;
-      if (key) {
-        counts.set(key, (counts.get(key) ?? 0) + 1);
+  private async findBannerSection(restaurantId: string, tx: Prisma.TransactionClient = this.prisma) {
+    const menus = await tx.menu.findMany({
+      where: { restaurantId, status: "PUBLISHED" },
+      orderBy: { createdAt: "asc" },
+      select: {
+        slug: true,
+        pages: {
+          where: { isHome: true, status: "PUBLISHED" },
+          orderBy: { sortOrder: "asc" },
+          select: {
+            isHome: true,
+            sections: { where: { type: "HERO" }, orderBy: { sortOrder: "asc" } }
+          }
+        }
       }
-    }
-
-    const keys = [...counts.entries()]
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 8)
-      .map(([id]) => id);
-
-    if (!keys.length) {
-      const fallback = await this.prisma.product.findMany({
-        where: { restaurantId, deletedAt: null },
-        include: { category: true, images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } } },
-        orderBy: [{ isPopular: "desc" }, { createdAt: "desc" }],
-        take: 8
-      });
-
-      return fallback.map((product) => this.serializeProductSummary(product, 0));
-    }
-
-    const products = await this.prisma.product.findMany({
-      where: {
-        restaurantId,
-        deletedAt: null,
-        OR: [
-          { id: { in: keys.filter((key) => key.startsWith("id:")).map((key) => key.slice(3)) } },
-          { slug: { in: keys.filter((key) => key.startsWith("slug:")).map((key) => key.slice(5)) } }
-        ]
-      },
-      include: { category: true, images: { where: { isActive: true }, orderBy: { sortOrder: "asc" } } }
     });
-    const byKey = new Map<string, any>();
-    products.forEach((product) => {
-      byKey.set(`id:${product.id}`, product);
-      byKey.set(`slug:${product.slug}`, product);
+    // Preserve editing of an unpublished main menu when there is no published source.
+    return bannerSection(menus) ?? tx.menuSection.findFirst({
+      where: { type: "HERO", page: { isHome: true, menu: { restaurantId, slug: "main-menu" } } },
+      orderBy: [{ page: { sortOrder: "asc" } }, { sortOrder: "asc" }]
     });
-
-    return keys
-      .map((key) => {
-        const product = byKey.get(key);
-        return product ? this.serializeProductSummary(product, counts.get(key) ?? 0) : null;
-      })
-      .filter((product): product is NonNullable<typeof product> => Boolean(product));
   }
 
-  private serializeProductSummary(product: any, views = 0) {
-    return {
-      id: product.id,
-      name: product.name,
-      categoryName: product.category?.name ?? "",
-      imageUrl: product.images?.[0]?.url ?? null,
-      views,
-      isAvailable: product.isAvailable,
-      isNew: product.isNew
-    };
-  }
+  private async ensureHeroSection(restaurantId: string, tx: Prisma.TransactionClient) {
+    const existing = await this.findBannerSection(restaurantId, tx);
+    if (existing) return existing;
 
-  private async ensureHeroSection(restaurantId: string) {
-    const menu = await this.prisma.menu.upsert({
+    const menu = await tx.menu.upsert({
       where: { restaurantId_slug: { restaurantId, slug: "main-menu" } },
       create: {
         restaurantId,
@@ -945,7 +930,7 @@ export class DashboardService {
     let page = menu.pages[0];
 
     if (!page) {
-      page = await this.prisma.menuPage.create({
+      page = await tx.menuPage.create({
         data: {
           menuId: menu.id,
           title: "الرئيسية",
@@ -960,16 +945,22 @@ export class DashboardService {
 
     return (
       page.sections[0] ??
-      (await this.prisma.menuSection.create({
+      (await tx.menuSection.create({
         data: {
           pageId: page.id,
           type: "HERO",
           sortOrder: 0,
-          settings: defaultSectionSettings("HERO") as Prisma.InputJsonValue,
+          settings: { ...defaultSectionSettings("HERO"), adBanners: [] } as Prisma.InputJsonValue,
           isActive: true
         }
       }))
     );
+  }
+
+  private bannerId(banner: Record<string, any>, index: number): string {
+    if (typeof banner.id === "string" && banner.id) return banner.id;
+    const digest = createHash("sha256").update(JSON.stringify([index, banner.imageUrl])).digest("hex");
+    return `legacy-${digest.slice(0, 32)}`;
   }
 
   private extractBanners(settings: Prisma.JsonValue): DashboardBanner[] {
@@ -985,7 +976,7 @@ export class DashboardService {
         }
 
         return {
-          id: typeof banner.id === "string" ? banner.id : randomBytes(8).toString("hex"),
+          id: this.bannerId(banner, index),
           title: typeof banner.title === "string" ? banner.title : "",
           subtitle: typeof banner.subtitle === "string" ? banner.subtitle : "",
           imageUrl,
@@ -1001,8 +992,8 @@ export class DashboardService {
       .sort((a, b) => a.sortOrder - b.sortOrder);
   }
 
-  private async saveHeroBanners(sectionId: string, banners: DashboardBanner[]) {
-    const section = await this.prisma.menuSection.findUniqueOrThrow({
+  private async saveHeroBanners(tx: Prisma.TransactionClient, sectionId: string, banners: DashboardBanner[]) {
+    const section = await tx.menuSection.findUniqueOrThrow({
       where: { id: sectionId },
       include: { page: true }
     });
@@ -1011,20 +1002,15 @@ export class DashboardService {
       .map((banner, index) => ({ ...banner, sortOrder: banner.sortOrder ?? index }))
       .sort((a, b) => a.sortOrder - b.sortOrder);
 
-    await this.prisma.$transaction([
-      this.prisma.menu.update({ where: { id: section.page.menuId }, data: { status: "PUBLISHED" } }),
-      this.prisma.menuPage.update({ where: { id: section.pageId }, data: { status: "PUBLISHED" } }),
-      this.prisma.menuSection.update({
-        where: { id: sectionId },
-        data: {
-          isActive: true,
-          settings: {
-            ...settings,
-            adBanners: normalized
-          } as Prisma.InputJsonObject
-        }
-      })
-    ]);
+    const previous = new Map<string, Record<string, any>>();
+    for (const [index, entry] of (Array.isArray(settings.adBanners) ? settings.adBanners : []).entries()) {
+      if (typeof entry?.imageUrl === "string") previous.set(this.bannerId(entry, index), entry);
+    }
+    const stored = normalized.map(banner => ({ ...previous.get(banner.id), ...banner }));
+    await tx.menuSection.update({
+      where: { id: sectionId },
+      data: { settings: { ...settings, adBanners: stored } as Prisma.InputJsonObject }
+    });
 
     return normalized;
   }
@@ -1129,38 +1115,64 @@ export class DashboardService {
   }
 
   private async ensureAllCategory(restaurantId: string) {
-    const existing = await this.prisma.category.findFirst({
-      where: { restaurantId, slug: "all", deletedAt: null },
-      select: { id: true, isActive: true, sortOrder: true, name: true }
-    });
-
-    if (existing) {
-      if (!existing.isActive || existing.sortOrder !== 0 || existing.name !== "الكل") {
-        await this.prisma.category.update({
-          where: { id: existing.id },
-          data: { name: "الكل", isActive: true, sortOrder: 0 }
+    const where = { restaurantId_slug: { restaurantId, slug: "all" } };
+    // The unique key also covers soft-deleted rows. Reuse the existing row
+    // rather than inserting a conflicting second "all" category.
+    const normalize = async (category: {
+      id: string; name: string; sortOrder: number; isActive: boolean; deletedAt: Date | null;
+    }) => {
+      if (category.deletedAt !== null || !category.isActive
+        || category.sortOrder !== 0 || category.name !== "الكل") {
+        return this.prisma.category.update({
+          where: { id: category.id },
+          data: { deletedAt: null, name: "الكل", isActive: true, sortOrder: 0 }
         });
       }
-      return existing;
-    }
+      return category;
+    };
 
-    return this.prisma.category.create({
-      data: {
-        restaurantId,
-        name: "الكل",
-        slug: "all",
-        description: "كل الأصناف",
-        imagePosition: "78,50",
-        imageWidth: 34,
-        imageHeight: 34,
-        color: "#ed1f2b",
-        backgroundType: "GRADIENT",
-        backgroundValue: "linear-gradient(135deg, #ed1f2b, #7f1118)",
-        visualScrollEnabled: false,
-        sortOrder: 0,
-        isActive: true
-      }
+    const existing = await this.prisma.category.findUnique({
+      where,
+      select: { id: true, name: true, sortOrder: true, isActive: true, deletedAt: true }
     });
+    if (existing) return normalize(existing);
+
+    try {
+      return await this.prisma.category.create({
+        data: {
+          restaurantId,
+          name: "الكل",
+          slug: "all",
+          description: "كل الأصناف",
+          imagePosition: "78,50",
+          imageWidth: 34,
+          imageHeight: 34,
+          color: "#ed1f2b",
+          backgroundType: "GRADIENT",
+          backgroundValue: "linear-gradient(135deg, #ed1f2b, #7f1118)",
+          visualScrollEnabled: false,
+          sortOrder: 0,
+          isActive: true
+        }
+      });
+    } catch (error) {
+      // Concurrent dashboard requests may both observe a missing row. Only
+      // recover the exact (restaurantId, slug) unique race, not unrelated
+      // SQL errors such as another primary-key conflict.
+      if (!(error instanceof Prisma.PrismaClientKnownRequestError)
+        || error.code !== "P2002") throw error;
+      const target = error.meta?.target;
+      const slugRace = Array.isArray(target)
+        ? target.length === 2 && target.includes("restaurantId") && target.includes("slug")
+        : target === "Category_restaurantId_slug_key";
+      if (!slugRace) throw error;
+      const created = await this.prisma.category.findUnique({
+        where,
+        select: { id: true, name: true, sortOrder: true, isActive: true, deletedAt: true }
+      });
+      if (!created) throw error;
+      return normalize(created);
+    }
   }
 
   private async nextCategorySortOrder(restaurantId: string) {

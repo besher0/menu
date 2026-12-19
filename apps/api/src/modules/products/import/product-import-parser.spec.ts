@@ -20,7 +20,7 @@ async function workbookBuffer(rows: unknown[][], images: Array<{ row: number; co
   products.addRow([...PRODUCT_IMPORT_COLUMNS]);
   rows.forEach((row) => products.addRow(row));
 
-  const imageId = workbook.addImage({ buffer: tinyPng, extension: "png" });
+  const imageId = workbook.addImage({ base64: tinyPng.toString("base64"), extension: "png" });
   images.forEach((image) => {
     products.addImage(imageId, {
       tl: { col: image.col ?? 0, row: image.row - 1 },
@@ -108,6 +108,21 @@ describe("product import parser", () => {
       { key: "fast", label: "سريع" }
     ])).toEqual({ keys: ["hot", "fast"], errors: [] });
     expect(parseMoodSelection("غير موجود", [{ key: "hot", label: "حار" }]).errors).toContain("خيار المزاج \"غير موجود\" غير موجود");
+  });
+
+  it("accepts a generated template from a restaurant with no configured moods", async () => {
+    const workbook = new ExcelJS.Workbook();
+    const products = workbook.addWorksheet("Products");
+    products.addRow([...PRODUCT_IMPORT_COLUMNS]);
+    products.addRow(["", "Item", "Category", 2]);
+    const meta = workbook.addWorksheet("__meta");
+    meta.addRow(["templateVersion", "1"]);
+    const file = Buffer.from(await workbook.xlsx.writeBuffer());
+    const empty = await parseProductImportWorkbook(file);
+    expect(empty.globalErrors).toEqual([]);
+    expect(empty.rows[0].errors).toEqual([]);
+    const configured = await parseProductImportWorkbook(file, [{ key: "hot", label: "Hot" }]);
+    expect(configured.globalErrors).toHaveLength(1);
   });
 
   it("uses fallback mood options when the workbook has no meta sheet", async () => {

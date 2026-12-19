@@ -16,5 +16,6 @@ export type RestaurantContext = {
 
 export type AppRequest = Request & {
   user?: RequestUser;
+  session?: { digest: string; expiresAt: Date };
   restaurant?: RestaurantContext;
 };
