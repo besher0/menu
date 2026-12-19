@@ -1,4 +1,7 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Inject, Param, Patch, Post, Query, Req, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { ExcelAccessGuard } from "./excel-access.guard";
+import { requireRestaurantPermission } from "../../common/restaurant-permission";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Inject, Param, Patch, Post, Put, Query, Req, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { roleHasPermission } from "@menu/shared";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { memoryStorage } from "multer";
 import { AppRequest } from "../../common/app-request";
@@ -9,9 +12,13 @@ import { CreateProductDto } from "./dto/create-product.dto";
 import { ListProductsQueryDto } from "./dto/list-products-query.dto";
 import { ReorderProductsDto } from "./dto/reorder-products.dto";
 import { UpdateProductPriceDto } from "./dto/update-product-price.dto";
+import { UpdateProductConfigurationDto } from "./dto/update-product-configuration.dto";
 import { UpdateProductSortDto } from "./dto/update-product-sort.dto";
 import { ProductsImportService } from "./products-import.service";
 import { ProductsService } from "./products.service";
+import { ProductConfigurationService } from "./product-configuration.service";
+import { ProductEditorService } from "./product-editor.service";
+import { SaveProductEditorDto } from "./dto/save-product-editor.dto";
 
 const excelUploadOptions = () => ({
   storage: memoryStorage(),
@@ -31,7 +38,9 @@ const excelUploadOptions = () => ({
 export class ProductsController {
   constructor(
     @Inject(ProductsService) private readonly productsService: ProductsService,
-    @Inject(ProductsImportService) private readonly productsImportService: ProductsImportService
+    @Inject(ProductsImportService) private readonly productsImportService: ProductsImportService,
+    @Inject(ProductConfigurationService) private readonly productConfigurationService: ProductConfigurationService,
+    @Inject(ProductEditorService) private readonly productEditorService?: ProductEditorService
   ) {}
 
   @Get()
@@ -41,37 +50,40 @@ export class ProductsController {
 
   @Post()
   create(@Req() request: AppRequest, @Body() dto: CreateProductDto) {
+    if (dto.configurationIntent === "NETWORK_SETUP") this.assertCanManageConfiguration(request);
+    requireRestaurantPermission(request, "product.create");
     return this.productsService.create(request.restaurant!.id, dto, request.user?.role === "SUPER_ADMIN");
   }
 
   @Get("import/template")
+  @UseGuards(ExcelAccessGuard)
   importTemplate(@Req() request: AppRequest) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.template(request.restaurant!.id);
   }
 
   @Get("export")
+  @UseGuards(ExcelAccessGuard)
   exportProducts(@Req() request: AppRequest) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.exportProducts(request.restaurant!.id);
   }
 
   @Post("import/preview")
+  @UseGuards(ExcelAccessGuard)
   @UseInterceptors(FileInterceptor("file", excelUploadOptions()))
   importPreview(@Req() request: AppRequest, @UploadedFile() file: Express.Multer.File) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.preview(request.restaurant!.id, file);
   }
 
   @Post("import")
+  @UseGuards(ExcelAccessGuard)
   @UseInterceptors(FileInterceptor("file", excelUploadOptions()))
   importProducts(@Req() request: AppRequest, @UploadedFile() file: Express.Multer.File) {
-    this.assertCanUseExcel(request);
     return this.productsImportService.import(request.restaurant!.id, request.user?.sub, file);
   }
 
   @Patch("reorder")
   reorder(@Req() request: AppRequest, @Body() dto: ReorderProductsDto) {
+    if (request.user?.role !== "SUPER_ADMIN" && request.restaurant?.role !== "OWNER") throw new ForbiddenException();
     return this.productsService.reorder(request.restaurant!.id, dto.items);
   }
 
@@ -90,34 +102,72 @@ export class ProductsController {
     return this.productsService.findOne(request.restaurant!.id, id);
   }
 
+  @Get(":id/configuration")
+  configuration(@Req() request: AppRequest, @Param("id") id: string) {
+    return this.productConfigurationService.get(request.restaurant!.id, id);
+  }
+
+  @Get(":id/editor")
+  editor(@Req() request: AppRequest, @Param("id") id: string) {
+    requireRestaurantPermission(request, "product.update");
+    return this.productEditorService!.read(request.restaurant!.id, id);
+  }
+
+  @Put(":id/editor")
+  saveEditor(@Req() request: AppRequest, @Param("id") id: string, @Body() dto: SaveProductEditorDto) {
+    requireRestaurantPermission(request, dto.create ? "product.create" : "product.update");
+    if (dto.configuration !== undefined) this.assertCanManageConfiguration(request);
+    return this.productEditorService!.save(request.restaurant!.id, id, dto, request.user?.role === "SUPER_ADMIN");
+  }
+
+  @Put(":id/configuration")
+  saveConfiguration(
+    @Req() request: AppRequest,
+    @Param("id") id: string,
+    @Body() dto: UpdateProductConfigurationDto
+  ) {
+    this.assertCanManageConfiguration(request);
+    return this.productConfigurationService.save(request.restaurant!.id, id, dto);
+  }
+
   @Patch(":id")
   update(@Req() request: AppRequest, @Param("id") id: string, @Body() dto: CreateProductDto) {
+    requireRestaurantPermission(request, "product.update");
     return this.productsService.update(request.restaurant!.id, id, dto, request.user?.role === "SUPER_ADMIN");
   }
 
   @Patch(":id/toggle-availability")
   toggleAvailability(@Req() request: AppRequest, @Param("id") id: string) {
+    requireRestaurantPermission(request, "product.update");
     return this.productsService.toggleAvailability(request.restaurant!.id, id);
   }
 
   @Patch(":id/price")
   updatePrice(@Req() request: AppRequest, @Param("id") id: string, @Body() dto: UpdateProductPriceDto) {
-    return this.productsService.updatePrice(request.restaurant!.id, id, dto.basePrice);
+    requireRestaurantPermission(request, "product.update");
+    return this.productsService.updatePrice(request.restaurant!.id, id, dto.basePrice, dto.expectedProductVersion);
   }
 
   @Patch(":id/sort-order")
   updateSortOrder(@Req() request: AppRequest, @Param("id") id: string, @Body() dto: UpdateProductSortDto) {
+    if (request.user?.role !== "SUPER_ADMIN" && request.restaurant?.role !== "OWNER") throw new ForbiddenException();
     return this.productsService.updateSortOrder(request.restaurant!.id, id, dto.sortOrder);
   }
 
   @Delete(":id")
   delete(@Req() request: AppRequest, @Param("id") id: string) {
+    requireRestaurantPermission(request, "product.create");
     return this.productsService.delete(request.restaurant!.id, id);
   }
 
-  private assertCanUseExcel(request: AppRequest) {
-    if (request.user?.role !== "SUPER_ADMIN") {
-      throw new ForbiddenException("Only admins can use product Excel import/export");
+  private assertCanManageConfiguration(request: AppRequest) {
+    const role = request.restaurant?.role;
+    if (!role || !roleHasPermission(role, "product.configuration.manage")) {
+      throw new ForbiddenException({
+        statusCode: 403,
+        error: "PRODUCT_CONFIGURATION_PERMISSION_DENIED",
+        message: "The current restaurant role cannot manage product configuration."
+      });
     }
   }
 }

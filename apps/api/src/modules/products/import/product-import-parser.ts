@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
+import { DEFAULT_ENGINE_LIMITS, validateMoneyString } from "@menu/shared";
 
 export const PRODUCT_IMPORT_COLUMNS = [
   "الصور",
@@ -38,6 +39,7 @@ export type ProductImportParsedRow = {
   name: string;
   categoryName: string;
   basePrice: number | null;
+  basePriceRaw: string;
   description: string;
   isPopular: boolean;
   isNew: boolean;
@@ -64,6 +66,7 @@ type NormalizedMoodOption = {
 
 export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOptions: ProductImportMoodOption[] = []): Promise<ProductImportParseResult> {
   const globalErrors: string[] = [];
+  await checkWorkbookBudget(buffer);
   const workbook = new ExcelJS.Workbook();
 
   try {
@@ -90,7 +93,10 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
   const fallbackMoodOptionRecords = normalizeMoodOptions(fallbackMoodOptions);
   const moodOptionRecords = fallbackMoodOptionRecords.length ? fallbackMoodOptionRecords : workbookMoodOptions;
   const moodOptions = moodOptionRecords.map((item) => item.key);
-  if (workbook.getWorksheet("__meta") && !workbookMoodOptions.length) {
+  const meta = workbook.getWorksheet("__meta");
+  const emptyMoodTemplate = !fallbackMoodOptionRecords.length && meta?.actualRowCount === 1
+    && meta.getCell("A1").text === "templateVersion" && meta.getCell("B1").text === "1";
+  if (meta && !workbookMoodOptions.length && !emptyMoodTemplate) {
     globalErrors.push("بيانات المزاج داخل النموذج غير موجودة. حمّل النموذج من الداشبورد واستخدمه للاستيراد.");
   }
 
@@ -120,7 +126,8 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
     const errors: string[] = [];
     const name = cellText(row.getCell(2));
     const categoryName = cellText(row.getCell(3));
-    const price = parsePrice(cellText(row.getCell(4)));
+    const basePriceRaw = cellText(row.getCell(4));
+    const price = parsePrice(basePriceRaw);
     const popular = parseBoolean(cellText(row.getCell(6)), "الأكثر طلباً");
     const isNew = parseBoolean(cellText(row.getCell(7)), "جديدنا");
     const mood = parseMoodSelection(cellText(row.getCell(8)), moodOptionRecords);
@@ -139,6 +146,7 @@ export async function parseProductImportWorkbook(buffer: Buffer, fallbackMoodOpt
       name,
       categoryName,
       basePrice: price.value,
+      basePriceRaw,
       description: cellText(row.getCell(5)),
       isPopular: popular.value,
       isNew: isNew.value,
@@ -255,6 +263,32 @@ function uniqueStrings(values: string[]) {
     seen.add(key);
     return true;
   });
+}
+
+// ExcelJS and the compatibility repair both expand entries in memory. Check actual
+// decompressed bytes in a bounded stream before passing this buffer to either.
+export async function checkWorkbookBudget(buffer: Buffer, maxBytes = 64 * 1024 * 1024) {
+  if (buffer.length > PRODUCT_IMPORT_LIMITS.maxFileBytes) throw new Error("Workbook exceeds upload limit");
+  const zip = await JSZip.loadAsync(buffer).catch(() => { throw new Error("ملف Excel غير صالح أو تالف"); });
+  const entries = Object.values(zip.files);
+  if (entries.length > 4096) throw new Error("Workbook contains too many entries");
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.dir) continue;
+    await new Promise<void>((resolve, reject) => {
+      const stream = entry.nodeStream();
+      stream.on("data", (chunk: Uint8Array) => {
+        total += chunk.byteLength;
+        if (total > maxBytes) {
+          stream.pause();
+          reject(new Error("Workbook exceeds expansion limit"));
+        }
+      });
+      stream.on("end", resolve);
+      stream.on("error", reject);
+      stream.resume();
+    });
+  }
 }
 
 async function repairNamespacedXlsx(buffer: Buffer) {
@@ -418,12 +452,13 @@ function validateImages(images: ProductImportParsedImage[]) {
 function parsePrice(value: string) {
   if (!value.trim()) return { valid: false, value: null, error: "السعر مطلوب" };
 
-  const parsed = Number(value.replace(",", "."));
-  if (!Number.isFinite(parsed) || parsed < 0) {
+  const normalized = value.trim().replace(",", ".");
+  if (validateMoneyString(normalized, "$import.basePrice", DEFAULT_ENGINE_LIMITS).length) {
     return { valid: false, value: null, error: "السعر يجب أن يكون رقم 0 أو أكبر" };
   }
 
-  return { valid: true, value: parsed, error: "" };
+  // The existing import DTO is numeric; monetary validity is decided on the exact text first.
+  return { valid: true, value: Number(normalized), error: "" };
 }
 
 function isEmptyProductRow(row: ExcelJS.Row) {

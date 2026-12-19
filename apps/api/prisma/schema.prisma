@@ -16,6 +16,7 @@ model User {
   role         GlobalRole         @default(USER)
   createdAt    DateTime           @default(now())
   updatedAt    DateTime           @updatedAt
+  revokedSessions RevokedSession[]
   auditLogs    AuditLog[]
   memberships  RestaurantMember[]
 }
@@ -39,6 +40,9 @@ model Restaurant {
   updatedAt              DateTime                 @updatedAt
   deletedAt              DateTime?
   analyticsEvents        AnalyticsEvent[]
+  feedback               RestaurantFeedback[]
+  menuVisitWindows       MenuVisitWindow[]
+  menuVisitReceipts      MenuVisitReceipt[]
   auditLogs              AuditLog[]
   branches               Branch[]
   categories             Category[]
@@ -65,7 +69,6 @@ model Branch {
   address       String?
   city          String?
   country       String?
-  imageUrl      String?
   whatsappPhone String?
   latitude      Float?
   longitude     Float?
@@ -78,6 +81,9 @@ model Branch {
   menus         Menu[]
   orders        Order[]
   qrCodes       QrCode[]
+  imageUrl String?
+  branchProducts BranchProduct[]
+  collectionMembers CollectionMember[]
 
   @@unique([restaurantId, slug])
   @@index([restaurantId])
@@ -202,38 +208,65 @@ model Category {
 }
 
 model Product {
-  id           String               @id @default(cuid())
-  restaurantId String
-  categoryId   String?
-  name         String
-  slug         String
-  description  String?
-  basePrice    Decimal              @db.Decimal(10, 2)
-  currency     String               @default("ل.س")
-  isActive     Boolean              @default(true)
-  isAvailable  Boolean              @default(true)
-  isFeatured   Boolean              @default(false)
-  isNew        Boolean              @default(false)
-  isPopular    Boolean              @default(false)
-  moodKey      String?
-  ingredients  Json?
-  nutrition    Json?
-  sortOrder    Int                  @default(0)
-  deletedAt    DateTime?
-  createdAt    DateTime             @default(now())
-  updatedAt    DateTime             @updatedAt
-  orderItems   OrderItem[]
-  category     Category?            @relation(fields: [categoryId], references: [id])
-  restaurant   Restaurant           @relation(fields: [restaurantId], references: [id])
-  media3d      Product3DModel?
-  images       ProductImage[]
-  options      ProductOptionGroup[]
-  vrMedia      ProductVrMedia?
+  id                        String                           @id @default(cuid())
+  restaurantId              String
+  categoryId                String?
+  name                      String
+  slug                      String
+  description               String?
+  basePrice                 Decimal?                         @db.Decimal(24, 6)
+  configurationTree         Json?
+  configurationVersion      Int                              @default(0)
+  editVersion               Int                              @default(0)
+  currency                  String                           @default("ل.س")
+  isActive                  Boolean                          @default(true)
+  isAvailable               Boolean                          @default(true)
+  isFeatured                Boolean                          @default(false)
+  isNew                     Boolean                          @default(false)
+  isPopular                 Boolean                          @default(false)
+  moodKey                   String?
+  ingredients               Json?
+  nutrition                 Json?
+  sortOrder                 Int                              @default(0)
+  deletedAt                 DateTime?
+  createdAt                 DateTime                         @default(now())
+  updatedAt                 DateTime                         @updatedAt
+  orderItems                OrderItem[]
+  category                  Category?                        @relation(fields: [categoryId], references: [id])
+  restaurant                Restaurant                       @relation(fields: [restaurantId], references: [id])
+  media3d                   Product3DModel?
+  images                    ProductImage[]
+  options                   ProductOptionGroup[]
+  vrMedia                   ProductVrMedia?
+  configurationDependencies ProductConfigurationDependency[] @relation("ConfigurationOwner")
+  configurationDependents   ProductConfigurationDependency[] @relation("ConfigurationSource")
+  allBranches Boolean @default(true)
+  branchProducts BranchProduct[]
 
+  @@unique([restaurantId, id], map: "Product_restaurantId_id_key")
+  @@unique([restaurantId, id, configurationVersion], map: "Product_restaurantId_id_configurationVersion_key")
   @@unique([restaurantId, slug])
   @@index([restaurantId])
   @@index([categoryId])
   @@index([restaurantId, moodKey])
+}
+
+model ProductConfigurationDependency {
+  id                   String            @id @default(cuid())
+  restaurantId         String
+  productId            String
+  sourceProductId      String
+  optionId             String
+  path                 String
+  mode                 LinkedProductMode
+  configurationVersion Int
+  createdAt            DateTime          @default(now())
+  owner                 Product           @relation("ConfigurationOwner", fields: [restaurantId, productId, configurationVersion], references: [restaurantId, id, configurationVersion], onDelete: Cascade, onUpdate: Cascade, map: "ProductConfigurationDependency_owner_fkey")
+  source                Product           @relation("ConfigurationSource", fields: [restaurantId, sourceProductId], references: [restaurantId, id], onDelete: Restrict, onUpdate: Cascade, map: "ProductConfigurationDependency_source_fkey")
+
+  @@unique([productId, path], map: "ProductConfigDependency_product_path_key")
+  @@index([restaurantId, sourceProductId], map: "ProductConfigDependency_restaurant_source_idx")
+  @@index([productId, configurationVersion], map: "ProductConfigDependency_product_version_idx")
 }
 
 model ProductImage {
@@ -315,6 +348,7 @@ model MealDetailLibraryItem {
   adminNameNormalized String   @unique
   displayName         String
   value               String?
+  valueType           String   @default("VALUE")
   icon                String   @default("utensils")
   iconUrl             String?
   isActive            Boolean  @default(true)
@@ -328,6 +362,7 @@ model MediaAsset {
   id               String         @id @default(cuid())
   restaurantId     String
   filename         String?
+  validatedFormat  String?
   originalFilename String?
   mimeType         String?
   url              String
@@ -455,12 +490,16 @@ model Order {
   branchId        String?
   customerName    String?
   customerPhone   String?
-  totalAmount     Decimal     @db.Decimal(10, 2)
+  totalAmount     Decimal     @db.Decimal(24, 6)
   currency        String
   status          OrderStatus
   source          String      @default("WHATSAPP")
   whatsappMessage String?
   cartSnapshot    Json?
+  idempotencyKey  String?
+  requestHash     String?
+  acceptanceTokenHash String?
+  networkSnapshotSealedAt DateTime?
   createdAt       DateTime    @default(now())
   branch          Branch?     @relation(fields: [branchId], references: [id])
   restaurant      Restaurant  @relation(fields: [restaurantId], references: [id])
@@ -468,6 +507,8 @@ model Order {
 
   @@index([restaurantId])
   @@index([branchId])
+  @@unique([restaurantId, idempotencyKey], map: "Order_restaurantId_idempotencyKey_key")
+  @@unique([restaurantId, acceptanceTokenHash], map: "Order_restaurantId_acceptanceTokenHash_key")
 }
 
 model OrderItem {
@@ -476,8 +517,8 @@ model OrderItem {
   productId  String?
   name       String
   quantity   Int
-  unitPrice  Decimal  @db.Decimal(10, 2)
-  totalPrice Decimal  @db.Decimal(10, 2)
+  unitPrice  Decimal  @db.Decimal(24, 6)
+  totalPrice Decimal  @db.Decimal(24, 6)
   options    Json?
   note       String?
   order      Order    @relation(fields: [orderId], references: [id])
@@ -485,6 +526,23 @@ model OrderItem {
 
   @@index([orderId])
   @@index([productId])
+}
+
+model MenuVisitWindow {
+  restaurantId String
+  browserKey String
+  lastAcceptedAt DateTime @db.Timestamptz(3)
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@id([restaurantId, browserKey])
+}
+
+model MenuVisitReceipt {
+  id String @id
+  restaurantId String
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+
+  @@index([restaurantId])
 }
 
 model AnalyticsEvent {
@@ -497,9 +555,9 @@ model AnalyticsEvent {
   userAgent    String?
   country      String?
   createdAt    DateTime   @default(now())
-  dedupeKey    String?
-  dedupeBucket DateTime?
   restaurant   Restaurant @relation(fields: [restaurantId], references: [id])
+  dedupeKey String?
+  dedupeBucket DateTime?
 
   @@index([restaurantId, type])
   @@index([createdAt])
@@ -599,6 +657,11 @@ enum OptionGroupType {
   MULTIPLE
 }
 
+enum LinkedProductMode {
+  ORIGINAL
+  CUSTOM
+}
+
 enum CategoryBackgroundType {
   COLOR
   IMAGE
@@ -647,6 +710,7 @@ enum OrderStatus {
   PENDING_WHATSAPP
   SENT_TO_WHATSAPP
   CANCELED
+  VALIDATED_TEST
 }
 
 enum DomainStatus {
@@ -681,4 +745,70 @@ enum SyncStatus {
   PROCESSING
   COMPLETED
   FAILED
+}
+
+model RestaurantFeedback {
+  id            String     @id @default(cuid())
+  restaurantId  String
+  stars         Int
+  comment       String?    @db.VarChar(2000)
+  customerName  String?    @db.VarChar(100)
+  customerPhone String?    @db.VarChar(32)
+  requestId     String     @db.Uuid
+  dedupeKey     String     @db.Char(64)
+  createdAt     DateTime   @default(now())
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+
+  @@unique([restaurantId, requestId])
+  @@unique([restaurantId, dedupeKey])
+  @@index([restaurantId, createdAt, id])
+}
+
+// Expiring keyed hashes only. No raw IP, visitor identifier, restaurant/contact payload.
+model FeedbackQuotaEvent {
+  id        String   @id @default(cuid())
+  key       String   @db.Char(64)
+  expiresAt DateTime
+  @@index([key, expiresAt])
+  @@index([expiresAt])
+}
+
+model BranchProduct {
+  branchId String
+  productId String
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@id([branchId, productId])
+  @@index([productId])
+}
+
+model RestaurantCollection {
+  id String @id @default(cuid())
+  slug String @unique
+  name String
+  logoUrl String?
+  heroImageUrl String?
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  members CollectionMember[]
+}
+
+model CollectionMember {
+  collectionId String
+  branchId String
+  sortOrder Int @default(0)
+  collection RestaurantCollection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  branch Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  @@id([collectionId, branchId])
+  @@index([branchId])
+}
+
+model RevokedSession {
+  digest    String   @id
+  userId    String
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
 }

@@ -239,7 +239,6 @@ describe("QrService updates", () => {
   });
 });
 
-
 describe("opt-in multi-branch QR compatibility", () => {
   it("creates the new selector without updating any existing printed QR", async () => {
     const old = qrCode();

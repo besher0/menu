@@ -1,0 +1,34 @@
+{
+  "historical_names": [
+    "20260719000000_add_category_visual_settings",
+    "20260721000000_add_product_mood_key",
+    "20260721001000_add_category_icon_dimensions",
+    "20260807000000_add_product_libraries",
+    "20260815000000_global_product_libraries",
+    "20261026000000_add_analytics_dedupe_fields",
+    "20261123000000_add_branch_image_url"
+  ],
+  "structures": {
+    "historic": {
+      "columns": "3fb8885b320b22a9691c09bd7e27569b54a2304c795dddce2b655a551c22d789",
+      "constraints": "ef1feb52e6d26695bee0689576387c579ac786f73b4e83867ae1bd528cc58282",
+      "indexes": "3560c4af997318a8fc54698d8d3bbaad901de36aa3b912da712fd22a73e12bfb",
+      "enums": "9250fcc9f8c20bcb41c101219f20309e43e1a02fcfd10cc72d683db6c1c672a2",
+      "triggers": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "R": {
+      "columns": "820b85b6cda348305a13621c6cdc522b5b71d59870bba5faca6801a31ea51069",
+      "constraints": "148432aeceb3427ac285e528e03b8c30dda99e68af429ea9f16af02ffe317f61",
+      "indexes": "29fc14ac7c366eca9127ca97103ac0aeb9d3b873955d536b1b53f99e818fb9f0",
+      "enums": "e869a7bdba2d84d0650b4ffe6ce87c9ccdc45f5c95621f801c3db378d79c6ff0",
+      "triggers": "bfe45137567b22960567db44c84493bdcb58302b6dde4540b0bb08494562a622"
+    },
+    "MF5": {
+      "columns": "672f4e191fcf2142c7f39df090f62645dbed71ade92069af0fbdbc635c48e551",
+      "constraints": "2fefbc27bc33feb5532d1c0ae873eb21ebfc5bdad0e199b7c54dbad2d313193c",
+      "indexes": "7350901fed71c1d3887077645448121d28b37aa815c39a5bb272799723eb1601",
+      "enums": "e869a7bdba2d84d0650b4ffe6ce87c9ccdc45f5c95621f801c3db378d79c6ff0",
+      "triggers": "bfe45137567b22960567db44c84493bdcb58302b6dde4540b0bb08494562a622"
+    }
+  }
+}
