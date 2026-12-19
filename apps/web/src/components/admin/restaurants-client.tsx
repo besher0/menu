@@ -2,7 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Download, ExternalLink, Plus, Power, PowerOff, Store, Trash2 } from "lucide-react";
+import { Download, ExternalLink, Plus, Power, PowerOff, RotateCcw, Store, Trash2 } from "lucide-react";
+import { BUSINESS_TYPES, BUSINESS_TYPE_LABELS, type BusinessType } from "@menu/shared";
 import { apiFetch } from "@/lib/client-api";
 import { preferredRestaurantUrl } from "@/lib/public-routes";
 import { SkeletonTable } from "@/components/ui/skeleton";
@@ -14,6 +15,7 @@ type Restaurant = {
   slug: string;
   city?: string | null;
   type?: string | null;
+  businessType?: BusinessType | null;
   isActive: boolean;
   logoUrl?: string | null;
   createdAt: string;
@@ -32,9 +34,12 @@ type Plan = {
 };
 
 export function RestaurantsClient() {
+  const [typeFilter, setTypeFilter] = useState<BusinessType | "ALL" | "UNCLASSIFIED">("ALL");
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const [typeCandidate, setTypeCandidate] = useState<{ restaurant: Restaurant; businessType: BusinessType; reapply?: boolean } | null>(null);
+  const [savingType, setSavingType] = useState(false);
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [savingStatusId, setSavingStatusId] = useState<string | null>(null);
   const [deletingRestaurantId, setDeletingRestaurantId] = useState<string | null>(null);
@@ -84,6 +89,8 @@ export function RestaurantsClient() {
   }, [restaurants]);
 
 
+  const filteredRestaurants = typeFilter === "ALL" ? restaurants : restaurants.filter(restaurant => typeFilter === "UNCLASSIFIED" ? !restaurant.businessType : restaurant.businessType === typeFilter);
+
   function dashboardHref(restaurant: Restaurant) {
     const params = new URLSearchParams({
       restaurantId: restaurant.id,
@@ -92,6 +99,25 @@ export function RestaurantsClient() {
     });
 
     return `/dashboard?${params.toString()}`;
+  }
+
+  async function updateBusinessType() {
+    if (!typeCandidate) return;
+    const { restaurant, businessType, reapply } = typeCandidate;
+    setSavingType(true);
+    setMessage("");
+    try {
+      const updated = await apiFetch<{ id: string; businessType: BusinessType; type: string }>(`/admin/restaurants/${restaurant.id}/business-type`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ businessType, reapply: Boolean(reapply) })
+      });
+      setRestaurants(current => current.map(item => item.id === updated.id ? { ...item, businessType: updated.businessType, type: updated.type } : item));
+      setTypeCandidate(null);
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "تعذر تغيير نوع المنشأة.");
+      setTypeCandidate(null);
+    } finally { setSavingType(false); }
   }
 
   async function updatePlan(restaurant: Restaurant, planKey: string) {
@@ -185,6 +211,11 @@ export function RestaurantsClient() {
       </div>
 
       <div className="toolbar-row">
+        <select className="table-select" aria-label="نوع المنشأة" value={typeFilter} onChange={event => setTypeFilter(event.target.value as BusinessType | "ALL" | "UNCLASSIFIED")}>
+          <option value="ALL">كل المنشآت</option>
+          <option value="UNCLASSIFIED">غير مصنفة</option>
+          {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
+        </select>
         <Link className="primary-action" href="/admin/restaurants/new">
           <Plus size={22} />
           إضافة مطعم
@@ -203,15 +234,16 @@ export function RestaurantsClient() {
         {status === "error" ? <EmptyState title="تعذر تحميل المطاعم" text={message} /> : null}
         {status === "ready" && message ? <p className="form-message">{message}</p> : null}
 
-        {status === "ready" && restaurants.length === 0 ? (
+        {status === "ready" && filteredRestaurants.length === 0 ? (
           <EmptyState title="لا توجد مطاعم" text="ابدأ بإضافة مطعم جديد، وبعدها ستظهر قائمة المطاعم هنا." />
         ) : null}
 
-        {status === "ready" && restaurants.length > 0 ? (
+        {status === "ready" && filteredRestaurants.length > 0 ? (
           <table className="admin-table">
             <thead>
               <tr>
-                <th>المطعم</th>
+                <th>المنشأة</th>
+                <th>النوع</th>
                 <th>المدينة</th>
                 <th>الباقة</th>
                 <th>المنتجات</th>
@@ -221,11 +253,27 @@ export function RestaurantsClient() {
               </tr>
             </thead>
             <tbody>
-              {restaurants.map((restaurant) => (
+              {filteredRestaurants.map((restaurant) => (
                 <tr key={restaurant.id}>
                   <td>
                     <span className="table-avatar" />
                     <strong>{restaurant.name}</strong>
+                  </td>
+                  <td>
+                    <select className="table-select" aria-label={`نوع ${restaurant.name}`} title={restaurant.type ?? undefined}
+                      value={restaurant.businessType ?? ""} disabled={savingType}
+                      onChange={event => {
+                        const businessType = event.target.value as BusinessType;
+                        if (BUSINESS_TYPES.includes(businessType) && businessType !== restaurant.businessType) setTypeCandidate({ restaurant, businessType });
+                      }}>
+                      {!restaurant.businessType && <option value="" disabled>غير مصنف</option>}
+                      {BUSINESS_TYPES.map(type => <option key={type} value={type}>{BUSINESS_TYPE_LABELS[type]}</option>)}
+                    </select>
+                    {restaurant.businessType ? <button className="table-icon-action" type="button" disabled={savingType}
+                      aria-label={`إعادة تطبيق قالب ${restaurant.name}`} title="إعادة تطبيق قالب النوع"
+                      onClick={() => setTypeCandidate({ restaurant, businessType: restaurant.businessType!, reapply: true })}>
+                      <RotateCcw size={15} />
+                    </button> : null}
                   </td>
                   <td>{restaurant.city ?? "-"}</td>
                   <td>
@@ -299,6 +347,11 @@ export function RestaurantsClient() {
           </table>
         ) : null}
       </section>
+      {typeCandidate ? (
+        <ConfirmDialog busy={savingType} destructive={false} title={typeCandidate.reapply ? "إعادة تطبيق قالب النوع" : "تغيير نوع المنشأة"} confirmLabel={typeCandidate.reapply ? "تطبيق القالب" : "حفظ النوع"}
+          message={`${typeCandidate.reapply ? "إعادة تطبيق" : "تغيير"} قالب "${typeCandidate.restaurant.name}" إلى ${BUSINESS_TYPE_LABELS[typeCandidate.businessType]} يعيد خيارات عرض الأقسام وبطاقات المنتجات إلى القالب المختار مع الاحتفاظ بالمنتجات والبيانات والألوان والخطوط والبنرات.`}
+          onCancel={() => setTypeCandidate(null)} onConfirm={updateBusinessType} />
+      ) : null}
       {deleteCandidate ? (
         <ConfirmDialog
           busy={deletingRestaurantId === deleteCandidate.id}
@@ -324,6 +377,7 @@ function EmptyState({ title, text }: { title: string; text: string }) {
 
 function ConfirmDialog({
   busy,
+  destructive = true,
   cancelLabel = "إلغاء",
   confirmLabel = "تأكيد",
   message,
@@ -332,6 +386,7 @@ function ConfirmDialog({
   onConfirm
 }: {
   busy?: boolean;
+  destructive?: boolean;
   cancelLabel?: string;
   confirmLabel?: string;
   message: string;
@@ -346,7 +401,7 @@ function ConfirmDialog({
         <p>{message}</p>
         <div className="confirm-actions">
           <button className="ghost-action" disabled={busy} type="button" onClick={onCancel}>{cancelLabel}</button>
-          <button className="danger-action" disabled={busy} type="button" onClick={() => void onConfirm()}>
+          <button className={destructive ? "danger-action" : "primary-action"} disabled={busy} type="button" onClick={() => void onConfirm()}>
             {busy ? "جار التنفيذ..." : confirmLabel}
           </button>
         </div>

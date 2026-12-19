@@ -20,8 +20,8 @@ export class AppController {
         throw new Error("Release schema mismatch");
       }
       // Resolve the release's critical relations and columns without reading customer rows.
-      await this.db.$queryRaw`SELECT p."allBranches", b."branchId", o."totalAmount", s.digest, c.slug
-        FROM "Product" p, "BranchProduct" b, "Order" o, "RevokedSession" s, "RestaurantCollection" c LIMIT 0`;
+      await this.db.$queryRaw`SELECT p."allBranches", b."branchId", o."totalAmount", s.digest, c.slug, r."businessType"
+        FROM "Product" p, "BranchProduct" b, "Order" o, "RevokedSession" s, "RestaurantCollection" c, "Restaurant" r LIMIT 0`;
       return { ready: true };
     } catch {
       throw new ServiceUnavailableException("Database is unavailable");

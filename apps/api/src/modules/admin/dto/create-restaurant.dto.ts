@@ -1,5 +1,5 @@
 import { IsEmail, IsIn, IsOptional, IsString, MinLength } from "class-validator";
-import { PUBLIC_TEMPLATE_KEYS, PublicTemplateKey } from "@menu/shared";
+import { BUSINESS_TYPES, BusinessType, PUBLIC_TEMPLATE_KEYS, PublicTemplateKey } from "@menu/shared";
 
 export class CreateRestaurantDto {
   @IsString()
@@ -12,6 +12,10 @@ export class CreateRestaurantDto {
   @IsOptional()
   @IsString()
   type?: string;
+
+  @IsOptional()
+  @IsIn(BUSINESS_TYPES)
+  businessType?: BusinessType;
 
   @IsOptional()
   @IsString()

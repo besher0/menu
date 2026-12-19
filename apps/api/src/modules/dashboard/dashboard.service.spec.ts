@@ -46,6 +46,18 @@ describe("DashboardService settings persistence", () => {
     });
   });
 
+  it("keeps a classified cafe template locked while preserving custom colors", async () => {
+    const prisma = { restaurantThemeSettings: {
+      findUnique: vi.fn().mockResolvedValue({ restaurant: { businessType: "CAFE" }, settings: { publicUi: { template: "cafe" } } }),
+      upsert: vi.fn().mockResolvedValue({})
+    } };
+    const service = createService(prisma);
+    await expect(service.updateTheme("restaurant-1", { settings: { publicUi: { template: "vertigo" } } })).rejects.toThrow("القالب لا يتوافق");
+    expect(prisma.restaurantThemeSettings.upsert).not.toHaveBeenCalled();
+    await service.updateTheme("restaurant-1", { settings: { colors: { primary: "#abcdef" } } });
+    expect(prisma.restaurantThemeSettings.upsert.mock.calls[0][0].update.settings).toMatchObject({ publicUi: { template: "cafe" }, colors: { primary: "#abcdef" } });
+  });
+
   it("preserves splashScreen when general settings are updated without splashScreen", async () => {
     const splashScreen = {
       backgroundType: "COLOR",
