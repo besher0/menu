@@ -1832,7 +1832,7 @@ function MenuView({
   const productCardVariant = productListSection?.settings?.cardVariant ?? (isVertigo ? "horizontal-contained" : "");
   const productClassName = `${productListLayout === "double" ? "menu-product-card" : "menu-product-row"} ${productCardVariant ? `card-${productCardVariant}` : ""}`.trim();
   const categoryControlsEnabled = categoryGridSection ? categoryGridSection.isActive !== false : true;
-  const showCategoryLanding = !isCafe && categoryControlsEnabled && categoryGridSection?.settings?.showLandingCategories !== false;
+  const showCategoryLanding = !isCafe && categoryControlsEnabled && (categoryGridSection?.settings?.showLandingCategories ?? (data.restaurant.businessType !== "RESTAURANT"));
   const showNestedCategoryStrip = categoryControlsEnabled && categoryGridSection?.settings?.showNestedCategoryStrip !== false;
   const [selectedCategorySlug, setSelectedCategorySlug] = useState(
     selectedCategoryParam || (selectedMood || selectedCollection || !showCategoryLanding ? "all" : "")

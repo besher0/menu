@@ -64,8 +64,8 @@ export class AdminController {
   }
 
   @Patch("restaurants/:id/business-type")
-  updateRestaurantBusinessType(@Param("id") id: string, @Body() dto: { businessType?: unknown }) {
-    return this.adminService.updateRestaurantBusinessType(id, dto?.businessType);
+  updateRestaurantBusinessType(@Param("id") id: string, @Body() dto: { businessType?: unknown; reapply?: unknown }) {
+    return this.adminService.updateRestaurantBusinessType(id, dto?.businessType, dto?.reapply ?? false);
   }
 
   @Patch("restaurants/:id/status")

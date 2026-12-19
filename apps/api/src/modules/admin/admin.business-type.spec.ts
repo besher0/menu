@@ -42,7 +42,7 @@ describe("super admin classification", () => {
       restaurant: { findFirst: vi.fn().mockResolvedValue(source), update: vi.fn().mockResolvedValue({ id: source.id, businessType: "CAFE", type: "كافيه" }) },
       restaurantThemeSettings: { upsert: vi.fn().mockResolvedValue({}) },
       menuPage: { findMany: vi.fn().mockResolvedValue([]) },
-      menuSection: { create: vi.fn().mockResolvedValue({}) }
+      menuSection: { create: vi.fn().mockResolvedValue({}), update: vi.fn().mockResolvedValue({}) }
     };
     const prisma = { ...db, $transaction: vi.fn((fn: any) => fn(db)) };
     return { source, db, prisma, service: new AdminService(prisma as any) };
@@ -68,9 +68,27 @@ describe("super admin classification", () => {
   });
   it("adds a home hero when changing a single-page cafe to a restaurant without home sections", async () => {
     const { db, service } = fixture("CAFE");
-    db.menuPage.findMany.mockResolvedValue([{ id: "page", isHome: true, sections: [{ type: "PRODUCT_LIST", isActive: true, sortOrder: 0 }] }]);
+    db.menuPage.findMany.mockResolvedValue([{ id: "page", isHome: true, status: "PUBLISHED", menu: { status: "PUBLISHED" }, sections: [{ id: "list", type: "PRODUCT_LIST", isActive: true, sortOrder: 0, settings: { title: "Keep title" } }] }]);
     await service.updateRestaurantBusinessType("legacy", "RESTAURANT");
     expect(db.menuSection.create).toHaveBeenCalledWith({ data: { pageId: "page", type: "HERO", sortOrder: -1, settings: { title: "Synthetic cafe" } } });
+  });
+  it.each(BUSINESS_TYPES)("applies %s section variants without dropping section contents", async businessType => {
+    const { db, service } = fixture("RESTAURANT");
+    const page = { id: "page", status: "PUBLISHED", menu: { status: "PUBLISHED" }, isHome: true, sections: [
+      { id: "grid", type: "CATEGORY_GRID", isActive: true, sortOrder: 0, settings: { title: "Custom categories", categoryNavVariant: "old", showLandingCategories: true } },
+      { id: "list", type: "PRODUCT_LIST", isActive: true, sortOrder: 1, settings: { title: "Custom products", cardVariant: "spotlight-contained" } },
+      { id: "featured", type: "FEATURED_PRODUCTS", isActive: true, sortOrder: 2, settings: { title: "Custom featured", cardVariant: "wide-image" } },
+      { id: "hero", type: "HERO", isActive: true, sortOrder: 3, settings: { adBanners: [{ imageUrl: "hero.jpg" }] } }
+    ] };
+    db.menuPage.findMany.mockResolvedValue([page]);
+    await service.updateRestaurantBusinessType("legacy", businessType, true);
+    const writes = Object.fromEntries(db.menuSection.update.mock.calls.map(([arg]) => [arg.where.id, arg.data.settings]));
+    expect(writes.grid).toMatchObject({ title: "Custom categories", categoryNavVariant: businessType === "FAST_FOOD" ? "image-chips" : "text-tabs", showLandingCategories: businessType === "FAST_FOOD" });
+    expect(writes.list.title).toBe("Custom products");
+    expect(writes.list.cardVariant).toBe(businessType === "RESTAURANT" ? "horizontal-contained" : undefined);
+    expect(writes.featured).toMatchObject({ title: "Custom featured", cardVariant: businessType === "RESTAURANT" ? "featured-overlay-large" : "wide-image" });
+    expect(writes.hero).toBeUndefined();
+    expect(db.menuSection.create).not.toHaveBeenCalled();
   });
   it("rejects invalid types before opening a transaction", async () => {
     const { prisma, service } = fixture();

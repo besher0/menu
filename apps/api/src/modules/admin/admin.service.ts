@@ -479,7 +479,8 @@ export class AdminService {
     };
   }
 
-  async updateRestaurantBusinessType(restaurantId: string, value: unknown) {
+  async updateRestaurantBusinessType(restaurantId: string, value: unknown, reapply: unknown = false) {
+    if (typeof reapply !== "boolean") throw new BadRequestException("Invalid template reapply flag");
     if (typeof value !== "string" || !BUSINESS_TYPES.includes(value as BusinessType)) {
       throw new BadRequestException("اختر نوع منشأة صالحاً");
     }
@@ -493,38 +494,57 @@ export class AdminService {
         select: { id: true, name: true, type: true, businessType: true, heroImageUrl: true, themeSettings: { select: { settings: true } } }
       });
       if (!restaurant) throw new BadRequestException("المنشأة غير موجودة");
-      if (restaurant.businessType === businessType) {
+      if (restaurant.businessType === businessType && !reapply) {
         return { id: restaurant.id, businessType, type: restaurant.type };
       }
-      const previousTemplate = resolvePublicTemplate(restaurant.businessType, restaurant.type, restaurant.themeSettings?.settings);
       const defaults = defaultThemeForTemplate(template);
       const settings = this.cloneJsonObject(restaurant.themeSettings?.settings ?? defaults);
-      settings.publicUi = { ...this.cloneJsonObject(settings.publicUi), template };
-      if (previousTemplate !== template) {
-        // Only reset presentation choices tied to the selected template; keep
-        // colors, fonts, prices, splash, contact info, custom CSS and icons.
-        settings.publicUi.headerVariant = defaults.publicUi?.headerVariant;
-        settings.publicUi.footerVariant = defaults.publicUi?.footerVariant;
-        settings.layout = {
-          ...this.cloneJsonObject(settings.layout),
-          categoryProductListLayout: defaults.layout.categoryProductListLayout
-        };
-      }
+      // Set the structural defaults of the selected template, while retaining
+      // appearance/content data, including all dashboard and checkout settings.
+      settings.publicUi = {
+        ...this.cloneJsonObject(settings.publicUi), template,
+        headerVariant: defaults.publicUi?.headerVariant,
+        footerVariant: defaults.publicUi?.footerVariant
+      };
+      settings.layout = {
+        ...this.cloneJsonObject(settings.layout),
+        productCard: defaults.layout.productCard,
+        categoryGrid: defaults.layout.categoryGrid,
+        categoryProductListLayout: defaults.layout.categoryProductListLayout
+      };
       await tx.restaurantThemeSettings.upsert({
         where: { restaurantId },
         create: { restaurantId, settings: settings as Prisma.InputJsonObject },
         update: { settings: settings as Prisma.InputJsonObject }
       });
-      if (previousTemplate !== template && template !== "cafe") {
-        // A cafe may have no home sections. Add a minimal real home hero only
-        // when there are no active home sections; never remove existing content.
-        const pages = await tx.menuPage.findMany({
-          where: { menu: { restaurantId, status: "PUBLISHED" }, status: "PUBLISHED" },
-          select: { id: true, isHome: true, sections: { select: { type: true, isActive: true, sortOrder: true } } },
-          orderBy: [{ isHome: "desc" }, { sortOrder: "asc" }, { id: "asc" }]
-        });
-        if (pages.length && !pages.some(page => page.sections.some(section => section.isActive && ["HERO", "MOOD_STRIP", "FEATURED_PRODUCTS"].includes(section.type)))) {
-          const page = pages[0];
+
+      // The public menu reads section variants before theme defaults. Normalize
+      // those variants as part of switching templates, not only the theme key.
+      const pages = await tx.menuPage.findMany({
+        where: { menu: { restaurantId } },
+        select: {
+          id: true, isHome: true, status: true, menu: { select: { status: true } },
+          sections: { select: { id: true, type: true, isActive: true, sortOrder: true, settings: true } }
+        },
+        orderBy: [{ isHome: "desc" }, { sortOrder: "asc" }, { id: "asc" }]
+      });
+      for (const page of pages) {
+        for (const section of page.sections) {
+          const presentation = this.sectionPresentationForTemplate(section.type, template);
+          if (!presentation) continue;
+          const next = { ...this.cloneJsonObject(section.settings), ...presentation };
+          if (section.type === "PRODUCT_LIST" && template !== "vertigo") delete next.cardVariant;
+          if (JSON.stringify(next) !== JSON.stringify(section.settings)) {
+            await tx.menuSection.update({ where: { id: section.id }, data: { settings: next as Prisma.InputJsonObject } });
+          }
+        }
+      }
+      if (template !== "cafe") {
+        const published = pages.filter(page => page.status === "PUBLISHED" && page.menu.status === "PUBLISHED");
+        // A cafe can have only the catalogue page; create a minimal home hero
+        // without replacing/deleting its existing sections, images or banners.
+        if (published.length && !published.some(page => page.sections.some(section => section.isActive && ["HERO", "MOOD_STRIP", "FEATURED_PRODUCTS"].includes(section.type)))) {
+          const page = published[0];
           await tx.menuSection.create({
             data: {
               pageId: page.id, type: "HERO", sortOrder: Math.min(0, ...page.sections.map(section => section.sortOrder)) - 1,
@@ -539,6 +559,24 @@ export class AdminService {
         select: { id: true, businessType: true, type: true }
       });
     });
+  }
+
+  private sectionPresentationForTemplate(type: string, template: PublicTemplateKey): Record<string, unknown> | null {
+    if (type === "CATEGORY_GRID") return {
+      layout: template === "default" ? "horizontal-chips" : "text-tabs",
+      categoryNavVariant: template === "default" ? "image-chips" : "text-tabs",
+      showLandingCategories: template === "default",
+      showNestedCategoryStrip: true
+    };
+    if (type === "PRODUCT_LIST") return {
+      layout: template === "vertigo" ? "list" : "grid",
+      ...(template === "vertigo" ? { cardVariant: "horizontal-contained" } : {})
+    };
+    if (type === "FEATURED_PRODUCTS") return {
+      layout: template === "vertigo" ? "stack" : "rail",
+      cardVariant: template === "vertigo" ? "featured-overlay-large" : "wide-image"
+    };
+    return null;
   }
 
   async updateRestaurantStatus(restaurantId: string, isActive: boolean) {
