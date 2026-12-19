@@ -201,11 +201,6 @@ export function RestaurantForm() {
           </label>
 
           <label>
-            <span>قالب الواجهة</span>
-            <input readOnly value={form.businessType === "RESTAURANT" ? "Vertigo" : form.businessType === "CAFE" ? "صفحة واحدة" : "القالب الحالي (أبو مالك)"} />
-          </label>
-
-          <label>
             <span>الباقة</span>
             <select value={form.planKey} onChange={(event) => update("planKey", event.target.value)}>
               <option value="BASIC">الأساسية</option>
