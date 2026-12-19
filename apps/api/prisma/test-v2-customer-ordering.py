@@ -19,7 +19,11 @@ env.update(CHECKPOINT_DISABLE='1',NEXT_TELEMETRY_DISABLED='1',PYTHONUTF8='1',ORD
 node=shutil.which('node')
 if not node:raise RuntimeError('Node required')
 pw=secrets.token_hex(32);pwfile=b/'password';pwfile.write_text(pw,'utf8');env['PGPASSWORD']=pw
-with socket.socket() as sock:sock.bind(('127.0.0.1',55440 if args.legacy_regressions else 0));port=sock.getsockname()[1]
+try:
+ with socket.socket() as sock:sock.bind(('127.0.0.1',0));port=sock.getsockname()[1]
+except OSError:
+ print('allocate-loopback-port 1',flush=True)
+ raise
 db='ordering_v2_'+secrets.token_hex(6);results={};started=False
 def call(name,cmd,cwd=s,timeout=120):
  p=b/(name+'.log')
@@ -50,7 +54,8 @@ try:
  if call('migrate-fresh-test-db',[node,s/'node_modules/prisma/build/index.js','migrate','deploy','--schema',s/'apps/api/prisma/schema.prisma']):sys.exit(1)
  specs=['src/modules/public-menu/v2-customer-ordering.integration.spec.ts','src/modules/feedback/feedback.integration.spec.ts']
  if args.legacy_regressions:
-  # Historical guards stay unchanged: claim55440 only when free, create these DBs here.
+  # Create dedicated legacy test databases on this owned cluster. Their suites
+  # verify the runner-selected port and exact data-directory before mutations.
   for envkey,name,spec in [('PUBLIC_MENU_RACE_TEST_DATABASE_URL','ordersawa_stage3_stage6d3c1_public','public-menu-race.integration.spec.ts'),('WHATSAPP_CHECKOUT_TEST_DATABASE_URL','ordersawa_stage3_stage6e2_checkout','public-whatsapp-checkout.integration.spec.ts')]:
    if call('create-'+name,[exe('psql'),'-X','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p',port,'-U','qa_owner','-d','postgres','-c','CREATE DATABASE '+name+' TEMPLATE '+db]):sys.exit(1)
    env[envkey]=f'postgresql://qa_owner:{pw}@127.0.0.1:{port}/{name}'

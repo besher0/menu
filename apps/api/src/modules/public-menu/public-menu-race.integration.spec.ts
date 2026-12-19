@@ -13,9 +13,16 @@ import { DashboardService } from "../dashboard/dashboard.service";
 
 const databaseUrl = process.env.PUBLIC_MENU_RACE_TEST_DATABASE_URL;
 const expectedDatabase = "ordersawa_stage3_stage6d3c1_public";
+const ownedPort = process.env.ORDERING_TEST_PORT;
+const ownedDirectory = process.env.ORDERING_TEST_DATA_DIRECTORY;
+const expectedPort = ownedPort ?? "55440";
+if (databaseUrl && (ownedPort !== undefined || ownedDirectory !== undefined) &&
+    (!ownedPort || !ownedDirectory || !/^[1-9]\d{0,4}$/.test(ownedPort) || Number(ownedPort) > 65535)) {
+  throw new Error("Owned ordering test cluster port and data directory required");
+}
 if (databaseUrl) {
   const parsed = new URL(databaseUrl);
-  if (parsed.hostname !== "127.0.0.1" || parsed.port !== "55440" || parsed.pathname !== `/${expectedDatabase}`) {
+  if (parsed.hostname !== "127.0.0.1" || parsed.port !== expectedPort || parsed.pathname !== `/${expectedDatabase}`) {
     throw new Error("Stage 6D.3C1 tests refuse a non-disposable database URL");
   }
 }
@@ -51,10 +58,11 @@ integration("Stage 6D.3C1 Public Menu all-category HTTP regression", () => {
 
   beforeAll(async () => {
     await prisma.$connect();
-    const [target] = await prisma.$queryRaw<{ name: string; address: string | null; port: number | null }[]>`
-      SELECT current_database() AS name, host(inet_server_addr()) AS address, inet_server_port() AS port
+    const [target] = await prisma.$queryRaw<{ name: string; address: string | null; port: number | null; directory: string }[]>`
+      SELECT current_database() AS name, host(inet_server_addr()) AS address, inet_server_port() AS port, current_setting('data_directory') AS directory
     `;
-    if (target?.name !== expectedDatabase || target.address !== "127.0.0.1" || target.port !== 55440) {
+    if (target?.name !== expectedDatabase || target.address !== "127.0.0.1" || target.port !== Number(expectedPort) ||
+        (ownedDirectory && target.directory.replaceAll("\\", "/") !== ownedDirectory.replaceAll("\\", "/"))) {
       throw new Error("Stage 6D.3C1 requires its dedicated disposable PostgreSQL database");
     }
     // Only the dedicated disposable database is touched, after verifying its actual identity.
