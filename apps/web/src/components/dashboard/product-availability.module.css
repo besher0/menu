@@ -1,0 +1,28 @@
+.panel,.dialog,.row{color:#243335;font:inherit;text-align:start}
+.panel{padding:16px;border:1px solid #d5e5e4;border-radius:13px;background:#f9fbfb}
+.status,.actions,.presets,.dialog header,.dialog footer{display:flex;align-items:center;gap:6px}
+.status{flex-wrap:wrap;margin-bottom:6px;font-size:12px}
+.status strong{margin-inline-end:auto;font-size:16px}
+.status span{background:#e9f4f0;color:#176047;border-radius:20px;padding:3px 9px;font-size:11px;font-weight:700}
+.status span[data-state=off]{background:#fee7e5;color:#9e2525}
+.status span[data-state=pause]{background:#fff0d9;color:#894108}
+.status time{color:#536467;font-size:11px}
+.actions button,.dialog button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;background:white;color:#243335;font:inherit;font-weight:600;font-size:13px;min-height:36px;border-radius:8px;border:1px solid #d6dbdb;padding:6px 12px}
+.row .actions button{font-size:11px;min-height:27px;border-radius:6px;padding:3px 7px;white-space:nowrap}
+.panel .actions{flex-wrap:wrap;margin-top:12px}
+.panel button,.presets button{flex:1;white-space:nowrap}
+.actions button:hover,.dialog button:hover,.presets button[aria-pressed=true]{color:#145958;background:#ecf7f5;border-color:#368184}
+.actions button:disabled,.dialog button:disabled{opacity:.5;cursor:default}
+.dialog{margin:auto;padding:0;width:min(540px,94vw);max-height:92dvh;border:0;border-radius:16px;background:white;box-shadow:0 12px 50px #12262622}
+.dialog::backdrop{background:#10222455}
+.dialog header,.dialog footer,.dialog>div{padding:16px 20px}
+.dialog header{justify-content:space-between;border-bottom:1px solid #e6eaea}
+.dialog header button{padding:7px}
+.dialog footer{border-top:1px solid #e6eaea}
+.dialog footer button:first-child{background:#35787b;color:white;border-color:#35787b}
+.dialog input{width:100%;padding:10px;border:1px solid #cad6d6;border-radius:8px;font:inherit;box-sizing:border-box}
+.dialog b{overflow-wrap:anywhere}
+.presets{margin:14px 0;flex-wrap:wrap}
+.date{font-size:14px;margin-top:12px}
+.date bdi{font-size:12px;color:#516165}
+@media(max-width:520px){.presets button,.panel button{flex-basis:45%;min-height:42px}}

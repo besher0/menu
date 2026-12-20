@@ -36,6 +36,8 @@ import { appendImage, validatedModelUpload, MAX_PRODUCT_IMAGES } from "./product
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:5000";
 
 export type FormState = {
+  operation?: import("@menu/shared").ProductOperation;
+  availability?: import("@menu/shared").AvailabilityChange;
   allBranches?: boolean;
   branchIds?: string[];
   configuration: ProductConfigurationV2 | null;
@@ -591,7 +593,7 @@ export function ProductForm({ productId }: { productId?: string }) {
         const imageUrls = product.images.map(image => image.url);
         editor.hydrate({
           ...emptyProductForm(),
-          ...product,
+          ...product, operation:aggregate.operation,
           configuration: aggregate.configuration,
           configurationMode: aggregate.configuration ? "NETWORK" : "LEGACY",
           categoryId: product.categoryId ?? "",
@@ -653,6 +655,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       const images = normalizedProductImageUrls(submitted.imageUrls);
       const advancedMedia = { model3dUrl: submitted.model3dUrl, model3dFormat: submitted.model3dFormat, vrUrl: submitted.vrUrl };
       const input: SaveProductEditor = {
+        availability: submitted.availability,
         libraryReadVersion: 1, create: versions.current.create, expectedProductVersion: versions.current.product,
         expectedConfigurationVersion: versions.current.configuration,
         product: {
@@ -688,7 +691,7 @@ export function ProductForm({ productId }: { productId?: string }) {
       if (unchanged) {
         const p = aggregate.product;
         const imageUrls = p.images.map(x => x.url);
-        editor.hydrate({ ...submitted, ...p, categoryId: p.categoryId ?? "", basePrice: p.basePrice ?? "",
+        editor.hydrate({ ...submitted, ...p, availability:undefined, operation:aggregate.operation, categoryId: p.categoryId ?? "", basePrice: p.basePrice ?? "",
           configuration: aggregate.configuration, imageUrls, imageUrl: imageUrls[0] ?? "",
           imageReferences: p.images,
           ingredients: p.ingredients.map(x => ({ ...x, imageUrl: x.imageUrl ?? "" })),

@@ -47,6 +47,10 @@ export type PublicMealDetail = {
 };
 
 export type PublicProduct = {
+  blocked?: boolean;
+  pauseUntil?: string;
+  forecastBlocked?: boolean;
+  dependencyStatus?: string;
   id?: string;
   slug: string;
   name: string;
@@ -158,6 +162,8 @@ export class PublicProductQuoteError extends Error {
 }
 
 export type PublicMenuData = {
+  nextAvailabilityAt?: string;
+  availabilityZone?: string;
   selectedBranchId?: string | null;
   networkWhatsappCheckoutEnabled?: boolean;
   restaurant: {

@@ -1,4 +1,5 @@
 "use client";
+import {ProductAvailability,useMarketClock} from "./product-availability";
 import {useRouter,useSearchParams} from "next/navigation";
 import Link from "next/link";
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
@@ -13,7 +14,7 @@ import {productMoodOptions} from "./product-editor-fields-model";
 import { productTableSave, moveProductBeforeOrAfter, productRowBefore } from "./product-table-model";
 import styles from "./product-management.module.css";
 
-type Product={id:string;editVersion:number;name:string;basePrice:number|null;currency:string;configurationMode?:string;basePriceEditable?:boolean;configurationPrice?:{minimumPrice:string|null;priceDisplay:"EXACT"|"STARTING_AT"|"UNAVAILABLE"};sortOrder:number;isNew:boolean;isPopular:boolean;moodKeys:string[];views?:number;category?:{id:string;name:string}|null;images?:{url:string}[]};
+type Product={operation?:import("@menu/shared").ProductOperation;id:string;editVersion:number;name:string;basePrice:number|null;currency:string;configurationMode?:string;basePriceEditable?:boolean;configurationPrice?:{minimumPrice:string|null;priceDisplay:"EXACT"|"STARTING_AT"|"UNAVAILABLE"};sortOrder:number;isNew:boolean;isPopular:boolean;moodKeys:string[];views?:number;category?:{id:string;name:string}|null;images?:{url:string}[]};
 type Page={data:Product[];meta:{page:number;pages:number;limit:number;total:number;windowSignature?:string}};
 const pageSize = 20;
 const emptyMeta = { page: 0, pages: 1, limit: pageSize, total: 0 };
@@ -40,6 +41,7 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  const canEdit=admin||!!role&&roleHasPermission(role as Parameters<typeof roleHasPermission>[0],'product.update');
  const canOrder=canReorderCatalog()&&!review&&!search&&!query&&!loading&&!busy.size&&!ordering;
  const tenantKey=JSON.stringify([session?.user.id,restaurant?.id]);
+ const clock=useMarketClock(tenantKey,products.map(p=>p.operation?.until));
  const [rowsTenant,setRowsTenant]=useState(tenantKey);
  const groups=useMemo(()=>{const map=new Map<string,{id:string;name:string;products:Product[]}>();if(rowsTenant!==tenantKey)return [];for(const p of products){const id=p.category?.id??'uncategorized';if(!map.has(id))map.set(id,{id,name:p.category?.name??'بدون قسم',products:[]});map.get(id)!.products.push(p)}return [...map.values()]},[products,rowsTenant,tenantKey]);
  const listKey = JSON.stringify([session?.user.id,restaurant?.id,review,query]);
@@ -133,17 +135,17 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
  useEffect(()=>()=>dragCleanup.current(),[]);
  useEffect(()=>{if(!moodProduct)return;const close=()=>setMoodProduct(null);const escape=(e:KeyboardEvent)=>{if(e.key==='Escape')close()};const outside=(e:Event)=>{if(!(e.target instanceof Element)||!e.target.closest('.quick-mood-popover,.quick-mood-trigger'))close()};const scrolled=(e:Event)=>{if(!(e.target instanceof Element)||!e.target.closest('.quick-mood-popover'))close()};window.addEventListener('keydown',escape);document.addEventListener('pointerdown',outside);window.addEventListener('scroll',scrolled,true);return()=>{window.removeEventListener('keydown',escape);document.removeEventListener('pointerdown',outside);window.removeEventListener('scroll',scrolled,true)}},[moodProduct]);
 
- async function quickSave(p:Product,patch:Partial<ProductEditorFields>){if(!canEdit||orderBusy.current||mutating.current.has(p.id))return;mutating.current.add(p.id);setBusy(new Set(mutating.current));setActionError('');
+ async function quickSave(p:Product,patch:Partial<ProductEditorFields>,availability?:import("@menu/shared").AvailabilityChange){if(!canEdit||orderBusy.current||mutating.current.has(p.id))return;mutating.current.add(p.id);setBusy(new Set(mutating.current));setActionError('');
   setProducts(old=>old.map(x=>x.id===p.id?{...x,...(patch.name===undefined?{}:{name:patch.name}),
    ...(patch.basePrice===undefined?{}:{basePrice:patch.basePrice===null?null:Number.isFinite(Number(patch.basePrice))?Number(patch.basePrice):x.basePrice}),
    ...(patch.isNew===undefined?{}:{isNew:patch.isNew}),...(patch.isPopular===undefined?{}:{isPopular:patch.isPopular}),
    ...(patch.moodKeys===undefined?{}:{moodKeys:patch.moodKeys}),category:p.category}:x));
   try{const current=await apiFetch<ProductEditorAggregate>(`/dashboard/products/${encodeURIComponent(p.id)}/editor`);
    if(current.editVersion!==p.editVersion)throw {status:409};
-   const saved=await saveProductEditor((url,init)=>dashboardFetch(API_URL+url,{...init,headers:{...authHeaders(),...init?.headers}}),p.id,productTableSave(current,patch,p.basePriceEditable??p.configurationMode!=='NETWORK'),false);
+   const saved=await saveProductEditor((url,init)=>dashboardFetch(API_URL+url,{...init,headers:{...authHeaders(),...init?.headers}}),p.id,{...productTableSave(current,patch,p.basePriceEditable??p.configurationMode!=='NETWORK'),availability},false);
    if(patch.categoryId!==undefined&&patch.categoryId!==current.product.categoryId){setRefresh(n=>n+1);return;}
    const category=categories.find(x=>x.id===saved.product.categoryId);
-   setProducts(old=>old.map(x=>x.id===p.id?{...x,name:saved.product.name,basePrice:saved.product.basePrice===null?null:Number(saved.product.basePrice),isNew:saved.product.isNew,isPopular:saved.product.isPopular,moodKeys:saved.product.moodKeys,editVersion:saved.editVersion,category:category??x.category}:x));
+   setProducts(old=>old.map(x=>x.id===p.id?{...x,name:saved.product.name,basePrice:saved.product.basePrice===null?null:Number(saved.product.basePrice),isNew:saved.product.isNew,isPopular:saved.product.isPopular,moodKeys:saved.product.moodKeys,editVersion:saved.editVersion,operation:saved.operation,category:category??x.category}:x));
   }catch(e){setProducts(old=>old.map(x=>x.id===p.id?p:x));setActionError(safeProductSaveMessage(e));}finally{mutating.current.delete(p.id);setBusy(new Set(mutating.current));}}
  async function exportProducts(){if(exporting)return;setExporting(true);try{const response=await dashboardFetch(`${API_URL}/dashboard/products/export`,{headers:authHeaders(),cache:'no-store'});if(!response.ok){setActionError('تعذر تصدير ملف Excel.');return}const blob=await response.blob(),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='products-export.xlsx';a.click();URL.revokeObjectURL(url)}catch{setActionError('تعذر تصدير ملف Excel.');}finally{setExporting(false)}}
  async function remove(p:Product){if(!window.confirm('تأكيد حذف المنتج'))return;try{await apiFetch(`/dashboard/products/${p.id}`,{method:'DELETE'});setRefresh(n=>n+1)}catch{setActionError('تعذر حذف الصنف. قد يكون مستخدمًا في صنف مرتبط.')}}
@@ -199,11 +201,13 @@ export function ProductManagement({renderImport}:{renderImport:(props:{onClose:(
   {actionError&&<p role="alert">{actionError}</p>}{notice&&<p role="status">{notice}</p>}{error&&<p role="alert">{error} <button type="button" className="btn small" onClick={()=>retry.current()}>إعادة المحاولة</button></p>}
   <div className="product-groups">{groups.map(group=><section className="product-group-card" key={group.id}>
    <header className="product-group-head"><div className="actions"><button type="button" className="expander" aria-label={'طي أو فتح '+group.name} aria-expanded={!collapsed.has(group.id)} onClick={()=>setCollapsed(old=>{const next=new Set(old);next.has(group.id)?next.delete(group.id):next.add(group.id);return next})}>{collapsed.has(group.id)?'‹':'⌄'}</button><b>{group.name}</b><span className="subtle">({group.products.length})</span></div></header>
-   {!collapsed.has(group.id)&&<div className="table-wrap product-table"><table><thead><tr><th className="product-name-head">الصنف</th><th>القسم</th><th className="price-head">السعر</th><th>المشاهدات</th>{!!moods.length&&<th>شو مزاجك اليوم</th>}<th>الأكثر طلبًا</th><th>جديدنا</th><th>الإجراء</th></tr></thead>
+   {!collapsed.has(group.id)&&<div className="table-wrap product-table"><table><thead><tr><th className="product-name-head">الصنف</th><th>القسم</th><th className="price-head">السعر</th><th>التوفر والتشغيل</th><th>المشاهدات</th>{!!moods.length&&<th>شو مزاجك اليوم</th>}<th>الأكثر طلبًا</th><th>جديدنا</th><th>الإجراء</th></tr></thead>
    <tbody>{group.products.map(p=><tr key={p.id} data-product-row={p.id}>
     <td><div className="product-name-cell"><button type="button" className="product-order-grip" aria-label={'ترتيب '+p.name} disabled={!canOrder} onPointerDown={e=>startDrag(e,p)} onKeyDown={e=>{if(e.altKey&&['ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();keyboardMove(p,e.key==='ArrowUp'?-1:1)}}}>☰</button>{p.images?.[0]?.url&&<img className="product-image" src={p.images[0].url} alt=""/>}<input className="quick-input" aria-label={'اسم '+p.name} key={p.id+'-name-'+p.name} defaultValue={p.name} disabled={!canEdit||ordering||busy.has(p.id)} onBlur={e=>{if(e.target.value!==p.name)void quickSave(p,{name:e.target.value})}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.currentTarget.value=p.name;e.currentTarget.blur()}}}/></div></td>
     <td><select className="compact-select" aria-label={'قسم '+p.name} value={p.category?.id??''} disabled={!canEdit||ordering||busy.has(p.id)} onChange={e=>void quickSave(p,{categoryId:e.target.value})}><option value="">بدون قسم</option>{categories.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select></td>
     <td className="price-cell">{(p.basePriceEditable??p.configurationMode!=='NETWORK')?<input className="quick-input quick-price" key={p.id+'-price-'+p.basePrice} aria-label={'سعر '+p.name} defaultValue={p.basePrice===null?'':String(p.basePrice)} inputMode="decimal" disabled={!canEdit||ordering||busy.has(p.id)} onBlur={e=>{const value=e.target.value.trim();if(value!==(p.basePrice===null?'':String(p.basePrice)))void quickSave(p,{basePrice:value||null})}} onKeyDown={e=>{if(e.key==='Enter')e.currentTarget.blur();if(e.key==='Escape'){e.currentTarget.value=p.basePrice===null?'':String(p.basePrice);e.currentTarget.blur()}}}/>:<Link className="price-derived" scroll={false} href={`/dashboard/products/${p.id}/edit${reviewSuffix}`} title="السعر مشتق من شبكة التكوين">{p.configurationPrice?.priceDisplay==="STARTING_AT"?"ابتداءً من ":""}{displayCurrencyAmount(p.configurationPrice?.minimumPrice,p.currency,"ar")}</Link>}</td>
+    <td><ProductAvailability compact clock={clock} name={p.name} operation={p.operation} disabled={!canEdit||ordering||busy.has(p.id)}
+      onChange={value=>void quickSave(p,{},value)}/></td>
     <td><span className="views">{p.views??0}</span></td>
     {!!moods.length&&<td><button type="button" className="quick-mood-trigger" disabled={!canEdit||ordering||busy.has(p.id)} onClick={e=>{const r=e.currentTarget.getBoundingClientRect();setMoodPosition({left:Math.max(8,Math.min(innerWidth-278,r.right-270)),top:Math.max(8,Math.min(innerHeight-300,r.bottom+6))});setMoodProduct(p.id);setMoodDraft(p.moodKeys??[])}}><span className="summary">{!p.moodKeys?.length?'بدون اختيار':p.moodKeys.length===1?moods.find(x=>x.key===p.moodKeys[0])?.label??p.moodKeys[0]:`عدة خيارات (${p.moodKeys.length})`}</span><span className="chev">⌄</span></button></td>}
     <td className="check-cell"><input className="feature-check" type="checkbox" aria-label={'الأكثر طلبًا '+p.name} checked={p.isPopular} disabled={!canEdit||ordering||busy.has(p.id)} onChange={e=>void quickSave(p,{isPopular:e.target.checked})}/></td>

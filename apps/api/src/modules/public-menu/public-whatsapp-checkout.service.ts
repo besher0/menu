@@ -1,3 +1,4 @@
+import { acceptsOrders } from "../products/availability";
 import { readOrderingPolicy } from "./ordering-policy";
 import { publicBranchProductFilter } from "./public-branch-scope";
 import { checkoutSigningKey } from "../../common/security/production-config";
@@ -240,7 +241,7 @@ export class PublicWhatsappCheckoutService {
         },
         select: {
         id: true, restaurantId: true, slug: true, name: true, currency: true, basePrice: true, configurationTree: true,
-        configurationVersion: true, isActive: true, isAvailable: true, deletedAt: true
+        configurationVersion: true, isActive: true, isAvailable: true, unavailableUntil: true, deletedAt: true
       } });
       const needsNetwork = request.items.some((line) => line.mode === "NETWORK");
       const capability = needsNetwork && configurationEnabled;
@@ -252,7 +253,7 @@ export class PublicWhatsappCheckoutService {
         try {
         const product = catalog.find((candidate) => candidate.id === line.productId
           && (line.mode !== "LEGACY" || candidate.slug === line.productSlug));
-        if (!product || !product.isActive || !product.isAvailable || product.deletedAt) {
+        if (!product || !product.isActive || !acceptsOrders(product) || product.deletedAt) {
           throw new ConflictException({ error: "WHATSAPP_PRODUCT_UNAVAILABLE", lineId: line.lineId });
         }
         if (product.currency !== restaurant.currency) {

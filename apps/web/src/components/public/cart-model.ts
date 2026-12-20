@@ -401,6 +401,7 @@ export function cartCatalogReview(items: readonly CartItem[], products: readonly
     if (!product || product.slug !== item.slug || product.currency !== item.currency) {
       issues.set(item.lineId, "IDENTITY_CHANGED"); continue;
     }
+    if (product.blocked) { issues.set(item.lineId,"UNAVAILABLE"); continue; }
     if (item.mode === "LEGACY") {
       if (product.productConfiguration || product.basePrice === null) issues.set(item.lineId, "TYPE_CHANGED");
       else if (compareMoney(product.basePriceExact ?? String(product.basePrice), item.priceText ?? String(item.price)) !== 0)

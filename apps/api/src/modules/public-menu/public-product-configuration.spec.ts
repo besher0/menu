@@ -230,3 +230,25 @@ describe("public product configuration resolver", () => {
     expect(result?.issues.map((issue) => issue.code)).toContain("LINKED_PRODUCT_UNAVAILABLE");
   });
 });
+
+it("P2-AV1 keeps valid alternatives, checks nested capacity, and leaves manual restrictions intact",()=>{
+  function combo(id:string,targets:string[],min=1){
+    return product(id,{schemaVersion:2,productId:id,revision:1,basePrice:"10",
+      groups:[{type:"OPTIONS",id:"select-"+id,label:"Choice",min,max:targets.length,includedQuantity:0,
+        options:targets.map(target=>({id:"opt-"+target,label:target,minQuantity:0,maxQuantity:1,price:"0",
+          linkedProduct:{sourceProductId:target,mode:"ORIGINAL"}}))}]});
+  }
+  const paused=product("pizza",pizza(),{unavailableUntil:new Date(Date.now()+60000)});
+  const other=product("other",pizza("other"),{isActive:false});
+  const owner=combo("combo",["pizza","other"]);
+  const resolve=(row:typeof owner,...rows:(typeof owner)[])=>resolvePublicProductConfiguration({
+    owner:row,restaurantId:"r1",catalogProducts:[row,...rows],currency:"SYP",capabilityEnabled:true
+  });
+  expect(resolve(owner,paused,other)?.orderable).toBe(true);
+  expect(resolve(owner,other)?.orderable).toBe(true);
+  expect(resolve(combo("pair",["pizza","other"],2),paused,other)?.orderable).toBe(false);
+  const parent=combo("parent",["combo"]);
+  expect(resolve(parent,owner,paused,{...other,isAvailable:false})?.orderable).toBe(false);
+  expect(resolve({...owner,isAvailable:false},paused,other)?.orderable).toBe(false);
+  expect(resolve(owner,{...paused,unavailableUntil:new Date(1)})?.orderable).toBe(true);
+});

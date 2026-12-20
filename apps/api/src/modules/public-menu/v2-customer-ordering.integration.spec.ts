@@ -107,6 +107,43 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
      await prisma.branch.deleteMany({where:{id:{in:ids},restaurantId}});
    }
  });
+ it("P2-AV1 enforces scheduled and permanent blocks independently of visibility on real HTTP paths",async()=>{
+   const id=ordinary.productId, path="/dashboard/products/"+id+"/editor";
+   const read=async()=> (await http("/public/menus/ordering-restaurant")).body.products.find((p:any)=>p.id===id);
+   async function saveOperation(availability:unknown,authenticated=true){
+     const current=(await http(path,undefined,"GET",true)).body;
+     return http(path,{create:false,expectedProductVersion:current.editVersion,
+       expectedConfigurationVersion:current.configurationVersion,product:current.product,availability},"PUT",authenticated);
+   }
+   const until=new Date(Date.now()+3600000).toISOString();
+   const basket=request([line(),ordinary]), approval=await prepare(basket);
+   expect(approval.status).toBe(200);
+   try {
+     expect([401,403]).toContain((await saveOperation({visible:false},false)).status);
+     for(const change of [{state:"TEMPORARY"},{state:"TEMPORARY",until:"2020-01-01T00:00:00.000Z"},{state:"UNAVAILABLE",until}])
+       expect((await saveOperation(change)).status).toBe(400);
+     expect((await saveOperation({visible:false})).status).toBe(200);
+     expect(await read()).toBeUndefined();
+     expect((await quote(comboSelection(),"ordering-combo")).status).toBe(200);
+     expect((await saveOperation({state:"TEMPORARY",until})).status).toBe(200);
+     expect((await saveOperation({visible:true})).status).toBe(200);
+     expect(await read()).toMatchObject({blocked:true,pauseUntil:until});
+     expect((await prepare(basket)).status).toBe(409);
+     expect((await confirm(basket,approval.body.acceptanceToken)).status).toBe(409);
+     const legacy=await http("/public/menus/ordering-restaurant/orders/whatsapp",{items:[{...ordinary}]});
+     expect([400,409]).toContain(legacy.status);
+     expect((await quote(comboSelection(),"ordering-combo")).status).toBeGreaterThanOrEqual(400);
+     expect((await saveOperation({state:"AVAILABLE"})).body.operation).toMatchObject({enabled:true,until:null});
+     expect((await quote(comboSelection(),"ordering-combo")).status).toBe(200);
+     expect((await saveOperation({state:"UNAVAILABLE"})).body.operation).toMatchObject({enabled:false,until:null});
+     expect(await read()).toMatchObject({blocked:true});
+     expect((await saveOperation({state:"TEMPORARY",until})).status).toBe(200);
+     const expired=await prisma.product.update({where:{id},data:{unavailableUntil:new Date(Date.now()-1000)}});
+     expect((await read()).blocked).toBeUndefined();
+     expect((await prepare(basket)).status).toBe(200);
+     expect((await prisma.product.findUniqueOrThrow({where:{id}})).updatedAt).toEqual(expired.updatedAt);
+   } finally {await prisma.product.update({where:{id},data:{isAvailable:true,isActive:true,unavailableUntil:null}});}
+ });
  it('creates V2 and dependency edges via OWNER Unified Editor, keeping ordinary product unchanged',async()=>{expect(await prisma.productConfigurationDependency.count({where:{productId:'ordering-combo'}})).toBe(2);expect((await prisma.product.findUniqueOrThrow({where:{id:'ordering-ordinary'}})).configurationTree).toBeNull();});
  it('returns 410 for standalone configuration writes without changing product/configuration versions',async()=>{const before=(await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body;const r=await http('/dashboard/products/ordering-pizza/configuration',{expectedVersion:before.configurationVersion,configuration:{...before.configuration,revision:before.configurationVersion+1}},'PUT',true);expect(r.status).toBe(410);expect(r.body.error).toBe('UNIFIED_PRODUCT_EDITOR_REQUIRED');expect((await http('/dashboard/products/ordering-pizza/editor',undefined,'GET',true)).body).toEqual(before);});
  it('persists an unpriced V2 draft but prevents the existing availability toggle from publishing it',async()=>{const c={schemaVersion:2,productId:'ordering-unpriced',revision:1,basePrice:null,groups:[]};const r=await http('/dashboard/products/ordering-unpriced/editor',{create:true,expectedProductVersion:0,expectedConfigurationVersion:0,product:{name:'DEMO unpriced',categoryId:'ordering-category',description:'Incomplete synthetic fixture',basePrice:null,isNew:false,isPopular:false,isFeatured:false,moodKeys:[],images:[],ingredients:[],mealDetails:[]},configuration:c},'PUT',true);expect(r.status,JSON.stringify(r.body)).toBe(200);const toggle=await http('/dashboard/products/ordering-unpriced/toggle-availability',{},'PATCH',true);expect(toggle.status).toBe(409);expect((await prisma.product.findUniqueOrThrow({where:{id:'ordering-unpriced'}})).isAvailable).toBe(false);});

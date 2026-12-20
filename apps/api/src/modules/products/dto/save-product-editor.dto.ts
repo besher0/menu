@@ -2,6 +2,9 @@ import { Equals, IsBoolean, IsInt, IsObject, IsOptional, Min } from "class-valid
 import type { SaveProductEditor } from "@menu/shared";
 
 export class SaveProductEditorDto implements SaveProductEditor {
+  @IsOptional() @IsObject()
+  availability?: SaveProductEditor["availability"];
+
   @IsOptional() @Equals(1)
   libraryReadVersion?: 1;
 

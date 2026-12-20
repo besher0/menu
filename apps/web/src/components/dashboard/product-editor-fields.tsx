@@ -1,4 +1,5 @@
 "use client";
+import {ProductAvailability,useMarketClock} from "./product-availability";
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { ImagePlus, Star, Utensils, X, Scale, Flame, Wheat, Drumstick, Beef, Heart, Clock3, Sparkles, Search } from "lucide-react";
 import { currencyDisplayLabel } from "@menu/shared";
@@ -128,6 +129,7 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
   disabled: boolean; sizesControlBase: boolean; baseReadOnly?: boolean; uploading: boolean; uploadError: boolean;
   onUpload: (event: ChangeEvent<HTMLInputElement>) => void; onDismissUploadError: () => void;
 }) {
+  const clock=useMarketClock("editor",[draft.availability?.until ?? draft.operation?.until]);
   const [activeImage, setActiveImage] = useState(0), [picker, setPicker] = useState<"ingredients" | "details" | null>(null);
   const [touchTip, setTouchTip] = useState(false);
   const [ingredientQuery, setIngredientQuery] = useState("");
@@ -192,6 +194,8 @@ export function ProductEditorFields({ draft, patch, categories, moods, ingredien
     <div className="flags-grid">{([['isNew','إضافة إلى جديدنا','يظهر الصنف ضمن مجموعة جديدنا في الواجهة.'],['isPopular','إضافة إلى الأكثر طلبًا','يظهر الصنف ضمن مجموعة الأكثر طلبًا في الواجهة.']] as const).map(([key, label, help]) =>
       <label className="flag-card" key={key}><input type="checkbox" checked={draft[key]} disabled={disabled} onChange={e => patch({ [key]: e.target.checked })} /><span><b>{label}</b><small>{help}</small></span></label>)}</div>
     <label>وصف الصنف<textarea aria-label="الوصف" rows={4} value={draft.description} maxLength={10000} disabled={disabled} onChange={e => patch({ description: e.target.value })} /></label>
+    <ProductAvailability clock={clock} name={draft.name} operation={draft.operation} change={draft.availability}
+      disabled={disabled} onChange={availability=>patch({availability})}/>
     {(["ingredients", "details"] as const).map(kind => {
       const items = kind === "ingredients" ? draft.ingredients : draft.mealDetails, title = kind === "ingredients" ? "المكونات" : "تفاصيل الوجبة";
       return <section className="library-section" key={kind} aria-label={title}><div className="field-head"><h3>{title}</h3><LibraryPickerButton disabled={disabled} onOpen={() => open(kind)}>{"اختيار " + title + " من المكتبة"}</LibraryPickerButton></div>

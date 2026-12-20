@@ -17,7 +17,14 @@ export type ProductEditorFields = {
   mealDetails: Array<{ libraryId?: string; label: string; displayName?: string; adminName?: string; value: string; icon: string; iconUrl?: string; valueType?: "VALUE" | "PRESENCE" }>;
 };
 export type ProductEditorMedia = { model3dUrl: string; model3dFormat: string; vrUrl: string };
+export type AvailabilityChange = {
+  visible?: boolean;
+  state?: "AVAILABLE" | "UNAVAILABLE" | "TEMPORARY";
+  until?: string;
+};
+export type ProductOperation = {visible: boolean; enabled: boolean; until: string | null};
 export type SaveProductEditor = {
+  availability?: AvailabilityChange;
   create: boolean;
   /** The client read historical library shapes before intentionally replacing a selection. */
   libraryReadVersion?: 1;
@@ -30,6 +37,7 @@ export type SaveProductEditor = {
   advancedMedia?: ProductEditorMedia;
 };
 export type ProductEditorAggregate = {
+  operation?: ProductOperation;
   id: string;
   currency: string;
   editVersion: number;

@@ -1,5 +1,7 @@
 "use client";
 
+import { AvailabilityNotice } from "./availability";
+import type { PublicMenuData, PublicProduct } from "@/lib/api";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useRestaurantShell } from "./restaurant-shell-context";
 import { AlertTriangle, Check, Loader2, Minus, Plus, ShoppingBag } from "lucide-react";
@@ -50,6 +52,8 @@ type Props = {
   maxQuantity?: number;
   onNetworkQuote?: (quote: PublicProductQuoteResponse, editingLineId?: string, quantity?: number) => boolean;
   checkoutEnabled?: boolean;
+  menuData?:PublicMenuData;
+  menuProduct?:PublicProduct;
   orderingEnabled?: boolean;
   showPrices?: boolean;
   showBottomBar?: boolean;
@@ -413,7 +417,7 @@ function OptionGroup({
 }
 
 
-export function ProductConfigurator({ restaurantSlug, productId, currency, cartHref, cartCount = 0, initialSelection,
+export function ProductConfigurator({ menuData, menuProduct, restaurantSlug, productId, currency, cartHref, cartCount = 0, initialSelection,
   editingLineId, initialQuantity = 1, maxQuantity = 100, onNetworkQuote, checkoutEnabled = false,
   orderingEnabled = false, showPrices = true, showBottomBar = false, hideBottomBarCartIcon = false, freshStart = false,
   editableQuantity = false, locale = "ar" }: Props) {
@@ -483,6 +487,20 @@ export function ProductConfigurator({ restaurantSlug, productId, currency, cartH
     return () => { cancelled = true; quoteGate.current.invalidate(); };
   }, [productId, restaurantSlug, editingLineId, freshStart]);
 
+  const availabilityKey=JSON.stringify([menuProduct?.blocked,menuProduct?.dependencyStatus]);
+  const lastAvailability=useRef(availabilityKey);
+  useEffect(()=>{
+    if(lastAvailability.current===availabilityKey || !shell) return;
+    let live=true;
+    lastAvailability.current=availabilityKey;
+    quoteGate.current.invalidate();
+    setQuoteBusy(false);
+    void shell.configurations.load(restaurantSlug,productId,locale,currency).then(value=>{
+      if(live) setEnvelope(old=>old?.configurationRevision===value.configurationRevision ? value : old);
+    }).catch(()=>{ /* Keep the last restrictive state. Quotes always validate again. */ });
+    return ()=>{live=false;};
+  },[availabilityKey,shell,productId,restaurantSlug,locale,currency]);
+
   useEffect(() => { setDraftQuantity(Math.max(1, Math.min(100, initialQuantity))); }, [initialQuantity, editingLineId, productId]);
 
   useEffect(() => {
@@ -523,7 +541,7 @@ export function ProductConfigurator({ restaurantSlug, productId, currency, cartH
       else setContinueMessage(say(locale, "تعذر التحقق من هذا التكوين.", "This configuration could not be validated."));
       return;
     }
-    if (!orderingEnabled || !envelope?.orderable || !selection || !onNetworkQuote || draftQuantity > maxQuantity) {
+    if (menuProduct?.blocked || !orderingEnabled || !envelope?.orderable || !selection || !onNetworkQuote || draftQuantity > maxQuantity) {
       setContinueMessage(say(locale, "لا يمكن إضافة هذا التكوين إلى السلة حاليًا.", "This configuration cannot be added to the cart right now."));
       return;
     }
@@ -559,14 +577,15 @@ export function ProductConfigurator({ restaurantSlug, productId, currency, cartH
     }
   }
 
-  const canAdd = orderingEnabled && (preview.valid || (presentation.missing.length > 0 && !presentation.other.length)) && envelope.orderable && draftQuantity <= maxQuantity && !quoteBusy;
+  const restriction=menuProduct?.blocked && menuData ? <AvailabilityNotice product={menuProduct} data={menuData} ar={locale==="ar"}/> : null;
+  const canAdd = !restriction && orderingEnabled && (preview.valid || (presentation.missing.length > 0 && !presentation.other.length)) && envelope.orderable && draftQuantity <= maxQuantity && !quoteBusy;
   return <ValidationDisplay.Provider value={{issues:presentation.missing,highlighted}}>
     <section ref={root} className={styles.configurator} dir={locale === "ar" ? "rtl" : "ltr"} data-testid="public-product-configurator">
     <header className={styles.heading}>
       <h2>{say(locale, "تخصيص الصنف", "Customize product")}</h2>
     </header>
 
-    {!envelope.orderable ? <div className={styles.unavailable}><AlertTriangle size={18} /><div><b>{say(locale, "التكوين غير قابل للطلب حاليًا", "This configuration is currently unavailable")}</b></div></div> : null}
+    {!restriction && !envelope.orderable ? <div className={styles.unavailable}><AlertTriangle size={18} /><div><b>{say(locale, "التكوين غير قابل للطلب حاليًا", "This configuration is currently unavailable")}</b></div></div> : null}
 
     {staleEdit ? <div className={styles.unavailable}><AlertTriangle size={18} /><div><b>{say(locale, "تغيّر تكوين الصنف منذ إضافته للسلة", "Product choices changed since this item was added")}</b><p>{say(locale, "اختيارات السلة القديمة محفوظة دون تعديل. راجع التكوين الحالي واحفظه إذا رغبت.", "Your previous cart choices were not changed. Review and save the current choices if you wish.")}</p></div></div> : null}
 
@@ -603,23 +622,23 @@ export function ProductConfigurator({ restaurantSlug, productId, currency, cartH
     </aside> : null}
 
     <div className={styles.previewGate}>
-      {editableQuantity && !showBottomBar ? <div className="quantity-control" aria-label={say(locale, "كمية التكوين الجاري", "Current configuration quantity")}>
+      {!restriction && editableQuantity && !showBottomBar ? <div className="quantity-control" aria-label={say(locale, "كمية التكوين الجاري", "Current configuration quantity")}>
         <button type="button" onClick={() => setDraftQuantity((value) => Math.min(maxQuantity, value + 1))}
           disabled={draftQuantity >= maxQuantity} aria-label={say(locale, "زيادة الكمية", "Increase quantity")}><Plus size={16} /></button>
         <strong>{draftQuantity}</strong>
         <button type="button" onClick={() => setDraftQuantity((value) => Math.max(1, value - 1))}
           disabled={draftQuantity <= 1} aria-label={say(locale, "إنقاص الكمية", "Decrease quantity")}><Minus size={16} /></button>
       </div> : null}
-      {!showBottomBar ? <button type="button" onClick={() => void continuePreview()} disabled={!canAdd}>
+      {!showBottomBar ? restriction ?? <button type="button" onClick={() => void continuePreview()} disabled={!canAdd}>
         {quoteBusy ? say(locale, "جارٍ التحقق من السعر...", "Checking the price...") : editingLineId ? say(locale, "حفظ التكوين في السلة", "Save cart choices") : say(locale, "إضافة إلى السلة", "Add to cart")}
       </button> : null}
       {!showPrices ? <p>{say(locale, "أسعار هذه القائمة مخفية؛ لا يمكن إضافة الصنف للسلة.", "Prices are hidden for this menu; this item cannot be added to the cart.")}</p>
-        : !checkoutEnabled || !orderingEnabled ? <p>{say(locale, "لا يمكن طلب هذا الصنف حاليًا.", "This item cannot be ordered right now.")}</p> : null}
+        : restriction ? null : !checkoutEnabled || !orderingEnabled ? <p>{say(locale, "لا يمكن طلب هذا الصنف حاليًا.", "This item cannot be ordered right now.")}</p> : null}
       {continueMessage ? <strong>{continueMessage}</strong> : null}
       {cartHref && quoteAdded && !showBottomBar ? <a href={cartHref}>{say(locale, "عرض السلة", "View cart")}</a> : null}
     </div>
     </section>
-    {showBottomBar ? <div className="product-bottom-cart product-bottom-cart-network" dir="ltr">
+    {showBottomBar ? restriction ? <div className="product-bottom-cart availability-footer">{restriction}</div> : <div className="product-bottom-cart product-bottom-cart-network" dir="ltr">
       <div className="quantity-control" aria-label={say(locale, "كمية التكوين الجاري", "Current configuration quantity")}>
         <button type="button" onClick={() => setDraftQuantity((value) => Math.min(maxQuantity, value + 1))} disabled={draftQuantity >= maxQuantity} aria-label={say(locale, "زيادة الكمية", "Increase quantity")}><Plus size={16} /></button>
         <strong>{draftQuantity}</strong>

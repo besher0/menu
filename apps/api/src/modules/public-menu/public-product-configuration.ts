@@ -1,3 +1,4 @@
+import { acceptsOrders } from "../products/availability";
 import {
   calculateMinimumPriceV2, collectDependencyEdgesV2, validateConfigurationV2, validateConfigurationCurrencyV2,
   type ConfigurationIssue, type LinkedProductCatalogEntryV2, type ProductConfigurationContextV2, type ProductConfigurationV2
@@ -7,7 +8,7 @@ export type PublicConfigurationProductRecord = {
   id: string; restaurantId: string; currency: string; slug: string; name: string;
   basePrice: { toString(): string } | string | number | null;
   configurationTree: unknown; configurationVersion: number;
-  isActive: boolean; isAvailable: boolean; deletedAt: Date | null;
+  isActive: boolean; isAvailable: boolean; unavailableUntil?: Date | null; deletedAt: Date | null;
 };
 export type PublicLinkedConfigurationSource = {
   productId: string; slug: string; name: string; currency: string;
@@ -31,7 +32,7 @@ function runtimeConfiguration(product: PublicConfigurationProductRecord): Produc
   return canonicalConfiguration(product) ?? { schemaVersion: 2, productId: product.id, revision: 1,
     basePrice: product.basePrice?.toString() ?? null, groups: [] };
 }
-function available(product: PublicConfigurationProductRecord) { return product.deletedAt === null && product.isActive && product.isAvailable; }
+function available(product: PublicConfigurationProductRecord) { return product.deletedAt === null && acceptsOrders(product); }
 function uniqueIssues(issues: ConfigurationIssue[]) {
   const seen = new Set<string>();return issues.filter(issue => { const key = issue.code + ":" + issue.path;return seen.has(key) ? false : (seen.add(key), true); });
 }
@@ -73,7 +74,7 @@ export function resolveProductFromCatalog(owner: PublicConfigurationProductRecor
       reachable.add(edge.sourceProductId);
       const source = catalog.products.get(edge.sourceProductId);
       if (edge.mode !== "ORIGINAL") continue;
-      if (!source) { issues.push({code:"LINK_TARGET_NOT_FOUND",path:edge.path,message:"Linked source was not found in this restaurant."});continue; }
+      if (!source) continue; // An excluded source cannot satisfy this option. Evaluate remaining allocations.
       const child = canonicalConfiguration(source);
       if (!child) { issues.push({ code: "ORIGINAL_LINKED_SOURCE_REQUIRES_NETWORK_CONFIGURATION", path: edge.path, message: "Original linked source requires a saved V2 configuration." });continue; }
       const invalid = validateConfigurationV2(child);
@@ -84,8 +85,8 @@ export function resolveProductFromCatalog(owner: PublicConfigurationProductRecor
   if (!issues.length) visit(tree);
   if (owner.currency !== catalog.currency) issues.push({ code: "PRODUCT_CURRENCY_MISMATCH", path: "$configuration.currency", message: "Product and restaurant currencies differ." });
   if (!catalog.capabilityEnabled) issues.push({ code: "PRODUCT_CONFIGURATION_CAPABILITY_UNAVAILABLE", path: "$configuration", message: "Product Configuration is unavailable." });
-  if (!available(owner)) issues.push({ code: "PRODUCT_UNAVAILABLE", path: "$configuration", message: "Product is unavailable." });
   const minimum = !issues.length ? calculateMinimumPriceV2(tree, catalog.context) : null;
+  if (!owner.isActive || !available(owner)) issues.push({ code: "PRODUCT_UNAVAILABLE", path: "$configuration", message: "Product is unavailable." });
   if (minimum) { catalog.minimums.set(owner.id,minimum);issues.push(...minimum.issues); }
   const finalIssues = uniqueIssues(issues), orderable = !!minimum?.orderable && !finalIssues.length;
   const linkedProducts: PublicLinkedConfigurationSource[] = [...reachable].flatMap(id => {
@@ -96,8 +97,8 @@ export function resolveProductFromCatalog(owner: PublicConfigurationProductRecor
   });
   const result: PublicProductConfigurationResponse = { schemaVersion: 2, productId: owner.id, productSlug: owner.slug, productName: owner.name, currency: catalog.currency,
     configurationRevision: tree.revision, configuration: tree, linkedProducts, orderable,
-    minimumPrice: orderable ? minimum!.minimum : null, maximumRequiredPrice: orderable ? minimum!.maximumRequired : null,
-    priceDisplay: orderable ? minimum!.display : "UNAVAILABLE", issues: finalIssues,
+    minimumPrice: minimum?.minimum ?? null, maximumRequiredPrice: minimum?.maximumRequired ?? null,
+    priceDisplay: minimum?.display ?? "UNAVAILABLE", issues: finalIssues,
     runtimeContext: { scope: "RESTAURANT", outletDifferentialApplied: false, serviceModeApplied: false, productScheduleApplied: false } };
   catalog.resolved.set(owner.id, result);return result;
 }

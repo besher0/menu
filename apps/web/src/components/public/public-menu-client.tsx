@@ -1,4 +1,5 @@
 "use client";
+import { AvailabilityBadge, AvailabilityNotice } from "./availability";
 import { SocialIcon } from "./social-icon";
 import { PublicInfoContent } from "./public-info-dialog";
 import { publicAboutInfo } from "./public-feedback-model";
@@ -257,7 +258,7 @@ function legacyProductPrice(product: PublicProduct) {
 }
 
 function hasLegacyOrderPrice(product: PublicProduct) {
-  return !isNetworkProduct(product) && legacyProductPrice(product) !== null;
+  return !product.blocked && !isNetworkProduct(product) && legacyProductPrice(product) !== null;
 }
 
 function moodMenuHref(restaurantSlug: string, key: string, useSubdomainRoutes = false) {
@@ -824,7 +825,7 @@ export function PublicMenuClient({
         });
     }
     return () => { cartRecheckGeneration.current += 1; };
-  }, [activeView, cartLoaded, data.restaurant.slug]);
+  }, [activeView, cartLoaded, data.restaurant.slug, data.products]);
 
   useEffect(() => {
     window.localStorage.setItem(languageStorageKey, language);
@@ -915,7 +916,7 @@ export function PublicMenuClient({
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   function addNetworkQuote(product: PublicProduct, quote: PublicProductQuoteResponse, editingLineId?: string, quantity = 1, note?: string) {
-    if (!showPrices || !whatsappOrderingEnabled || data.networkWhatsappCheckoutEnabled !== true
+    if (product.blocked || !showPrices || !whatsappOrderingEnabled || data.networkWhatsappCheckoutEnabled !== true
       || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) return false;
     const lineId = createNetworkCartLineId(cartRef.current.map((item) => item.lineId));
     const incoming = networkCartItemFromQuote({ product, restaurantSlug: data.restaurant.slug, quote, lineId });
@@ -932,7 +933,7 @@ export function PublicMenuClient({
   }
 
   const addToCart = useCallback((product: PublicProduct) => {
-    if (!whatsappOrderingEnabled || isNetworkProduct(product)) {
+    if (product.blocked || !whatsappOrderingEnabled || isNetworkProduct(product)) {
       return;
     }
     const price = legacyProductPrice(product);
@@ -945,7 +946,7 @@ export function PublicMenuClient({
   }, [whatsappOrderingEnabled]);
 
   const setProductQuantity = useCallback((product: PublicProduct, quantity: number) => {
-    if (!whatsappOrderingEnabled || isNetworkProduct(product)) {
+    if (product.blocked || !whatsappOrderingEnabled || isNetworkProduct(product)) {
       return;
     }
     const price = legacyProductPrice(product);
@@ -1615,10 +1616,10 @@ function HomeView({
         <div>
           {(active ? newProducts : newProducts.filter(p => visibleSlots.current.has("wide:" + p.slug))).map((product, index) => {
             return product ? (
-            <Link key={`${product.id}-${product.slug}`} href={productHref(data.restaurant.slug, product, homeReturnHref, useSubdomainRoutes)} className="wide-product" data-home-slot={"wide:" + product.slug}>
+            <Link key={`${product.id}-${product.slug}`} href={productHref(data.restaurant.slug, product, homeReturnHref, useSubdomainRoutes)} data-blocked={product.blocked} className="wide-product" data-home-slot={"wide:" + product.slug}>
               <ProductImageMedia product={product} sizes="201px" loading="lazy" />
               <b>{product.name}</b>
-              <span>{t.newTaste}</span>
+              {product.blocked ? <CardBadge product={product}/> : <span>{t.newTaste}</span>}
               <em>{t.mealDetails}</em>
             </Link>
             ) : (
@@ -1660,12 +1661,12 @@ function VertigoFeaturedProducts({
       </div>
       <div>
         {products.slice(0, 6).map((product) => (
-          <Link key={`${product.id}-${product.slug}`} href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)} className="vertigo-feature-card">
+          <Link key={`${product.id}-${product.slug}`} href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)} data-blocked={product.blocked} className="vertigo-feature-card">
             <ProductImageMedia product={product} sizes="(max-width: 430px) 50vw, 215px" loading="lazy" />
             <div>
               <b>{product.name}</b>
               {product.description ? <p>{product.description}</p> : null}
-              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
+              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}{product.blocked && <CardBadge product={product}/>}
             </div>
           </Link>
         ))}
@@ -1700,7 +1701,14 @@ const MenuProductCard = memo(function MenuProductCard({
     const photo = <ProductImageMedia product={product} sizes={productListLayout === "double" ? "(max-width: 430px) 50vw, 215px" : "142px"}
       loading={imagePosition >= 0 ? "eager" : "lazy"}
       fetchPriority={imagePosition === 0 ? "high" : "low"} />;
-    const productContent = (
+    const price = showPrices && (!product.blocked || productPrice(product)!==null) ? <ProductPrice
+    price={productPrice(product)}
+    currency={product.currency}
+    priceFirst={productListLayout === "double"}
+    startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"}
+    startingAtLabel={startingAtLabel}
+            /> : null;
+  const productContent = (
       <>
         <span className="menu-product-image-link" ref={photoSlot}>
           {!distant || approached || !productImage(product) ? photo : <noscript>{photo}</noscript>}
@@ -1708,27 +1716,19 @@ const MenuProductCard = memo(function MenuProductCard({
         <div className="menu-product-copy">
           <b dir="auto">{product.name}</b>
           <p>{product.description}</p>
-          {showPrices ? (
-            <ProductPrice
-              price={productPrice(product)}
-              currency={product.currency}
-              priceFirst={productListLayout === "double"}
-              startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"}
-              startingAtLabel={startingAtLabel}
-            />
-          ) : null}
+          {product.blocked ? <div className="availability-line">{price}<CardBadge product={product}/></div> : price}
         </div>
       </>
     );
 
     return (
-      <article key={`${product.id}-${product.slug}`} className={productClassName} data-cart-mode={isNetworkProduct(product) ? "NETWORK" : "LEGACY"}
+      <article key={`${product.id}-${product.slug}`} data-blocked={product.blocked} className={productClassName} data-cart-mode={isNetworkProduct(product) ? "NETWORK" : "LEGACY"}
         onPointerEnter={(event) => { if (event.pointerType === "mouse") prefetchConfiguration(product); }}
         onFocus={() => prefetchConfiguration(product)}>
         <button type="button" className="menu-product-open" data-menu-open={product.slug} onClick={() => openProduct(product)}>
           {productContent}
         </button>
-        {showRowQuantityControls && showNetworkControl ? (
+        {!product.blocked && showRowQuantityControls && showNetworkControl ? (
           <QuantityControl
             className="menu-product-quantity"
             compactIcons
@@ -2240,7 +2240,7 @@ function MenuView({
   }
 
   const openProduct = useCallback((product: PublicProduct) => {
-    if (productListLayout === "double") {
+    if (productListLayout === "double" && !product.blocked) {
       setSelectedProduct(product);
       return;
     }
@@ -2384,7 +2384,7 @@ function MenuView({
       const product = visibleProducts.find(item => item.slug === button.dataset.menuIncrease);
       if (!product) continue;
       if (isNetworkProduct(product)) {
-        if (count < 100 && networkCheckoutEnabled && showPrices && product.id && product.productConfiguration?.orderable) {
+        if (!product.blocked && count < 100 && networkCheckoutEnabled && showPrices && product.id && product.productConfiguration?.orderable) {
           openNetworkConfiguration(product);
         }
       } else if (hasLegacyOrderPrice(product)) {
@@ -2395,7 +2395,7 @@ function MenuView({
   }, [active, addToCart, cartLoaded, menuCartCount, networkCheckoutEnabled, openNetworkConfiguration, showPrices, visibleProducts, whatsappOrderingEnabled]);
 
   function canConfigureFromMenu(product: PublicProduct) {
-    return Boolean(product.id) && isNetworkProduct(product) && product.productConfiguration?.orderable === true
+    return !product.blocked && Boolean(product.id) && isNetworkProduct(product) && product.productConfiguration?.orderable === true
       && whatsappOrderingEnabled && networkCheckoutEnabled && showPrices;
   }
 
@@ -2486,7 +2486,7 @@ function MenuView({
           {menuDisplayMode === "large" && spotlightProduct ? (
             <section className="category-spotlight" id="menu-products-start">
               <article
-                className="category-spotlight-card"
+                data-blocked={spotlightProduct.blocked} className="category-spotlight-card"
                 onPointerCancel={handleSpotlightPointerCancel}
                 onPointerDown={handleSpotlightPointerDown}
                 onPointerMove={handleSpotlightPointerMove}
@@ -2505,7 +2505,7 @@ function MenuView({
                     {showPrices ? <ProductPrice price={productPrice(spotlightProduct)} currency={spotlightProduct.currency} className="spotlight-price" priceFirst startingAt={spotlightProduct.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
                   </button>
                   <div className="category-spotlight-detail-row">
-                    <button type="button" className="category-spotlight-description-open" onClick={() => handleSpotlightOpen(spotlightProduct)}>
+                    <button type="button" className="category-spotlight-description-open" onClick={() => handleSpotlightOpen(spotlightProduct)}>{spotlightProduct.blocked && <CardBadge product={spotlightProduct}/>}
                       {spotlightProduct.description ? <p title={spotlightProduct.description}>{spotlightProduct.description}</p> : null}
                     </button>
                     {!isVertigo && canConfigureFromMenu(spotlightProduct) ? (
@@ -2587,7 +2587,8 @@ function MenuView({
 
       {selectedProduct ? (
         <ProductQuickViewModal
-          product={selectedProduct}
+          product={data.products.find(p=>p.id===selectedProduct.id) ?? selectedProduct}
+          data={data} language={language}
           showPrices={showPrices}
           startingAtLabel={t.startingAt}
           onClose={() => setSelectedProduct(null)}
@@ -2598,7 +2599,7 @@ function MenuView({
       }}><section ref={newNetworkDialogRef} onKeyDown={keepNetworkDialogFocus} className="menu-network-modal menu-network-modal-new" role="dialog" aria-modal="true" aria-labelledby="menu-network-new-title" dir={language === "ar" ? "rtl" : "ltr"}>
         <header><h2 id="menu-network-new-title" dir="auto">{language === "ar" ? `تكوين جديد — ${newNetworkProduct.name}` : `New configuration — ${newNetworkProduct.name}`}</h2>
           <button type="button" onClick={() => setNewNetworkProduct(null)} aria-label={language === "ar" ? "إغلاق" : "Close"}><X size={20} /></button></header>
-        <div className="menu-network-modal-scroll menu-network-modal-new-content"><ProductConfigurator key={newNetworkProduct.id}
+        <div className="menu-network-modal-scroll menu-network-modal-new-content"><ProductConfigurator key={newNetworkProduct.id} menuProduct={data.products.find(p=>p.id===newNetworkProduct.id) ?? {...newNetworkProduct,blocked:true}} menuData={data}
           restaurantSlug={data.restaurant.slug} productId={newNetworkProduct.id!} currency={newNetworkProduct.currency}
           initialQuantity={1} maxQuantity={Math.max(0, 100 - menuCartCount)} freshStart editableQuantity
           onNetworkQuote={(quote, _lineId, amount = 1) => {
@@ -2629,7 +2630,7 @@ function MenuView({
   );
 }
 
-function ProductQuickViewModal({
+function ProductQuickViewModal({data,language,
   product,
   showPrices,
   startingAtLabel,
@@ -2639,6 +2640,7 @@ function ProductQuickViewModal({
   showPrices: boolean;
   startingAtLabel: string;
   onClose: () => void;
+  data:PublicMenuData;language:PublicLanguage;
 }) {
   const gallery = productImages(product);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
@@ -2711,10 +2713,15 @@ function ProductQuickViewModal({
             {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={startingAtLabel} /> : null}
           </div>
           <p>{product.description}</p>
+          {product.blocked && <AvailabilityNotice product={product} data={data} ar={language==="ar"}/>}
         </div>
       </article>
     </div>
   );
+}
+
+function CardBadge({product}:{product:PublicProduct}) {
+  return <AvailabilityBadge product={product} ar={useContext(MenuLanguageContext)==="ar"}/>;
 }
 
 function ProductPrice({
@@ -2878,6 +2885,9 @@ function CartView({
   const related = (outsideCart.length ? outsideCart : data.products).slice(0, 8);
   const networkItems = cart.filter((item): item is NetworkCartItem => item.mode === "NETWORK");
   const catalogReview = useMemo(() => cartCatalogReview(cart, data.products), [cart, data.products]);
+  useEffect(()=>{
+    if (catalogReview.size && cartStep==="confirm") setCartStep("review");
+  },[catalogReview,cartStep,setCartStep]);
   const staleLegacyNetwork = cart.some((item) => {
     const product = productBySlug.get(item.slug);
     return item.mode === "LEGACY" && Boolean(product && isNetworkProduct(product));
@@ -3338,8 +3348,10 @@ function CartView({
                         <ImageIcon size={24} />
                       </span>
                     )}
-                    {catalogReview.has(item.lineId) ? <p role="alert" className="network-cart-status status-invalid">
-                      {catalogReview.get(item.lineId) === "PRICE_CHANGED" ? <>
+                    {catalogReview.has(item.lineId) ? <p role="alert" className="network-cart-status status-invalid availability-review">
+                      {catalogReview.get(item.lineId)==="UNAVAILABLE" ?
+                        <AvailabilityBadge product={product!} ar={language==="ar"}/> :
+                      catalogReview.get(item.lineId) === "PRICE_CHANGED" ? <>
                         {language === "ar" ? "تغيّر سعر الصنف إلى " : "The item price changed to "}
                         <ProductPrice price={data.products.find(p => p.id === item.productId)!.basePriceExact ?? String(data.products.find(p => p.id === item.productId)!.basePrice)} currency={item.currency} />
                         <button type="button" onClick={() => acceptLegacyPrice(item.lineId)}>{language === "ar" ? "قبول السعر الجديد" : "Accept new price"}</button>
@@ -3356,7 +3368,7 @@ function CartView({
                       </>}
                     </div>
                     <div className="cart-page-stepper" aria-label={item.name}>
-                      <button type="button" onClick={() => updateCartItem(item.lineId, item.quantity + 1)} disabled={hasNetwork && cartCount >= 100} aria-label={`+ ${item.name}`}>
+                      <button type="button" onClick={() => updateCartItem(item.lineId, item.quantity + 1)} disabled={catalogReview.has(item.lineId) || (hasNetwork && cartCount >= 100)} aria-label={`+ ${item.name}`}>
                         <Plus size={14} />
                       </button>
                       <strong>{item.quantity}</strong>
@@ -3537,7 +3549,7 @@ function CartView({
           type="button"
           className="cart-whatsapp"
           onClick={(event) => { if (useTrustedNetworkCheckout || event.detail <= 1) void handleCheckoutAction(); }}
-          disabled={!cart.length || orderSubmitting || trusted.busy || reviewBusy || (useTrustedNetworkCheckout && Boolean(trustedDisabledReason) && cartStep !== "review")}
+          disabled={!cart.length || catalogReview.size>0 || orderSubmitting || trusted.busy || reviewBusy || (useTrustedNetworkCheckout && Boolean(trustedDisabledReason) && cartStep !== "review")}
         >
           {orderSubmitting || trusted.busy || reviewBusy ? <Loader2 size={18} className="spin" /> : <ShoppingBag size={18} />}
           {orderSubmitting || trusted.busy || reviewBusy ? t.preparingOrder : cartStep === "review" ? "التالي" : t.sendViaWhatsapp}
@@ -3637,7 +3649,7 @@ function CartView({
             <button type="button" onClick={() => setEditingNetworkLineId(null)} aria-label={language === "ar" ? "إلغاء التعديل" : "Cancel editing"}><X size={20} /></button></header>
           <label className="cart-item-note"><span>{language === "ar" ? "ملاحظة الصنف" : "Item note"}</span>
             <input value={editingNetworkNote} maxLength={500} onChange={(event) => setEditingNetworkNote(event.target.value)} /></label>
-          <ProductConfigurator key={editingNetworkItem.lineId} restaurantSlug={data.restaurant.slug}
+          <ProductConfigurator key={editingNetworkItem.lineId} menuProduct={editingNetworkProduct} menuData={data} restaurantSlug={data.restaurant.slug}
             productId={editingNetworkItem.productId} currency={editingNetworkItem.currency}
             initialSelection={editingNetworkItem.selection} editingLineId={editingNetworkItem.lineId}
             initialQuantity={editingNetworkItem.quantity} maxQuantity={Math.max(0, 100 - cartCount + editingNetworkItem.quantity)}
@@ -4000,7 +4012,7 @@ function ProductView({
         {isNetworkProduct(product) && product.id ? (
           <ProductConfigurator
             restaurantSlug={data.restaurant.slug}
-            productId={product.id}
+            productId={product.id} menuProduct={product} menuData={data}
             currency={product.currency}
             cartHref={restaurantPath(data.restaurant.slug, "/cart", useSubdomainRoutes)}
             initialSelection={editingItem?.selection}
@@ -4042,7 +4054,9 @@ function ProductView({
           />
         )}
       </section>
-      {whatsappOrderingEnabled && !isVertigo && hasLegacyOrderPrice(product) ? (
+      {product.blocked && !isNetworkProduct(product) ?
+        <div className={isVertigo?"":"product-bottom-cart availability-footer"}><AvailabilityNotice product={product} data={data} ar={language==="ar"}/></div> :
+        whatsappOrderingEnabled && !isVertigo && hasLegacyOrderPrice(product) ? (
         <div className="product-bottom-cart">
           <QuantityControl
             quantity={quantity}
@@ -4089,7 +4103,7 @@ function VertigoRelatedProducts({
         {products.map((product) => (
           <Link
             key={`${product.id}-${product.slug}`}
-            className="vertigo-related-card"
+            data-blocked={product.blocked} className="vertigo-related-card"
             href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)}
             scroll
             onClick={() => window.scrollTo(0, 0)}
@@ -4102,7 +4116,7 @@ function VertigoRelatedProducts({
               {product.description ? (
                 <p className="vertigo-related-description" dir="auto">{product.description}</p>
               ) : null}
-              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="vertigo-related-price" priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={startingAtLabel} /> : null}
+              {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="vertigo-related-price" priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={startingAtLabel} /> : null}{product.blocked && <CardBadge product={product}/>}
             </div>
           </Link>
         ))}
@@ -4257,7 +4271,7 @@ function ProductRail({
         {railSlots.map((_, index) => {
           const product = products[index];
           return product ? (
-          <article key={`${product.id}-${product.slug}`} data-home-slot={"rail:" + product.slug} className={`rail-product ${onAddToCart || networkConfigureEnabled ? "rail-product-cartable" : ""}`}>
+          <article key={`${product.id}-${product.slug}`} data-blocked={product.blocked} data-home-slot={"rail:" + product.slug} className={`rail-product ${onAddToCart || networkConfigureEnabled ? "rail-product-cartable" : ""}`}>
             {badgeLabel ? <span className="rail-product-badge">{badgeLabel}</span> : null}
             <Link
               href={productHref(restaurantSlug, product, returnHref, useSubdomainRoutes)}
@@ -4275,7 +4289,7 @@ function ProductRail({
             >
               <ProductImageMedia product={product} sizes="126px" loading="lazy" />
         {showPrices ? <ProductPrice price={productPrice(product)} currency={product.currency} className="rail-price" priceFirst startingAt={product.productConfiguration?.priceDisplay === "STARTING_AT"} startingAtLabel={t.startingAt} /> : null}
-        <b>{product.name}</b>
+        <b>{product.name}</b>{product.blocked && <CardBadge product={product}/>}
             </Link>
             {onAddToCart && hasLegacyOrderPrice(product) ? (
               <button type="button" onClick={() => onAddToCart(product)} aria-label={`${t.addToCart} ${product.name}`}>

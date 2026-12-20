@@ -1,3 +1,4 @@
+import {acceptsOrders} from "./availability";
 import {
   GoneException,
   Inject,
@@ -25,7 +26,7 @@ export class ProductConfigurationService {
         basePrice: true,
         configurationTree: true,
         configurationVersion: true,
-        isAvailable: true
+        isAvailable: true, unavailableUntil: true
       }
     });
 
@@ -43,7 +44,7 @@ export class ProductConfigurationService {
       configurationVersion: product.configurationVersion,
       configurationTree: product.configurationTree,
       basePrice: product.basePrice?.toString() ?? null,
-      isAvailable: product.isAvailable,
+      isAvailable: acceptsOrders(product),
       capability: {
         key: "PRODUCT_CONFIGURATION",
         assigned: capabilityAssigned,

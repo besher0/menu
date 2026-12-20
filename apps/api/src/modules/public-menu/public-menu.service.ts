@@ -1,3 +1,7 @@
+import { createHash as hashStatus } from "node:crypto";
+import { marketTimeZone } from "../../common/market-time-zone";
+import { isUnpricedNetworkSetup } from "../products/network-setup-configuration";
+import { acceptsOrders } from "../products/availability";
 import { libraryForProducts, projectLibrary, hasLibraryLinks } from "../products/market-library";
 import { storedLibraryRows } from "../products/product-editor-library";
 import { hasOrderingFeatures, readOrderingPolicy } from "./ordering-policy";
@@ -49,7 +53,6 @@ const LEGACY_PUBLIC_PRODUCT_FILTER = {
 
 const PUBLIC_PRODUCT_CANDIDATE_FILTER = {
   isActive: true,
-  isAvailable: true,
   deletedAt: null,
   OR: [
     {
@@ -195,13 +198,15 @@ export class PublicMenuService {
       })
     ]);
 
+    let nextAvailabilityAt: string | undefined;
     const products = await this.serializeProducts(
       restaurant.id,
       restaurant.products,
       restaurant.categories,
       features,
       restaurant.currency,
-      configurationCapabilityEnabled, restaurant.marketId, branchId
+      configurationCapabilityEnabled, restaurant.marketId, branchId,
+      value => { nextAvailabilityAt = value; }
     );
 
     const counts = new Map<string, number>();
@@ -211,6 +216,7 @@ export class PublicMenuService {
     }
     return {
       selectedBranchId: branchId ?? null,
+      ...(nextAvailabilityAt ? {nextAvailabilityAt, availabilityZone: marketTimeZone(restaurant.market?.code ?? restaurant.country, restaurant.currency)} : {}),
       restaurant: this.serializeRestaurant(restaurant),
       categories: restaurant.categories.map((category) => ({
         id: category.id,
@@ -294,7 +300,7 @@ export class PublicMenuService {
       restaurant.id, branchId
     );
     const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
-    if (!owner || !owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
+    if (!owner || !owner.isActive || isUnpricedNetworkSetup(owner.configurationTree) || owner.deletedAt !== null) {
       throw new NotFoundException("Product configuration is unavailable");
     }
 
@@ -330,7 +336,7 @@ export class PublicMenuService {
     );
     const owner = catalogProducts.find((product) => product.id === productId || product.slug === productId);
     if (!owner) throw new NotFoundException("Product configuration is unavailable");
-    if (!owner.isActive || !owner.isAvailable || owner.deletedAt !== null) {
+    if (!owner.isActive || !acceptsOrders(owner) || owner.deletedAt !== null) {
       throw new ConflictException({
         error: "PRODUCT_UNAVAILABLE",
         message: "Product is not currently available.",
@@ -586,7 +592,7 @@ export class PublicMenuService {
       }
     });
 
-    if (products.length !== productSlugs.length) {
+    if (products.length !== productSlugs.length || products.some(product => !acceptsOrders(product))) {
       throw new BadRequestException("One or more products are unavailable");
     }
     if (products.some((product) => product.basePrice === null)) {
@@ -753,6 +759,7 @@ export class PublicMenuService {
         ...(branchId ? { branches: { some: { id: branchId, isActive: true, deletedAt: null } } } : {})
       },
       include: {
+        market: { select: {code:true} },
         branches: {
           where: { isActive: true, deletedAt: null },
           orderBy: { createdAt: "asc" },
@@ -889,6 +896,8 @@ export class PublicMenuService {
       slug: product.slug,
       name: product.name,
       description: product.description,
+      ...(!acceptsOrders(product) ? {blocked: true,
+        ...(product.isAvailable && product.unavailableUntil ? {pauseUntil: product.unavailableUntil.toISOString()} : {})} : {}),
       basePrice: product.basePrice === null ? null : Number(product.basePrice),
       basePriceExact: product.basePrice === null ? null : product.basePrice.toString(),
       currency,
@@ -940,7 +949,8 @@ export class PublicMenuService {
     categories: readonly { slug: string }[],
     features: Array<{ key: string; enabled: boolean }>,
     currency: string,
-    capabilityEnabled: boolean, marketId: string | null, branchId?: string
+    capabilityEnabled: boolean, marketId: string | null, branchId?: string,
+    onDeadline?: (value:string) => void
   ) {
     const definitions = await libraryForProducts(this.prisma, marketId, products);
     const catalog = capabilityEnabled
@@ -950,7 +960,16 @@ export class PublicMenuService {
         })
       : null;
 
+    const now = Date.now();
+    let earliest = Infinity;
+    for (const row of catalog?.products.values() ?? products) {
+      if (row.isAvailable && row.unavailableUntil && row.unavailableUntil.getTime() > now)
+        earliest = Math.min(earliest, row.unavailableUntil.getTime());
+    }
+    if (Number.isFinite(earliest)) onDeadline?.(new Date(earliest).toISOString());
+
     const visible = products.flatMap((stored) => {
+      if (isUnpricedNetworkSetup(stored.configurationTree)) return [];
       const product = hasLibraryLinks(stored) ? {...stored, ingredients:projectLibrary(stored.ingredients,definitions,false,"public"),
         nutrition:projectLibrary(stored.nutrition,definitions,true,"public")} : stored;
       const legacy = product.configurationVersion === 0 && product.configurationTree === null;
@@ -964,10 +983,14 @@ export class PublicMenuService {
       const configuration = resolveProductFromCatalog(owner, catalog);
       if (!configuration) return [];
 
+      const blockedLinks = configuration.linkedProducts.filter(link=>!link.orderable).map(link=>link.productId).sort();
       return [{
         ...this.serializeProduct(product, features, currency),
+        ...(blockedLinks.length ? {dependencyStatus:hashStatus("sha256").update(JSON.stringify(blockedLinks)).digest("hex").slice(0,24)} : {}),
         basePrice: null,
         price: configuration.minimumPrice,
+        ...(!configuration.orderable ? {blocked:true} : {}),
+        ...(configuration.issues.some(issue => issue.code !== "PRODUCT_UNAVAILABLE") || !configuration.minimumPrice ? {forecastBlocked:true} : {}),
         productConfiguration: this.configurationSummary(configuration)
       }];
     });
@@ -1007,6 +1030,7 @@ export class PublicMenuService {
         configurationVersion: true,
         isActive: true,
         isAvailable: true,
+        unavailableUntil: true,
         deletedAt: true
       }
     });

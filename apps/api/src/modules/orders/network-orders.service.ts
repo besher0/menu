@@ -171,10 +171,10 @@ export class NetworkOrdersService {
       SELECT "id" FROM "Product" WHERE "restaurantId" = ${restaurantId} ORDER BY "id" FOR SHARE
     `;
     const products = await transaction.product.findMany({
-      where: { restaurantId },
+      where: { restaurantId, allBranches: true },
       select: {
         id: true, restaurantId: true, currency: true, slug: true, name: true, basePrice: true, configurationTree: true,
-        configurationVersion: true, isActive: true, isAvailable: true, deletedAt: true
+        configurationVersion: true, isActive: true, isAvailable: true, unavailableUntil: true, deletedAt: true
       }
     });
     return products;

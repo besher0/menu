@@ -57,6 +57,11 @@ export class ProductsController {
     return this.productsService.create(request.restaurant!.id, dto, request.user?.role === "SUPER_ADMIN");
   }
 
+  @Get("availability/clock")
+  availabilityClock(@Req() request: AppRequest) {
+    return this.productsService.availabilityClock(request.restaurant!.id);
+  }
+
   @Get("import/template")
   @UseGuards(ExcelAccessGuard)
   importTemplate(@Req() request: AppRequest) {

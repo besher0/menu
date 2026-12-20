@@ -2296,7 +2296,7 @@ html:has(.public-splash[open]) {
   grid-row: 1;
   justify-items: start;
   min-width: 0;
-  padding: 10px 8px 10px 58px;
+  padding: 10px 8px 10px var(--row-reserve,10px);
   text-align: right;
 }
 .public-screen[dir="ltr"] .menu-product-row .menu-product-copy { direction: ltr; text-align: left; }
@@ -2388,7 +2388,7 @@ html:has(.public-splash[open]) {
 .menu-product-row.card-horizontal-contained .menu-product-copy {
   align-content: center;
   gap: 3px;
-  padding: 0 0 0 40px;
+  padding: 0 0 0 var(--row-reserve,0px);
 }
 
 .menu-product-row.card-horizontal-contained b {
@@ -5854,3 +5854,59 @@ body {
 }
 
 
+
+/* Availability changes individual visual layers only. Quantity controls are
+   anchored on the physical left in both layouts (10px + 18px + 12px). */
+.menu-product-row:has(.menu-product-quantity) { --row-reserve:40px }
+.menu-product-row .menu-product-copy { grid-template-columns:minmax(0,1fr) }
+.menu-product-row .menu-product-copy p { display:block; white-space:nowrap; text-overflow:ellipsis }
+.public-screen[dir=ltr] .menu-product-copy p { direction:ltr; text-align:left }
+[data-blocked=true] :is(.menu-product-image-link,.category-spotlight-open,.vertigo-related-image),
+:is(.rail-product,.wide-product,.vertigo-feature-card)[data-blocked=true] img { opacity:.55 }
+[data-blocked=true] :is(b,.product-price) { opacity:.75 }
+.availability-line { display:flex;align-items:center;gap:3px 8px;flex-wrap:wrap;max-width:100%;min-width:0 }
+.availability-line .product-price { white-space:normal;flex-wrap:wrap }
+.availability-line .product-price span { overflow-wrap:anywhere;white-space:normal;overflow:visible;text-overflow:clip }
+.menu-product-card .availability-line { justify-content:center }
+.public-screen i.availability-badge {
+  display:inline-flex;align-items:center;justify-content:center;gap:4px;
+  max-width:100%;color:#93241f;background:#ffe2e2;padding:4px 7px;border-radius:7px;
+  font-family:inherit;font-weight:700;font-style:normal;
+  font-size:11px;line-height:1.35;text-align:center;white-space:normal;vertical-align:middle
+}
+.public-screen .availability-badge svg { flex:none }
+.public-screen i.availability-badge[data-paused=true] { color:#8c410a;background:#ffead0 }
+.public-screen button.availability-notice {
+  display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:5px 12px;
+  background:transparent;border:0;width:100%;padding:8px;color:inherit;font:inherit;opacity:1;cursor:default
+}
+.availability-notice time { font-size:13px;font-weight:600 }
+.public-screen .availability-footer { display:flex;align-items:center;justify-content:center }
+.rail-product[data-blocked] :is(b,.rail-price) { padding-left:0 }
+.public-screen :is(.rail-product,.wide-product,.vertigo-related-card,.menu-product-card) i.availability-badge {
+  font-size:10px;padding:3px 5px;line-height:1.25
+}
+.rail-product[data-blocked] i.availability-badge,.wide-product[data-blocked] i.availability-badge {
+  position:absolute;inset:auto 5px auto auto;top:6px;max-width:calc(100% - 10px);z-index:1
+}
+.rail-product[data-blocked] .rail-product-badge { display:none }
+
+.menu-product-row[data-blocked] .menu-product-copy { gap:2px; padding-block:2px }
+.menu-product-row[data-blocked] .availability-line { row-gap:0 }
+.menu-product-row[data-blocked] i.availability-badge { padding-block:3px;line-height:1.2 }
+.menu-product-card[data-blocked] i.availability-badge {
+  position:absolute; inset-block-start:7px; inset-inline-start:7px; max-width:calc(100% - 14px)
+}
+
+.public-screen[dir=ltr] .menu-product-row[data-blocked] i.availability-badge { padding-block:2px;line-height:1.13 }
+.menu-product-card[data-blocked] .availability-line .product-price { column-gap:2px }
+
+.public-screen .cart-page-item > .availability-review {
+  grid-column:1/-1; display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+  padding-block:8px; justify-content:space-between; direction:rtl
+}
+.public-screen[dir=ltr] .cart-page-item > .availability-review { direction:ltr }
+.availability-review button { font:inherit; border:0; color:inherit; background:none; text-decoration:underline; padding:6px }
+.cart-page:has(.availability-review) .cart-whatsapp:disabled { cursor:not-allowed; opacity:.5 }
+.public-page[data-restaurant-shell]:has(>p[role=status]) { flex-wrap:wrap; align-content:start }
+.public-page[data-restaurant-shell]>p[role=status] { width:100%; margin:0; padding:6px 12px; text-align:center; font-size:12px }

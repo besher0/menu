@@ -239,6 +239,7 @@ model Product {
   currency                  String                           @default("ل.س")
   isActive                  Boolean                          @default(true)
   isAvailable               Boolean                          @default(true)
+  unavailableUntil          DateTime?                        @db.Timestamptz(3)
   isFeatured                Boolean                          @default(false)
   isNew                     Boolean                          @default(false)
   isPopular                 Boolean                          @default(false)

@@ -1,3 +1,4 @@
+import {operation, operationUpdate} from "./availability";
 import { setTimeout as delay } from "node:timers/promises";
 import { libraryForProducts, projectLibrary } from "./market-library";
 import { resolveBranchAssignment } from "./product-branch-assignment";
@@ -45,7 +46,7 @@ export class ProductEditorService {
     if (!restaurant) throw new NotFoundException("Restaurant not found");
     const definitions = await libraryForProducts(tx, restaurant.marketId, [row]);
     return {
-      id, currency: restaurant.currency, editVersion: row.editVersion,
+      id, currency: restaurant.currency, editVersion: row.editVersion, operation: operation(row),
       configurationVersion: row.configurationVersion,
       primaryImageId: row.images[0]?.id ?? null,
       product: this.fields({...row, ingredients:projectLibrary(row.ingredients,definitions,false,"editor") ?? null, nutrition:projectLibrary(row.nutrition,definitions,true,"editor") ?? null}),
@@ -127,7 +128,9 @@ export class ProductEditorService {
             if (nutrition.details === undefined) delete nutrition.items;
             nutrition.details = details;
           }
+          const control = operationUpdate(input.availability, input.configuration ?? existing?.configurationTree);
           const data = {
+            ...control,
             ...(branchAssignment ? {
               allBranches: branchAssignment.allBranches
             } : {}),
@@ -149,7 +152,7 @@ export class ProductEditorService {
               ...(input.configuration ? { configurationTree: json(input.configuration),
                 configurationVersion: input.configuration.revision,
                 basePrice: p.basePrice === null ? null : new Prisma.Decimal(p.basePrice) } : {}),
-              ...(hasConfiguration ? { isAvailable: false } : {}) } });
+              ...(hasConfiguration && !input.availability?.state ? { isAvailable: false } : {}) } });
           } else {
             const updated = await tx.product.updateMany({
               where: { id, restaurantId, deletedAt: null, editVersion: input.expectedProductVersion,

@@ -17,6 +17,11 @@ const meaningful = (p: ProductEditorFields) => ({
 export function matchesSavedEditor(result: ProductEditorAggregate, input: SaveProductEditor) {
   if (result.editVersion !== input.expectedProductVersion + 1 ||
     productEditorFingerprint(meaningful(result.product)) !== productEditorFingerprint(meaningful(input.product))) return false;
+  if (input.availability) {
+    const { visible, state, until } = input.availability, op = result.operation;
+    if (!op || (visible !== undefined && op.visible !== visible) ||
+        (state && (op.enabled !== (state !== "UNAVAILABLE") || op.until !== (until ?? null)))) return false;
+  }
   if (input.advancedMedia && productEditorFingerprint(input.advancedMedia) !== productEditorFingerprint(result.advancedMedia)) return false;
   if (input.configuration) {
     const { revision: a, ...left } = input.configuration;

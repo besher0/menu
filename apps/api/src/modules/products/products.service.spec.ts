@@ -68,7 +68,7 @@ describe("ProductsService product-configuration compatibility", () => {
       basePrice: null,
       configurationTree: { schemaVersion: 1 },
       configurationVersion: 1,
-      isAvailable: false
+      isAvailable: false, editVersion: 3
     };
     const prisma = {
       product: {
@@ -81,8 +81,8 @@ describe("ProductsService product-configuration compatibility", () => {
     await expect(service.updatePrice("restaurant-1", "configured", 0, 0)).rejects.toBeInstanceOf(ConflictException);
     await service.toggleAvailability("restaurant-1", "configured");
     expect(prisma.product.update).toHaveBeenCalledWith({
-      where: { id: "configured" },
-      data: { isAvailable: true }
+      where: { id: "configured", restaurantId:"restaurant-1", deletedAt:null, editVersion:3, isAvailable:false, unavailableUntil:null },
+      data: { isAvailable: true, unavailableUntil:null }
     });
   });
 

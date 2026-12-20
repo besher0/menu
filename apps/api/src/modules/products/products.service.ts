@@ -1,3 +1,5 @@
+import {operation, acceptsOrders} from "./availability";
+import {marketTimeZone} from "../../common/market-time-zone";
 import { hasLibraryLinks, libraryForProducts, projectLibrary } from "./market-library";
 import { resolveBranchAssignment } from "./product-branch-assignment";
 import { productReviewWhere } from "./product-review-filter";
@@ -29,14 +31,21 @@ export class ProductsService {
     @Inject(ConfigService) private readonly config: ConfigService
   ) {}
 
+  async availabilityClock(restaurantId: string) {
+    const r = await this.prisma.restaurant.findFirstOrThrow({where:{id:restaurantId,deletedAt:null},
+      select:{country:true,currency:true,market:{select:{code:true}}}});
+    return {zone: marketTimeZone(r.market?.code ?? r.country,r.currency), now: Date.now()};
+  }
+
   private listWhere(restaurantId: string, query: ListProductsQueryDto): Prisma.ProductWhereInput {
     return {
       restaurantId,
       deletedAt: null,
-      ...productReviewWhere(query.review),
+      AND: [productReviewWhere(query.review),
+        query.availability === "available" ? {isAvailable:true, OR:[{unavailableUntil:null},{unavailableUntil:{lte:new Date()}}]} :
+        query.availability === "unavailable" ? productReviewWhere("unavailable") : {}],
       ...(query.categoryId ? { categoryId: query.categoryId } : {}),
-      ...(query.availability === "available" ? { isAvailable: true } : {}),
-      ...(query.availability === "unavailable" ? { isAvailable: false } : {}),
+
       ...(query.search
         ? {
             OR: [
@@ -80,7 +89,7 @@ export class ProductsService {
     const rows = await this.prisma.product.findMany({
       where,
       orderBy: [...this.productOrderBy(query.sort), { id: "asc" }],
-      select: { id: true, slug: true, name: true, isAvailable: true, configurationVersion: true },
+      select: { id: true, slug: true, name: true, isAvailable: true, unavailableUntil: true, configurationVersion: true },
       skip: (page - 1) * limit,
       take: limit + 1
     });
@@ -88,8 +97,8 @@ export class ProductsService {
     // Only a multi-page selector needs a count to schedule the remaining batches.
     const total = page === 1 ? (hasMore ? await this.prisma.product.count({ where }) : rows.length) : undefined;
     return {
-      data: rows.slice(0, limit).map(({ id, slug, name, isAvailable, configurationVersion }) => ({
-        id, slug, name, isAvailable, configurationMode: configurationVersion > 0 ? "NETWORK" : "LEGACY"
+      data: rows.slice(0, limit).map(({ id, slug, name, isAvailable, unavailableUntil, configurationVersion }) => ({
+        id, slug, name, isAvailable: acceptsOrders({isAvailable,unavailableUntil}), configurationMode: configurationVersion > 0 ? "NETWORK" : "LEGACY"
       })),
       meta: { page, limit, hasMore, ...(total === undefined ? {} : { total }) }
     };
@@ -140,7 +149,7 @@ export class ProductsService {
       const [catalogProducts, currency, capabilityEnabled] = await Promise.all([
         this.prisma.product.findMany({ where: { restaurantId, deletedAt: null }, select: {
           id:true,restaurantId:true,currency:true,slug:true,name:true,basePrice:true,
-          configurationTree:true,configurationVersion:true,isActive:true,isAvailable:true,deletedAt:true
+          configurationTree:true,configurationVersion:true,isActive:true,isAvailable:true,unavailableUntil:true,deletedAt:true
         } }), this.restaurantCurrency(restaurantId), this.featureFlags.canUseAssignedFeature(restaurantId,"PRODUCT_CONFIGURATION")
       ]);
       const catalog = preparePublicConfigurationCatalog({restaurantId,currency,capabilityEnabled,catalogProducts});
@@ -148,7 +157,9 @@ export class ProductsService {
         const record = catalog.products.get(product.id);
         const result = record ? resolveProductFromCatalog(record,catalog) : null;
         if (result) {
-          configurationPrices.set(product.id,{minimumPrice:result.minimumPrice,priceDisplay:result.priceDisplay});
+          configurationPrices.set(product.id,result.orderable
+            ? {minimumPrice:result.minimumPrice,priceDisplay:result.priceDisplay}
+            : {minimumPrice:null,priceDisplay:"UNAVAILABLE"});
           // Reuse the engine's Base decision, including ORIGINAL/CUSTOM resolved sizes.
           const minimum=catalog.minimums.get(product.id)??calculateMinimumPriceV2(result.configuration,catalog.context);
           configurationBaseEditable.set(product.id,result.configuration.basePrice!==null && product.basePrice!==null && minimum.orderable && !minimum.baseIgnored);
@@ -545,7 +556,7 @@ export class ProductsService {
       throw new NotFoundException("Product not found");
     }
 
-    if (!product.isAvailable && isUnpricedNetworkSetup(product.configurationTree)) {
+    if (!acceptsOrders(product) && isUnpricedNetworkSetup(product.configurationTree)) {
       throw new ConflictException({
         statusCode: 409,
         error: "PRODUCT_CONFIGURATION_SETUP_INCOMPLETE",
@@ -554,8 +565,9 @@ export class ProductsService {
     }
 
     await this.prisma.product.update({
-      where: { id },
-      data: { isAvailable: !product.isAvailable }
+      where: { id, restaurantId, editVersion:product.editVersion, deletedAt:null,
+        isAvailable:product.isAvailable, unavailableUntil:product.unavailableUntil ?? null },
+      data: { isAvailable: !acceptsOrders(product), unavailableUntil:null }
     });
     return this.findOne(restaurantId, id);
   }
@@ -771,7 +783,7 @@ export class ProductsService {
       ),
       currency: product.currency,
       isActive: product.isActive,
-      isAvailable: product.isAvailable,
+      isAvailable: acceptsOrders(product), operation: operation(product),
       isFeatured: product.isFeatured,
       isNew: product.isNew,
       isPopular: product.isPopular,

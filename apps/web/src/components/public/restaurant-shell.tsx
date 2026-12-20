@@ -68,8 +68,16 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
     let cancelled = false, busy = false, lastAttempt = Date.now();
     let activeRequest: AbortController | null = null;
     let validated: { snapshot: PublicMenuData; etag: string } | undefined;
-    async function refresh() {
-      if (cancelled || busy || document.visibilityState !== "visible" || !navigator.onLine || Date.now() - lastAttempt < freshnessMs) return;
+    let expiry: number | undefined;
+    function schedule(value:PublicMenuData) {
+      window.clearTimeout(expiry);
+      if(!value.nextAvailabilityAt) return;
+      const wait=Date.parse(value.nextAvailabilityAt)-Date.now();
+      if(wait>0) expiry=window.setTimeout(()=>void refresh(true), Math.min(wait+100,2147483647));
+    }
+    schedule(snapshotRef.current);
+    async function refresh(force=false) {
+      if (cancelled || busy || document.visibilityState !== "visible" || !navigator.onLine || (!force && Date.now() - lastAttempt < freshnessMs)) return;
       busy = true; lastAttempt = Date.now();
       const controller = new AbortController(); activeRequest = controller;
       const timeout = window.setTimeout(() => controller.abort(), 10_000);
@@ -92,6 +100,7 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
         // Preserve object identity and avoid a catalog render/notification for
         // an unchanged public representation. This is NOT a dependency revision:
         // configuration caches are invalidated even when summaries are identical.
+        schedule(value);
         const compareStart = observation ? performance.now() : 0;
         const unchanged = value === snapshotRef.current || JSON.stringify(value) === JSON.stringify(snapshotRef.current);
         // Bind the validator to the exact representation the shell will retain.
@@ -100,7 +109,25 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
         if (unchanged) {
           deferred.current = null; configurations.clear(); setStatus("ready"); return;
         }
-        if (held.current) { deferred.current = value; configurations.clear(); setStatus("pending"); }
+        if (held.current && snapshotScope(current)===snapshotScope(value)) {
+          deferred.current=value;
+          configurations.clear();
+          // Hold prices, presentation and draft identity. Never freeze ordering restrictions.
+          const latest=new Map(value.products.map(p=>[p.id,p]));
+          let changed=false;
+          const products=current.products.map(p=>{
+            const fresh=latest.get(p.id);
+            const blocked=fresh && fresh.slug===p.slug ? fresh.blocked : true;
+            if(blocked===p.blocked && p.pauseUntil===fresh?.pauseUntil &&
+              p.dependencyStatus===fresh?.dependencyStatus && p.forecastBlocked===fresh?.forecastBlocked) return p;
+            changed=true;
+            return {...p,blocked,pauseUntil:fresh?.pauseUntil,forecastBlocked:fresh?.forecastBlocked,
+              dependencyStatus:fresh?.dependencyStatus,productConfiguration:fresh?.productConfiguration ?? p.productConfiguration};
+          });
+          if(changed) setSnapshot({...current, products, availabilityZone:value.availabilityZone,
+            nextAvailabilityAt:value.nextAvailabilityAt});
+          setStatus(changed ? "ready" : "pending");
+        }
         else applySnapshot(value);
       } catch (error) {
         if (!cancelled) {
@@ -116,12 +143,13 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
     }
     const offline = () => setStatus(current => current === "unavailable" || current === "scope-changed" ? current : "stale");
     const timer = window.setInterval(() => void refresh(), freshnessMs);
-    window.addEventListener("focus", refresh); window.addEventListener("online", refresh);
-    window.addEventListener("offline", offline); document.addEventListener("visibilitychange", refresh);
+    const resume=()=>void refresh(Date.now()-lastAttempt>1500);
+    window.addEventListener("focus", resume); window.addEventListener("online", resume);
+    window.addEventListener("offline", offline); document.addEventListener("visibilitychange", resume);
     return () => {
       cancelled = true; alive.current = false; activeRequest?.abort(); window.clearInterval(timer); configurations.clear();
-      window.removeEventListener("focus", refresh); window.removeEventListener("online", refresh);
-      window.removeEventListener("offline", offline); document.removeEventListener("visibilitychange", refresh);
+      window.clearTimeout(expiry); window.removeEventListener("focus", resume); window.removeEventListener("online", resume);
+      window.removeEventListener("offline", offline); document.removeEventListener("visibilitychange", resume);
     };
   }, [tenant, configurations, applySnapshot, branchId]);
 
