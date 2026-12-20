@@ -172,7 +172,7 @@ export class PublicMenuService {
   }
 
   async menu(restaurantSlug: string, _userAgent?: string | string[], _trackView = false, branchId?: string) {
-    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId, { iconUsages: { select: iconUsageSelect } });
+    const restaurant = await this.findPublicRestaurant(restaurantSlug, branchId, { iconUsages: { select: iconUsageSelect } }, true);
 
     // Reads (including metadata/prefetch/legacy track=1) never record a view.
     // The visible client sends an independently acknowledged, idempotent event.
@@ -748,7 +748,8 @@ export class PublicMenuService {
   private async findPublicRestaurant<T extends Prisma.CategoryInclude>(
     restaurantSlug: string,
     branchId: string | undefined,
-    categoryInclude: T
+    categoryInclude: T,
+    includeMarketCode = false
   ) {
     if (branchId !== undefined && (typeof branchId !== "string" || !branchId.trim() || branchId.length > 128)) {
       throw new NotFoundException("Branch not found");
@@ -759,7 +760,8 @@ export class PublicMenuService {
         ...(branchId ? { branches: { some: { id: branchId, isActive: true, deletedAt: null } } } : {})
       },
       include: {
-        market: { select: {code:true} },
+        // Only the menu returns the time zone for scheduled availability.
+        market: includeMarketCode ? { select: { code: true } } : false,
         branches: {
           where: { isActive: true, deletedAt: null },
           orderBy: { createdAt: "asc" },
