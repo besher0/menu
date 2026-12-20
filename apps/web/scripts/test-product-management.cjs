@@ -115,9 +115,31 @@ async function main(){
   await page.locator('.product-order-grip:not(:disabled)').first().waitFor();assert.equal((await order())[0],originalOrder[1]);const refreshed=await request('/dashboard/products?sort=sortOrder&limit=1000');assert(refreshed.data.findIndex(x=>x.id===originalOrder[1])<refreshed.data.findIndex(x=>x.id===originalOrder[0]));
   note('second→first upward pointer drag displaces first before release and persists after release');
   const before=await order();assert(before.length>=2);const grip=body.locator('.product-order-grip').first();assert(await grip.isEnabled());const reordered=page.waitForResponse(r=>r.url().endsWith('/dashboard/products/reorder')&&r.request().method()==='PATCH');await grip.press('Alt+ArrowDown');assert((await reordered).ok());await page.waitForFunction(id=>document.querySelector('.product-table tbody tr').dataset.productRow===id,before[1]);
-  const stable=await order(),handle=body.locator('.product-order-grip').first();await handle.scrollIntoViewIfNeeded();let box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y+box.height/2+65,{steps:5});await page.keyboard.press('Escape');await page.mouse.up();assert.deepEqual(await order(),stable);
-  const dropped=page.waitForResponse(r=>r.url().endsWith('/dashboard/products/reorder')&&r.request().method()==='PATCH');box=await handle.boundingBox();await page.mouse.move(box.x+box.width/2,box.y+box.height/2);await page.mouse.down();await page.mouse.move(box.x+box.width/2,box.y+box.height/2+65,{steps:5});await page.mouse.up();assert((await dropped).ok());await page.waitForFunction(id=>document.querySelector('.product-table tbody tr').dataset.productRow===id,stable[1]);
-  await page.setViewportSize({width:390,height:1000});const touchHandle=body.locator('.product-order-grip').first();await touchHandle.scrollIntoViewIfNeeded();box=await touchHandle.boundingBox();const touchBefore=await order();assert.equal(await touchHandle.evaluate(e=>getComputedStyle(e).touchAction),'none');await touchHandle.dispatchEvent('pointerdown',{pointerType:'touch',pointerId:19,button:0,clientX:box.x+10,clientY:box.y+10});await page.evaluate(point=>{window.dispatchEvent(new PointerEvent('pointermove',{pointerType:'touch',pointerId:19,button:0,clientX:point.x+10,clientY:point.y+75}));window.dispatchEvent(new PointerEvent('pointercancel',{pointerType:'touch',pointerId:19,button:0}))},box);assert.deepEqual(await order(),touchBefore);
+  // The row height depends on the availability controls. Cross the next row's
+  // midpoint and verify the live order before cancelling or committing the drag.
+  const stable=await order(),handle=body.locator('.product-order-grip').first();
+  async function dragFirstDown(){
+   await handle.scrollIntoViewIfNeeded();
+   const box=await handle.boundingBox(),next=await body.locator('tr').nth(1).boundingBox();
+   const x=box.x+box.width/2;
+   await page.mouse.move(x,box.y+box.height/2);
+   await page.mouse.down();
+   await page.mouse.move(x,next.y+next.height*0.75,{steps:5});
+   assert.equal((await order())[0],stable[1]);
+  }
+  await dragFirstDown();await page.keyboard.press('Escape');await page.mouse.up();assert.deepEqual(await order(),stable);
+  await dragFirstDown();
+  const dropped=page.waitForResponse(r=>r.url().endsWith('/dashboard/products/reorder')&&r.request().method()==='PATCH');
+  await page.mouse.up();assert((await dropped).ok());await page.waitForFunction(id=>document.querySelector('.product-table tbody tr').dataset.productRow===id,stable[1]);
+  await page.setViewportSize({width:390,height:1000});
+  const touchHandle=body.locator('.product-order-grip').first();await touchHandle.scrollIntoViewIfNeeded();
+  const box=await touchHandle.boundingBox(),nextRow=await body.locator('tr').nth(1).boundingBox();
+  const touchBefore=await order();assert.equal(await touchHandle.evaluate(e=>getComputedStyle(e).touchAction),'none');
+  await touchHandle.dispatchEvent('pointerdown',{pointerType:'touch',pointerId:19,button:0,clientX:box.x+10,clientY:box.y+10});
+  await page.evaluate(point=>window.dispatchEvent(new PointerEvent('pointermove',{pointerType:'touch',pointerId:19,button:0,clientX:point.x,clientY:point.y})),{x:box.x+10,y:nextRow.y+nextRow.height*0.75});
+  assert.equal((await order())[0],touchBefore[1]);
+  await page.evaluate(()=>window.dispatchEvent(new PointerEvent('pointercancel',{pointerType:'touch',pointerId:19,button:0})));
+  assert.deepEqual(await order(),touchBefore);
   await page.screenshot({path:path.join(out,'partial-reorder-390.png')});assert(await page.locator('[data-product-row]').count()<total);const after=await request('/dashboard/products?sort=sortOrder&limit=1000');const movedCategory=snapshot.data.find(x=>x.id===before[0]).category.id;assert.deepEqual(after.data.filter(x=>x.category?.id!==movedCategory).map(x=>[x.id,x.sortOrder]),snapshot.data.filter(x=>x.category?.id!==movedCategory).map(x=>[x.id,x.sortOrder]));const hidden=snapshot.data.filter(x=>x.category?.id===movedCategory&&!before.includes(x.id)).map(x=>x.id);assert.deepEqual(after.data.filter(x=>hidden.includes(x.id)).map(x=>x.id),hidden);note('partial-catalog ordering: real keyboard and mouse-drop saves, Escape and mobile touch-pointer cancellation preserve rows');await context.close();
  }
  for(const width of [1440,430,390,360]){
