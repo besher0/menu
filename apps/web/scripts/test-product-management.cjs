@@ -42,8 +42,26 @@ async function main(){
  for(const width of [1440,1280,430,390,360]){
   const {context,page}=await createPage(width);currentPage=page;page.on('request',r=>{if(r.url().includes('/api/dashboard/products?'))traffic.push({type:'request',url:r.url(),time:Date.now()})});page.on('response',async r=>{if(r.url().includes('/api/dashboard/products?')){try{const d=(await r.json()).data;traffic.push({type:'response',url:r.url(),meta:d?.meta,ids:d?.data?.map(x=>x.id),time:Date.now()})}catch{}}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin+'/dashboard/products',{waitUntil:'domcontentloaded'});const management=page.getByRole('region',{name:'إدارة الأصناف',exact:true});await management.waitFor();
-  await management.getByRole('link',{name:'إضافة صنف',exact:true}).waitFor();assert.equal(await management.getByText('عرض المزيد',{exact:true}).count(),0);assert.equal(await management.getByText('استيراد من Excel',{exact:true}).count(),0);assert.equal(await management.getByText('التوفر والتشغيل',{exact:true}).count(),0);
+  await management.getByRole('link',{name:'إضافة صنف',exact:true}).waitFor();assert.equal(await management.getByText('عرض المزيد',{exact:true}).count(),0);assert.equal(await management.getByText('استيراد من Excel',{exact:true}).count(),0);
+  const availabilityTitle='التوفر والتشغيل';
+  const labels=management.getByText(availabilityTitle,{exact:true});
+  // AV1 adds one column per table. Compact controls must never repeat its heading.
+  assert.equal(await labels.evaluateAll(nodes=>nodes.filter(n=>!n.matches('.product-table table > thead > tr > th')).length),0);
   const search=page.getByRole('textbox',{name:'ابحث عن صنف',exact:true});await searchFor(page,search,'QA Catalog50');await waitCount(page,20);
+  const tables=management.locator('.product-table table');
+  assert.ok(await tables.count()>0);
+  for(const table of await tables.all()){
+   assert.equal(await table.locator('thead').getByText(availabilityTitle,{exact:true}).count(),1);
+  }
+  assert.equal(await labels.count(),await tables.count());
+  const controls=await management.locator('[data-product-row]').evaluateAll(rows=>rows.map(row=>{
+   const groups=row.querySelectorAll('section[aria-label^="التوفر والتشغيل "]');
+   const buttons=Array.from(row.querySelectorAll('section[aria-label^="التوفر والتشغيل "] button'));
+   return [groups.length,...buttons.filter(b=>b.hasAttribute('aria-pressed')).map(b=>b.textContent.trim()),
+    buttons.filter(b=>/^(إظهار|إخفاء)$/.test(b.textContent.trim())).length];
+  }));
+  assert.ok(controls.length>=20);
+  for(const rowControls of controls)assert.deepEqual(rowControls,[1,'غير متاح','غير متاح مؤقتاً',1]);
   await search.blur();let prior=[];for(const n of [40,50]){await page.mouse.move(width-30,800);await page.mouse.wheel(0,1600);await page.locator('[data-product-pagination-sentinel]').evaluate(e=>e.scrollIntoView({block:'end'}));fs.writeFileSync(path.join(out,'immediate-scroll.json'),JSON.stringify(await page.evaluate(()=>{const before=scrollY;window.scrollTo({top:document.documentElement.scrollHeight,behavior:'instant'});document.documentElement.scrollTop=document.documentElement.scrollHeight;return{before,after:scrollY,scrollTop:document.documentElement.scrollTop,focus:document.activeElement.outerHTML.slice(0,200),overflow:getComputedStyle(document.documentElement).overflow}}),null,2));await waitCount(page,n);const ids=await page.locator('[data-product-row]').evaluateAll(xs=>xs.map(x=>x.dataset.productRow));assert.deepEqual(ids.slice(0,prior.length),prior);prior=ids;assert.equal(new Set(ids).size,ids.length);assert(ids.length>=n)}
   await page.getByText('نهاية الأصناف',{exact:true}).waitFor();await page.screenshot({path:path.join(out,'list-50-'+width+'.png')});note(width+' 50-item automatic pagination 20/40/50, stable rows and end-of-results');
   if(process.env.V62_REFERENCE_HTML)await require('./compare-product-management.cjs')(page,width,out);
