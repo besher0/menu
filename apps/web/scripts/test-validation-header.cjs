@@ -28,9 +28,14 @@ module.exports=async function({origin,api,out,executable,note,cartKey}){
     const a=await control.boundingBox(),l=await logo.boundingBox();assert.equal(a.width,route===''?44:42);assert.equal(a.height,route===''?44:42);assert.equal(l.width,44);assert.equal(l.height,44);assert(Math.abs(a.y+a.height/2-l.y-l.height/2)<1);const screen=await page.locator('.public-screen').boundingBox();assert.equal(a.y-screen.y,route===''?12:13);assert.equal(l.y-screen.y,12);
     const shell=await page.locator('.public-screen').getAttribute('dir');assert.equal(shell,lang==='ar'?'rtl':'ltr');assert(lang==='ar'?a.x>l.x:a.x<l.x);
     if(route!=='')assert.equal(await control.locator('.public-back-icon').evaluate(e=>getComputedStyle(e).display),'block');
+    const checkDeferred=route==='/cart' && width===390;
+    if(checkDeferred) await checkSilentRefresh(page, origin, l.y);
     const saved=await page.evaluate(key=>({cart:localStorage.getItem(key),language:localStorage.getItem('language:ordering-restaurant')}),cartKey);
     await page.evaluate(()=>window.__headerNavigationMarker='retained');await logo.click();await page.waitForURL(home);assert.equal(await page.evaluate(()=>window.__headerNavigationMarker),'retained');
     assert.deepEqual(await page.evaluate(key=>({cart:localStorage.getItem(key),language:localStorage.getItem('language:ordering-restaurant')}),cartKey),saved);
+    if(checkDeferred) {
+     await page.waitForFunction(()=>document.querySelector('meta[name="description"]')?.content.includes('Deferred QA'));
+    }
     measurements.push({route,control:a,logo:l});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
    }
    await page.screenshot({path:path.join(out,'header-home-'+lang+'-'+width+'.png')});note(width+' '+lang+' shared header geometry across home/menu/Legacy/Network/cart and logo SPA navigation preserves storage',{measurements});
@@ -38,3 +43,29 @@ module.exports=async function({origin,api,out,executable,note,cartKey}){
   assert.deepEqual(errors,[]);note(width+' language pill fixed geometry, AR/EN order, real intermediate animation, keyboard, reduced motion and drawer direction',{shape,motion});await context.close();
  }}finally{await browser.close()}
 };
+
+// A real refresh changes only the display name. The cart holds that change
+// until SPA navigation releases the snapshot. Other status alerts still work.
+async function checkSilentRefresh(page, origin, top) {
+ const shell=page.locator('[data-restaurant-shell]');
+ const stale=shell.getByText(/Menu refresh unavailable/);
+ await page.evaluate(()=>window.dispatchEvent(new Event('offline')));
+ await stale.waitFor();
+ const menu=url=>url.origin===origin && url.pathname==='/api/public/menus/ordering-restaurant' && url.searchParams.get('track')==='0';
+ await page.route(menu,async route=>{
+  const response=await route.fetch();
+  const body=await response.json();
+  (body.data??body).restaurant.name='Deferred QA';
+  await route.fulfill({response,json:body});
+ },{times:1});
+ // The shell ignores focus during the first 1500 ms after a refresh.
+ await page.waitForTimeout(1600);
+ const refreshed=page.waitForResponse(response=>menu(new URL(response.url())) && response.ok());
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await refreshed;
+ await stale.waitFor({state:'detached'});
+ assert.equal(await shell.locator(':scope > [role="status"]').count(),0);
+ assert.doesNotMatch(await shell.textContent(),/توجد بيانات أحدث|Updated menu available/i);
+ assert.doesNotMatch(await page.locator('meta[name="description"]').getAttribute('content'),/Deferred QA/);
+ assert.equal((await shell.locator('.public-header-logo:visible').boundingBox()).y,top);
+}

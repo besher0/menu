@@ -235,7 +235,6 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
         container.current?.querySelector("main[data-route-focus]:focus")?.removeAttribute("data-route-focus");
       }}>
       {status === "stale" ? <p role="status">تعذر تحديث المنيو؛ الأسعار والتوفر تُراجع عند الطلب. / Menu refresh unavailable; prices are verified at checkout.</p> : null}
-      {status === "pending" ? <p role="status">توجد بيانات أحدث؛ ستُعرض بعد مغادرة التكوين أو السلة. / Updated menu available after leaving the configuration or cart.</p> : null}
       <PublicMenuClient data={snapshot} view={route.view} productSlug={route.productSlug} initialUseSubdomainRoutes={shortRoutes} />
       {testEnabled && route.view === "cart" ? <aside className="network-order-test-entry">
         <Link href={`/m/${encodeURIComponent(tenant)}/network-order-test`}>تجربة الطلب المعزولة — دون إرسال WhatsApp</Link>
