@@ -187,16 +187,21 @@ integration("Stage 6E.2 trusted mixed WhatsApp checkout on disposable PostgreSQL
       categoryId: slug && "test-cat-" + slug, sortOrder: i, basePrice: "10", currency: "EUR",
       isActive: i !== 7, isAvailable: i !== 8
     })) });
-    async function check(expected: number[]) {
+    async function check(expected: number[], visible: number[]) {
       const menu = await (await fetch(origin + "/public/menus/" + restaurantId)).json();
       const products = await (await fetch(origin + "/public/menus/" + restaurantId + "/products")).json();
       for (const list of [menu.products, products]) {
-        expect(list.map((p: { id: string }) => p.id)).toEqual(expected.map(i => "ordered-" + i));
+        // AV1 keeps visible, manually unavailable products in their category.
+        const rows: { id: string; blocked?: boolean }[] = list;
+        expect(rows.map(p => p.id)).toEqual(visible.map(i => "ordered-" + i));
+        expect(rows.filter(p => p.blocked).map(p => p.id)).toEqual(["ordered-8"]);
+        expect(rows.find(p => p.id === "ordered-8")?.blocked).toBe(true);
+        expect(rows.filter(p => !p.blocked).map(p => p.id)).toEqual(expected.map(i => "ordered-" + i));
       }
     }
-    await check([0, 2, 5, 1, 4, 3, 6]);
+    await check([0, 2, 5, 1, 4, 3, 6], [0, 2, 5, 1, 4, 8, 3, 6]);
     await prisma.category.update({ where: { id: "test-cat-pizza" }, data: { sortOrder: 0 } });
-    await check([1, 4, 0, 2, 5, 3, 6]);
+    await check([1, 4, 0, 2, 5, 3, 6], [1, 4, 8, 0, 2, 5, 3, 6]);
   });
 
   it("rejects Legacy-only on both trusted endpoints before creating a draft or Order", async () => {
