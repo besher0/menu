@@ -8,6 +8,17 @@ describe("persisted ordinary cart catalog identity",()=>{
  it("marks deleted products without deleting the cart",()=>{const items=cart();expect(cartCatalogReview(items,[]).size).toBe(1);expect(items.length).toBe(1)});
  it("does not substitute a new product sharing the slug and price",()=>{expect(cartCatalogReview(cart(),[{...product,id:"replacement"}]).get("legacy:pizza")).toBe("IDENTITY_CHANGED")});
  it("marks pre-identity saved carts for explicit review",()=>{const items=cart();delete items[0].productId;expect(cartCatalogReview(items,[product]).size).toBe(1)});
+ it("rechecks an absent line without accepting new terms on return",()=>{
+   const saved=restoreCartStorage(serializeCartStorage(cart(),"restaurant"),"restaurant","SYP");
+   const issue=(...entries:PublicProduct[])=>cartCatalogReview(saved,entries).get("legacy:pizza");
+   expect(issue()).toBe("UNAVAILABLE");
+   expect(issue({...product,blocked:true})).toBe("UNAVAILABLE");
+   expect(issue({...product,slug:"other"})).toBe("IDENTITY_CHANGED");
+   expect(issue({...product,currency:"USD"})).toBe("IDENTITY_CHANGED");
+   expect(issue({...product,basePriceExact:"250"})).toBe("PRICE_CHANGED");
+   expect(issue(product)).toBeUndefined();
+   expect(saved).toHaveLength(1);
+ });
  it("detects changed prices",()=>{expect(cartCatalogReview(cart(),[{...product,basePrice:300,basePriceExact:"300"}]).get("legacy:pizza")).toBe("PRICE_CHANGED")});
  it("does not mark the valid part of a mixed cart",()=>{const other={...product,id:"other",slug:"other"};const items=putLegacyCartItem(cart(),other,200,null,1);expect([...cartCatalogReview(items,[product]).keys()]).toEqual(["legacy:other"])});
  it("rejects currency identity changes",()=>{expect(cartCatalogReview(cart(),[{...product,currency:"USD"}]).size).toBe(1)});

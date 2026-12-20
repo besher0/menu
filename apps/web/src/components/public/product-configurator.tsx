@@ -57,6 +57,7 @@ type Props = {
   orderingEnabled?: boolean;
   showPrices?: boolean;
   showBottomBar?: boolean;
+  externalAvailability?: boolean;
   hideBottomBarCartIcon?: boolean;
   freshStart?: boolean;
   editableQuantity?: boolean;
@@ -419,7 +420,7 @@ function OptionGroup({
 
 export function ProductConfigurator({ menuData, menuProduct, restaurantSlug, productId, currency, cartHref, cartCount = 0, initialSelection,
   editingLineId, initialQuantity = 1, maxQuantity = 100, onNetworkQuote, checkoutEnabled = false,
-  orderingEnabled = false, showPrices = true, showBottomBar = false, hideBottomBarCartIcon = false, freshStart = false,
+  orderingEnabled = false, showPrices = true, externalAvailability = false, showBottomBar = false, hideBottomBarCartIcon = false, freshStart = false,
   editableQuantity = false, locale = "ar" }: Props) {
   const shell = useRestaurantShell();
   // Revalidation must not replace an in-progress configuration/selection.
@@ -629,7 +630,7 @@ export function ProductConfigurator({ menuData, menuProduct, restaurantSlug, pro
         <button type="button" onClick={() => setDraftQuantity((value) => Math.max(1, value - 1))}
           disabled={draftQuantity <= 1} aria-label={say(locale, "إنقاص الكمية", "Decrease quantity")}><Minus size={16} /></button>
       </div> : null}
-      {!showBottomBar ? restriction ?? <button type="button" onClick={() => void continuePreview()} disabled={!canAdd}>
+      {!showBottomBar ? restriction ? externalAvailability ? null : restriction : <button type="button" onClick={() => void continuePreview()} disabled={!canAdd}>
         {quoteBusy ? say(locale, "جارٍ التحقق من السعر...", "Checking the price...") : editingLineId ? say(locale, "حفظ التكوين في السلة", "Save cart choices") : say(locale, "إضافة إلى السلة", "Add to cart")}
       </button> : null}
       {!showPrices ? <p>{say(locale, "أسعار هذه القائمة مخفية؛ لا يمكن إضافة الصنف للسلة.", "Prices are hidden for this menu; this item cannot be added to the cart.")}</p>
@@ -638,7 +639,7 @@ export function ProductConfigurator({ menuData, menuProduct, restaurantSlug, pro
       {cartHref && quoteAdded && !showBottomBar ? <a href={cartHref}>{say(locale, "عرض السلة", "View cart")}</a> : null}
     </div>
     </section>
-    {showBottomBar ? restriction ? <div className="product-bottom-cart availability-footer">{restriction}</div> : <div className="product-bottom-cart product-bottom-cart-network" dir="ltr">
+    {showBottomBar ? restriction ? externalAvailability ? null : <div className="product-bottom-cart availability-footer">{restriction}</div> : <div className="product-bottom-cart product-bottom-cart-network" dir="ltr">
       <div className="quantity-control" aria-label={say(locale, "كمية التكوين الجاري", "Current configuration quantity")}>
         <button type="button" onClick={() => setDraftQuantity((value) => Math.min(maxQuantity, value + 1))} disabled={draftQuantity >= maxQuantity} aria-label={say(locale, "زيادة الكمية", "Increase quantity")}><Plus size={16} /></button>
         <strong>{draftQuantity}</strong>

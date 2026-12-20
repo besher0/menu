@@ -112,17 +112,16 @@ export function RestaurantShell({ initialData, shortRoutes, testEnabled }: Shell
         if (held.current && snapshotScope(current)===snapshotScope(value)) {
           deferred.current=value;
           configurations.clear();
-          // Hold prices, presentation and draft identity. Never freeze ordering restrictions.
-          const latest=new Map(value.products.map(p=>[p.id,p]));
-          let changed=false;
-          const products=current.products.map(p=>{
-            const fresh=latest.get(p.id);
-            const blocked=fresh && fresh.slug===p.slug ? fresh.blocked : true;
-            if(blocked===p.blocked && p.pauseUntil===fresh?.pauseUntil &&
-              p.dependencyStatus===fresh?.dependencyStatus && p.forecastBlocked===fresh?.forecastBlocked) return p;
+          // Never retain removed items or old prices across changes in eligibility.
+          const previous=new Map(current.products.map(p=>[p.id,p]));
+          let changed=current.products.length!==value.products.length;
+          const products=value.products.map(fresh=>{
+            const p=previous.get(fresh.id);
+            if(p && p.slug===fresh.slug && p.currency===fresh.currency && p.blocked===fresh.blocked &&
+              p.pauseUntil===fresh.pauseUntil && p.dependencyStatus===fresh.dependencyStatus &&
+              p.forecastBlocked===fresh.forecastBlocked) return p;
             changed=true;
-            return {...p,blocked,pauseUntil:fresh?.pauseUntil,forecastBlocked:fresh?.forecastBlocked,
-              dependencyStatus:fresh?.dependencyStatus,productConfiguration:fresh?.productConfiguration ?? p.productConfiguration};
+            return fresh;
           });
           if(changed) setSnapshot({...current, products, availabilityZone:value.availabilityZone,
             nextAvailabilityAt:value.nextAvailabilityAt});

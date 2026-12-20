@@ -398,6 +398,10 @@ export function cartCatalogReview(items: readonly CartItem[], products: readonly
   const issues = new Map<string, string>();
   for (const item of items) {
     const product = item.productId ? byId.get(item.productId) : undefined;
+    // Distinguish an absent catalog entry from a reused slug or changed identity.
+    if (!product && item.productId && !products.some(p => p.slug === item.slug)) {
+      issues.set(item.lineId, "UNAVAILABLE"); continue;
+    }
     if (!product || product.slug !== item.slug || product.currency !== item.currency) {
       issues.set(item.lineId, "IDENTITY_CHANGED"); continue;
     }

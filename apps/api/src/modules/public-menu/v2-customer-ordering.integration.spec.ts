@@ -124,6 +124,10 @@ describe.skipIf(!url)("V2 customer ordering / fresh PostgreSQL + authenticated r
        expect((await saveOperation(change)).status).toBe(400);
      expect((await saveOperation({visible:false})).status).toBe(200);
      expect(await read()).toBeUndefined();
+     expect((await prepare(basket)).status).toBe(409);
+     expect((await confirm(basket,approval.body.acceptanceToken)).status).toBe(409);
+     const hidden = await http("/public/menus/ordering-restaurant/orders/whatsapp",{items:[{...ordinary}]});
+     expect([400,409]).toContain(hidden.status);
      expect((await quote(comboSelection(),"ordering-combo")).status).toBe(200);
      expect((await saveOperation({state:"TEMPORARY",until})).status).toBe(200);
      expect((await saveOperation({visible:true})).status).toBe(200);

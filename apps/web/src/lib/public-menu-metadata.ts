@@ -7,6 +7,11 @@ import { findSnapshotProduct, type RestaurantRoute } from "@/components/public/r
 export function publicMenuMetadata(data: PublicMenuData, route: RestaurantRoute): Metadata {
   const { restaurant } = data;
   const product = route.view === "product" ? findSnapshotProduct(data, route.productSlug) : undefined;
+  if (route.view === "product" && !product) {
+    const title = restaurant.name;
+    const url = preferredRestaurantUrl(restaurant.slug, "");
+    return { title, description: title, alternates: { canonical: url }, openGraph: { title, description: title, url, images: [] } };
+  }
   const title = route.view === "product" ? product ? `${product.name} | ${restaurant.name}` : `${restaurant.name} | المنتج`
     : `${restaurant.name} | ${route.view === "menu" ? "قائمة الطعام" : route.view === "cart" ? "السلة" : "المنيو"}`;
   const description = route.view === "product" ? product?.description ?? `تفاصيل المنتج من ${restaurant.name}`
