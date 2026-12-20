@@ -844,6 +844,7 @@ export class PublicMenuService {
       slug: restaurant.slug,
       name: restaurant.name,
       type: restaurant.type,
+      businessType: restaurant.businessType ?? null,
       description: restaurant.description,
       logoUrl: this.publicAssetUrl(restaurant.logoUrl),
       heroImageUrl: this.publicAssetUrl(restaurant.heroImageUrl),

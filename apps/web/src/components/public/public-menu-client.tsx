@@ -20,7 +20,7 @@ import { ArrowLeft, Beef, ChevronDown, ChevronLeft, ChevronRight, Clock3, Drumst
 import { PublicCategory, PublicMenuData, PublicProduct, cssVars, type PublicWhatsappLineError, type PublicWhatsappPriceChange } from "@/lib/api";
 import { getPublicProductConfiguration, getPublicProductQuote, PublicProductQuoteError, type PublicProductQuoteResponse } from "@/lib/api";
 import { clientUuid } from "@/lib/client-uuid";
-import { bannerSection, compareMoney, currencyDisplayLabel, multiplyMoney, sumMoney } from "@menu/shared";
+import { bannerSection, resolvePublicTemplate, compareMoney, currencyDisplayLabel, multiplyMoney, sumMoney } from "@menu/shared";
 import { displayCurrencyAmount } from "@/lib/currency-display";
 import { restaurantPath } from "@/lib/public-routes";
 import { ProductConfigurator, preloadProductConfigurator } from "./lazy-product-configurator";
@@ -451,10 +451,7 @@ function isNew(product: PublicProduct) {
 }
 
 function publicTemplate(data: PublicMenuData) {
-  const normalizedType = data.restaurant.type?.trim().toLowerCase() ?? "";
-  return data.theme?.publicUi?.template === "vertigo" || normalizedType.includes("vertigo") || normalizedType.includes("فيرتيغو")
-    ? "vertigo"
-    : "default";
+  return resolvePublicTemplate(data.restaurant.businessType, data.restaurant.type, data.theme);
 }
 
 function footerVariant(data: PublicMenuData) {
@@ -736,9 +733,9 @@ export function PublicMenuClient({
   }, [view, productSlug, data.restaurant.slug]);
   const openingHours = drawerOpen && openSection === "hours" ? formatOpeningHours(firstBranch?.openingHours, language) : null;
   const allBuilderSections = data.menus?.flatMap((menu) => menu.pages?.flatMap((page) => page.sections ?? []) ?? []) ?? [];
-  const hasHomeSections = !data.menus?.length || allBuilderSections.some((section) =>
+  const hasHomeSections = publicTemplate(data) !== "cafe" && (!data.menus?.length || allBuilderSections.some((section) =>
     ["HERO", "MOOD_STRIP", "FEATURED_PRODUCTS"].includes(section.type) && section.isActive !== false
-  );
+  ));
   const requestedView = view === "home" && !hasHomeSections ? "menu" : view;
   const activeView = !whatsappOrderingEnabled && requestedView === "cart"
     ? hasHomeSections ? "home" : "menu"
@@ -768,7 +765,7 @@ export function PublicMenuClient({
     return () => document.removeEventListener("visibilitychange", record);
   }, [activeView, data.restaurant.slug, activeProduct?.slug]);
   const showBottomNav = [hasHomeSections, showMenuNavItem].filter(Boolean).length > 1;
-  const isSingleMenuPage = activeView === "menu" && showMenuNavItem && !hasHomeSections;
+  const isSingleMenuPage = activeView === "menu" && !hasHomeSections && (showMenuNavItem || publicTemplate(data) === "cafe");
   const templateKey = publicTemplate(data);
   const bottomNavVariant = footerVariant(data);
 
@@ -1832,15 +1829,16 @@ function MenuView({
   const categoryGridSection = menuSections.find(section => section.type === "CATEGORY_GRID");
   const productListSection = menuSections.find(section => section.type === "PRODUCT_LIST");
   const isVertigo = publicTemplate(data) === "vertigo";
+  const isCafe = publicTemplate(data) === "cafe";
   const productListLayout: CategoryProductListLayout = data.theme?.layout?.categoryProductListLayout === "single" ? "single" : "double";
   const selectedDisplayParam: MenuDisplayMode = productListLayout === "double"
     ? "list"
     : displayParam === "large" ? "large" : "list";
-  const categoryNavVariant = categoryGridSection?.settings?.categoryNavVariant ?? (isVertigo ? "text-tabs" : "image-chips");
+  const categoryNavVariant = categoryGridSection?.settings?.categoryNavVariant ?? (isVertigo || isCafe ? "text-tabs" : "image-chips");
   const productCardVariant = productListSection?.settings?.cardVariant ?? (isVertigo ? "horizontal-contained" : "");
   const productClassName = `${productListLayout === "double" ? "menu-product-card" : "menu-product-row"} ${productCardVariant ? `card-${productCardVariant}` : ""}`.trim();
   const categoryControlsEnabled = categoryGridSection ? categoryGridSection.isActive !== false : true;
-  const showCategoryLanding = categoryControlsEnabled && categoryGridSection?.settings?.showLandingCategories !== false;
+  const showCategoryLanding = !isCafe && categoryControlsEnabled && (categoryGridSection?.settings?.showLandingCategories ?? (data.restaurant.businessType !== "RESTAURANT"));
   const showNestedCategoryStrip = categoryControlsEnabled && categoryGridSection?.settings?.showNestedCategoryStrip !== false;
   const [selectedCategorySlug, setSelectedCategorySlug] = useState(
     selectedCategoryParam || (selectedMood || selectedCollection || !showCategoryLanding ? "all" : "")

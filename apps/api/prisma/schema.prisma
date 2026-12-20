@@ -40,6 +40,7 @@ model Restaurant {
   slug                   String                   @unique
   description            String?
   type                   String?
+  businessType           BusinessType?
   logoUrl                String?
   heroImageUrl           String?
   defaultLanguage        String                   @default("ar")
@@ -705,6 +706,12 @@ model AuditLog {
 enum GlobalRole {
   SUPER_ADMIN
   USER
+}
+
+enum BusinessType {
+  CAFE
+  FAST_FOOD
+  RESTAURANT
 }
 
 enum RestaurantRole {

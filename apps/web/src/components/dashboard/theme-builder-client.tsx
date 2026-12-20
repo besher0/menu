@@ -4,6 +4,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Check, Loader2, MonitorSmartphone, RotateCcw, Save } from "lucide-react";
 import {
   ABO_MALEK_THEME,
+  defaultThemeForTemplate,
+  templateForBusinessType,
+  type BusinessType,
   FOOTER_VARIANTS,
   HEADER_VARIANTS,
   PUBLIC_TEMPLATE_KEYS,
@@ -31,10 +34,12 @@ type SettingsResponse = {
   data?: {
     restaurant?: {
       productOpenMode?: ProductOpenMode;
+      businessType?: BusinessType | null;
     };
   } | null;
   restaurant?: {
     productOpenMode?: ProductOpenMode;
+      businessType?: BusinessType | null;
   };
 };
 
@@ -52,7 +57,8 @@ const colorFields: Array<{ key: keyof ThemeSettings["colors"]; label: string }> 
 
 const PUBLIC_TEMPLATE_LABELS: Record<string, string> = {
   default: "القالب الحالي",
-  vertigo: "Vertigo"
+  vertigo: "Vertigo",
+  cafe: "كافيه - صفحة واحدة"
 };
 
 const HEADER_VARIANT_LABELS: Record<string, string> = {
@@ -66,6 +72,7 @@ const FOOTER_VARIANT_LABELS: Record<string, string> = {
 };
 
 export function ThemeBuilderClient() {
+  const [businessType, setBusinessType] = useState<BusinessType | null>(null);
   const [theme, setTheme] = useState<ThemeSettings>(ABO_MALEK_THEME);
   const [customCss, setCustomCss] = useState("");
   const [productOpenMode, setProductOpenMode] = useState<ProductOpenMode>("MODAL");
@@ -101,9 +108,13 @@ export function ThemeBuilderClient() {
           return;
         }
 
+        const kind = settingsData?.restaurant?.businessType ?? null;
+        setBusinessType(kind);
         if (data?.settings) {
-          setTheme(mergeTheme(data.settings));
-        }
+          const loaded = mergeTheme(data.settings);
+          if (kind) loaded.publicUi = { ...loaded.publicUi, template: templateForBusinessType(kind) };
+          setTheme(loaded);
+        } else if (kind) setTheme(defaultThemeForTemplate(templateForBusinessType(kind)));
         setCustomCss(data?.customCss ?? "");
         setProductOpenMode(settingsData?.restaurant?.productOpenMode === "PAGE" ? "PAGE" : "MODAL");
         setStatus("idle");
@@ -227,7 +238,7 @@ export function ThemeBuilderClient() {
           <p>اضبط الألوان، الحواف، واتجاه العرض، ثم شاهد النتيجة فوراً على نموذج المنيو.</p>
         </div>
         <div className="builder-actions">
-          <button type="button" onClick={() => setTheme(ABO_MALEK_THEME)}>
+          <button type="button" onClick={() => setTheme(defaultThemeForTemplate(businessType ? templateForBusinessType(businessType) : theme.publicUi?.template ?? "default"))}>
             <RotateCcw size={20} />
             Reset
           </button>
@@ -289,7 +300,8 @@ export function ThemeBuilderClient() {
               <label>
                 <span>قالب العرض العام</span>
                 <select
-                  value={theme.publicUi?.template ?? "default"}
+                  value={businessType ? templateForBusinessType(businessType) : theme.publicUi?.template ?? "default"}
+                  disabled={Boolean(businessType)}
                   onChange={(event) =>
                     applyPublicTemplate(event.target.value as NonNullable<ThemeSettings["publicUi"]>["template"])
                   }

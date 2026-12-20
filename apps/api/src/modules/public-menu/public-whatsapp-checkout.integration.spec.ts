@@ -15,10 +15,18 @@ import { PublicWhatsappCheckoutService } from "./public-whatsapp-checkout.servic
 
 const url = process.env.WHATSAPP_CHECKOUT_TEST_DATABASE_URL;
 const disposableDatabase = url ? new URL(url) : undefined;
+const ownedPort = process.env.ORDERING_TEST_PORT;
+const ownedDirectory = process.env.ORDERING_TEST_DATA_DIRECTORY;
+const ownedRunner = ownedPort !== undefined || ownedDirectory !== undefined;
+if (url && ownedRunner && (!ownedPort || !ownedDirectory || !/^[1-9]\d{0,4}$/.test(ownedPort) || Number(ownedPort) > 65535)) {
+  throw new Error("Owned ordering test cluster port and data directory required");
+}
 if (url) {
-  const allowed = (disposableDatabase?.port === "55440" && disposableDatabase?.pathname === "/ordersawa_stage3_stage6e2_checkout")
-    || (disposableDatabase?.port === "55447" && disposableDatabase?.pathname === "/ordersawa_stage3_showprices_guard")
-    || (disposableDatabase?.port === "55448" && /^\/ordersawa_demo_release_checkout_[0-9]{14}_[0-9a-f]{6}$/.test(disposableDatabase?.pathname ?? ""));
+  const allowed = ownedRunner
+    ? disposableDatabase?.port === ownedPort && disposableDatabase?.pathname === "/ordersawa_stage3_stage6e2_checkout"
+    : (disposableDatabase?.port === "55440" && disposableDatabase?.pathname === "/ordersawa_stage3_stage6e2_checkout")
+      || (disposableDatabase?.port === "55447" && disposableDatabase?.pathname === "/ordersawa_stage3_showprices_guard")
+      || (disposableDatabase?.port === "55448" && /^\/ordersawa_demo_release_checkout_[0-9]{14}_[0-9a-f]{6}$/.test(disposableDatabase?.pathname ?? ""));
   if (disposableDatabase?.hostname !== "127.0.0.1" || !allowed) throw new Error("Disposable checkout test database required");
 }
 const integration = url ? describe : describe.skip;
@@ -104,9 +112,10 @@ integration("Stage 6E.2 trusted mixed WhatsApp checkout on disposable PostgreSQL
     process.env.ENABLE_PUBLIC_NETWORK_WHATSAPP_CHECKOUT = "1";
     process.env.PUBLIC_WHATSAPP_CHECKOUT_HMAC_KEY = randomBytes(32).toString("hex");
     await prisma.$connect();
-    const identity = await prisma.$queryRaw<{ name: string; address: string; port: number }[]>`
-      SELECT current_database() AS name, host(inet_server_addr()) AS address, inet_server_port() AS port`;
+    const identity = await prisma.$queryRaw<{ name: string; address: string; port: number; directory: string }[]>`
+      SELECT current_database() AS name, host(inet_server_addr()) AS address, inet_server_port() AS port, current_setting('data_directory') AS directory`;
     expect(identity[0]).toMatchObject({ name: disposableDatabase?.pathname.slice(1), address: "127.0.0.1", port: Number(disposableDatabase?.port) });
+    if (ownedDirectory && identity[0].directory.replaceAll("\\", "/") !== ownedDirectory.replaceAll("\\", "/")) throw new Error("Owned checkout database identity mismatch");
     const checks = await prisma.$queryRaw<{ count: bigint }[]>`
       SELECT count(*) FROM pg_constraint WHERE conname LIKE 'Product_%check' AND convalidated`;
     expect(Number(checks[0].count)).toBeGreaterThanOrEqual(5);

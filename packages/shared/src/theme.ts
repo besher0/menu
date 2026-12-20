@@ -22,8 +22,32 @@ export type IconRenderConfig = IconDeviceSettings & {
   desktop?: IconDeviceSettings;
 };
 
-export const PUBLIC_TEMPLATE_KEYS = ["default", "vertigo"] as const;
+export const PUBLIC_TEMPLATE_KEYS = ["default", "vertigo", "cafe"] as const;
 export type PublicTemplateKey = (typeof PUBLIC_TEMPLATE_KEYS)[number];
+
+export const BUSINESS_TYPES = ["CAFE", "FAST_FOOD", "RESTAURANT"] as const;
+export type BusinessType = (typeof BUSINESS_TYPES)[number];
+export const BUSINESS_TYPE_LABELS: Record<BusinessType, string> = {
+  CAFE: "كافيه", FAST_FOOD: "وجبات سريعة", RESTAURANT: "مطعم"
+};
+
+export function templateForBusinessType(type: BusinessType): PublicTemplateKey {
+  return type === "CAFE" ? "cafe" : type === "RESTAURANT" ? "vertigo" : "default";
+}
+
+export function businessTypeForTemplate(template: PublicTemplateKey): BusinessType {
+  return template === "cafe" ? "CAFE" : template === "vertigo" ? "RESTAURANT" : "FAST_FOOD";
+}
+
+// Unclassified existing tenants keep their actual template, including the legacy Vertigo alias.
+export function resolvePublicTemplate(businessType: BusinessType | null | undefined, type: string | null | undefined, settings: unknown): PublicTemplateKey {
+  if (businessType && BUSINESS_TYPES.includes(businessType)) return templateForBusinessType(businessType);
+  const template = (settings as { publicUi?: { template?: unknown } } | null)?.publicUi?.template;
+  const normalized = type?.trim().toLowerCase() ?? "";
+  if (template === "vertigo" || normalized.includes("vertigo") || normalized.includes("فيرتيغو")) return "vertigo";
+  if (template === "cafe") return "cafe";
+  return "default";
+}
 
 export const HEADER_VARIANTS = ["default", "vertigo"] as const;
 export type HeaderVariant = (typeof HEADER_VARIANTS)[number];
@@ -184,6 +208,16 @@ export const VERTIGO_THEME: ThemeSettings = {
     productImagePlaceholderBackground: "#ffffff"
   }
 };
+
+export const CAFE_THEME: ThemeSettings = {
+  ...ABO_MALEK_THEME,
+  layout: { ...ABO_MALEK_THEME.layout, categoryGrid: "chips", categoryProductListLayout: "double" },
+  publicUi: { ...ABO_MALEK_THEME.publicUi, template: "cafe" }
+};
+
+export function defaultThemeForTemplate(template: PublicTemplateKey): ThemeSettings {
+  return template === "vertigo" ? VERTIGO_THEME : template === "cafe" ? CAFE_THEME : ABO_MALEK_THEME;
+}
 
 export function themeToCssVariables(theme: ThemeSettings): Record<string, string> {
   const placeholder = theme.publicUi?.productImagePlaceholderBackground ?? "#e5e7eb";

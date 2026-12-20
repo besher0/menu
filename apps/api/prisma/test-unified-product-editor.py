@@ -109,7 +109,27 @@ INSERT INTO "MealDetailLibraryItem" ("id","adminName","adminNameNormalized","dis
  assert sql_value('SELECT count(*) FROM "MealDetailLibraryItem" WHERE "marketId" IS NOT NULL')=='0'
  assert before==after,'Pre-existing data changed'
  (b/'migration-evidence.json').write_text(json.dumps({'sameExistingRows':before==after,'before':before,'after':after,'versionDefault':sql_value('SELECT "editVersion" FROM "Product"'),'detailDefault':sql_value('SELECT "valueType" FROM "MealDetailLibraryItem"'),'postgresVersion':sql_value('SHOW server_version;'),'port':port,'onlyDisposableDatabase':dbname},indent=2),'utf8')
- if call('unified-postgres-tests',[node,s/'node_modules/vitest/vitest.mjs','run','src/modules/products/product-editor.integration.spec.ts','--reporter=json','--outputFile',b/'integration-results.json'],s/'apps/api'):sys.exit(1)
+ if call('unified-postgres-tests',[node,s/'node_modules/vitest/vitest.mjs','run','src/modules/products/product-editor.integration.spec.ts','--reporter=json','--outputFile',b/'integration-results.json'],s/'apps/api'):
+  # Publish only numeric diagnostics for the synthetic test suite, not logs,
+  # assertion payloads, browser screenshots or temporary credentials.
+  import re
+  report=b/'integration-results.json'
+  if report.is_file():
+   try:
+    suites=json.loads(report.read_text('utf8'))['testResults']
+    cases=[case for suite in suites for case in suite['assertionResults']]
+    for index,case in enumerate(cases,1):
+     if case['status']=='failed':print('editor-failed-case',index,flush=True)
+   except (ValueError,KeyError,TypeError):pass
+  browser_output=env.get('UNIFIED_V62_BROWSER_OUTPUT')
+  if browser_output:
+   folder=Path(browser_output)
+   for label,relative in [('regression','task3-regression/failure.txt'),('fields','failure.txt')]:
+    failure=folder/relative
+    if failure.is_file():
+     match=re.search(r'test-(?:v62-editor|product-editor-fields|product-management)\.cjs:(\d+):\d+',failure.read_text('utf8',errors='replace'))
+     if match:print('editor-browser-'+label+'-line',int(match.group(1)),flush=True)
+  sys.exit(1)
 finally:
  if pwfile.exists():pwfile.unlink()
  if started:
